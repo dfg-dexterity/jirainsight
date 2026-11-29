@@ -12,6 +12,16 @@
 import { json, jiraSearchAll, cacheGet, cacheSetTTL, worklogsEnriquecidos, configCompartilhada, feriadosBR } from './_lib/util.js';
 import { sincronizaFolgas } from './_lib/folgaSync.js';
 import { chamaClaude } from './_lib/ia.js';
+import { identidade, sessaoDoPedido, credJira } from './_lib/sessao.js';
+
+// Quem pede (2026-11-28): token do Jira (e-mail + token) OU a sessão do Hub (login com a Microsoft) — a escrita no Odoo e no Supabase usa as
+// contas de serviço, então aqui basta IDENTIFICAR (o /myself vai em cache de 10 min). Responde e devolve null quando não passa.
+async function quemPede(req, res, b, msgSem) {
+  if (!credJira(req, b) && !sessaoDoPedido(req)) { json(res, 400, { ok: false, erro: msgSem }); return null; }
+  const id = await identidade(req, b);
+  if (!id.ok) { json(res, 401, { ok: false, erro: id.erro }); return null; }
+  return id;
+}
 
 const MAX_PESSOAS = 25;
 
@@ -69,9 +79,8 @@ async function odoo(url, service, method, args) {
 // ODOO_PRODUTO_SERVICO (id ou nome do produto de serviço; sem ele, o 1º produto do tipo
 // Serviço). `dry:1` só monta.
 // ---------------------------------------------------------------------------
-async function criaCotacaoOdoo(res, b) {
+async function criaCotacaoOdoo(res, b, req) {
   const url = env('ODOO_URL'), db = env('ODOO_DB'), login = env('ODOO_LOGIN'), key = env('ODOO_API_KEY');
-  const email = txt(b.email, 200), token = String(b.token || '');
   const linhas = (Array.isArray(b.linhas) ? b.linhas : [])
     .map((l) => ({ mes: txt(l && l.mes, 7), de: isoData(l && l.de), ate: isoData(l && l.ate), nota: isoData(l && l.nota), descricao: txt(l && l.descricao, 200), qtd: Math.max(0, num(l && l.qtd)), unitario: Math.max(0, num(l && l.unitario)) }))
     .filter((l) => l.qtd > 0 && l.unitario > 0).slice(0, 60);
@@ -82,9 +91,8 @@ async function criaCotacaoOdoo(res, b) {
   if (!linhas.length) return json(res, 400, { ok: false, erro: 'Nenhuma linha com horas e valor para cotar.' });
   if (b.dry) return json(res, 200, { ok: true, dry: true, total, linhas, ref, configurado: !!(url && db && login && key) });
   if (!url || !db || !login || !key) return json(res, 200, { ok: false, configurado: false, erro: 'Integração com o Odoo não configurada.', dica: 'Defina ODOO_URL, ODOO_DB, ODOO_LOGIN e ODOO_API_KEY na Vercel (as mesmas das folgas).' });
-  if (!email || !token) return json(res, 400, { ok: false, erro: 'Identifique-se em ⏱ Apontar (e-mail + token do Jira) para criar a cotação.' });
-  const quem = await jiraMyself(email, token);
-  if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
+  const quem = await quemPede(req, res, b, 'Identifique-se em ⏱ Apontar (e-mail + token do Jira) para criar a cotação.');
+  if (!quem) return;
   try {
     const uid = await odoo(url, 'common', 'authenticate', [db, login, key, {}]);
     if (!uid) return json(res, 200, { ok: false, erro: 'Login no Odoo recusado — confira ODOO_LOGIN e ODOO_API_KEY.' });
@@ -108,7 +116,7 @@ async function criaCotacaoOdoo(res, b) {
       produtoId = prods[0].id;
     }
     const ctTxt = ct ? ` Contrato de parceria: ${ct.consultoria}${ct.modalidade ? ' (' + ct.modalidade + ')' : ''}${ct.fatFecha ? `, período de faturamento até o dia ${ct.fatFecha}` : ''}${ct.fatDia ? `, nota no dia ${ct.fatDia}` : ''}${ct.conta ? `, recebimento na conta ${ct.conta}` : ''}.` : '';
-    const nota = `Faturamento previsto do plano "${txt(b.nome, 120)}" (${txt(b.projeto, 20)}), ${txt(b.inicio, 10)} → ${txt(b.fim, 10)} — um item por período de faturamento (${linhas.length}).${ctTxt} Gerado no Jira Insights por ${quem.nome || email}.${b.obs ? ' ' + txt(b.obs, 300) : ''}`;
+    const nota = `Faturamento previsto do plano "${txt(b.nome, 120)}" (${txt(b.projeto, 20)}), ${txt(b.inicio, 10)} → ${txt(b.fim, 10)} — um item por período de faturamento (${linhas.length}).${ctTxt} Gerado no Jira Insights por ${quem.nome || quem.email}.${b.obs ? ' ' + txt(b.obs, 300) : ''}`;
     const orderId = await exec('sale.order', 'create', [{
       partner_id: partnerId, client_order_ref: ref, origin: ref, note: nota,
       order_line: linhas.map((l) => [0, 0, { product_id: produtoId, name: l.descricao, product_uom_qty: l.qtd, price_unit: l.unitario }]),
@@ -244,10 +252,8 @@ async function odooParceiro(s, nome) {
   if (lista.length > 1 && !exato) return { ok: false, escolher: lista.map((x) => ({ id: x.id, name: x.name })) };
   const p = exato || lista[0]; return { ok: true, id: p.id, nome: txt(p.name, 120) };
 }
-async function catalogoOdoo(res, b) {
-  const email = txt(b.email, 200), token = String(b.token || '');
-  if (!email || !token) return json(res, 400, { ok: false, erro: 'Identifique-se em ⏱ Apontar (e-mail + token do Jira) para ler o catálogo do Odoo.' });
-  const quem = await jiraMyself(email, token); if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
+async function catalogoOdoo(res, b, req) {
+  if (!(await quemPede(req, res, b, 'Identifique-se em ⏱ Apontar (e-mail + token do Jira) para ler o catálogo do Odoo.'))) return;
   const ck = 'odoo-catalogo';
   if (!b.forca) { const c = cacheGet(ck); if (c) return json(res, 200, { ...c, cache: true }); }
   const s = await odooConecta(); if (!s.ok) return json(res, 200, s);
@@ -264,16 +270,15 @@ async function catalogoOdoo(res, b) {
     return json(res, 200, { ok: false, erro: `Odoo: ${odooMsg(e)}`, dica: 'Confira se a conta de serviço do Odoo pode ler produtos (Vendas) e contas analíticas (Contabilidade).' });
   }
 }
-async function sincronizaContratoOdoo(res, b) {
-  const email = txt(b.email, 200), token = String(b.token || '');
+async function sincronizaContratoOdoo(res, b, req) {
   const linhas = odooLinhasCorpo(b); const ordemId = Math.max(0, Math.round(num(b.ordemId)));
   const vinculos = (Array.isArray(b.itens) ? b.itens : []).map((x) => ({ chave: txt(x && x.chave, 40), id: Math.round(num(x && x.id)) })).filter((x) => x.chave && x.id > 0).slice(0, ODOO_MAX_LINHAS * 2);
   const consultoria = txt(b.consultoria, 120); const cliente = txt(b.cliente, 120) || consultoria;
   const ref = `Jira Insights · contrato de parceria ${txt(b.contratoId, 30)}`;
   const totalPrev = Math.round(linhas.reduce((s, l) => s + l.qtd * l.unitario, 0) * 100) / 100;
   if (!ordemId && !linhas.length) return json(res, 400, { ok: false, erro: 'Nenhum período com horas e valor (nem hora extra) para levar ao Odoo.' });
-  if (!email || !token) return json(res, 400, { ok: false, erro: 'Identifique-se em ⏱ Apontar (e-mail + token do Jira) para mexer na ordem de venda.' });
-  const quem = await jiraMyself(email, token); if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
+  const quem = await quemPede(req, res, b, 'Identifique-se em ⏱ Apontar (e-mail + token do Jira) para mexer na ordem de venda.');
+  if (!quem) return;
   const s = await odooConecta(); if (!s.ok) return json(res, 200, s);
   const avisos = [];
   try {
@@ -288,7 +293,7 @@ async function sincronizaContratoOdoo(res, b) {
       const plano = { novo: true, criar: linhas.map((l) => resumoLinha(l)), atualizar: [], remover: [], mantidas: [], manuais: [], iguais: 0, total: totalPrev, produtoId, produtoExtraId, parceiroId: partnerId, parceiroNome: partnerNome };
       if (b.dry) return json(res, 200, { ok: true, dry: true, plano });
       const ct = ` Contrato de parceria: ${consultoria}${b.modalidade ? ' (' + txt(b.modalidade, 60) + ')' : ''}${num(b.fatFecha) ? `, período de faturamento até o dia ${Math.round(num(b.fatFecha))}` : ''}${num(b.fatDia) ? `, nota no dia ${Math.round(num(b.fatDia))}` : ''}${b.conta ? `, recebimento na conta ${txt(b.conta, 120)}` : ''}.`;
-      const nota = `Ordem de venda do contrato de parceria "${consultoria}" — um item por período de faturamento e um por hora extra (${linhas.length} item(ns)).${ct} Gerada no Jira Insights por ${quem.nome || email}.${b.obs ? ' ' + txt(b.obs, 300) : ''}`;
+      const nota = `Ordem de venda do contrato de parceria "${consultoria}" — um item por período de faturamento e um por hora extra (${linhas.length} item(ns)).${ct} Gerada no Jira Insights por ${quem.nome || quem.email}.${b.obs ? ' ' + txt(b.obs, 300) : ''}`;
       const cabecalho = { partner_id: partnerId, client_order_ref: ref, origin: ref, note: nota };
       let orderId;
       try { orderId = await s.exec('sale.order', 'create', [{ ...cabecalho, order_line: linhas.map((l) => [0, 0, vals(l, true)]) }]); }
@@ -373,11 +378,10 @@ async function sincronizaContratoOdoo(res, b) {
     return json(res, 200, { ok: false, erro: `Odoo: ${odooMsg(e)}`, dica: 'Confira se o módulo Vendas está instalado e se a conta de serviço do Odoo pode criar e alterar ordens de venda.' });
   }
 }
-async function cancelaOrdemOdoo(res, b) {
-  const email = txt(b.email, 200), token = String(b.token || ''); const ordemId = Math.max(0, Math.round(num(b.ordemId)));
+async function cancelaOrdemOdoo(res, b, req) {
+  const ordemId = Math.max(0, Math.round(num(b.ordemId)));
   if (!ordemId) return json(res, 400, { ok: false, erro: 'Informe a ordem de venda a cancelar.' });
-  if (!email || !token) return json(res, 400, { ok: false, erro: 'Identifique-se em ⏱ Apontar (e-mail + token do Jira) para cancelar a ordem.' });
-  const quem = await jiraMyself(email, token); if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
+  if (!(await quemPede(req, res, b, 'Identifique-se em ⏱ Apontar (e-mail + token do Jira) para cancelar a ordem.'))) return;
   const s = await odooConecta(); if (!s.ok) return json(res, 200, s);
   try {
     const le = async () => ((await s.exec('sale.order', 'read', [[ordemId]], { fields: ['name', 'state'] })) || [])[0] || null;
@@ -981,17 +985,6 @@ async function auditaApontamentos(res, b, apiKey) {
 const MAX_BLOCOS = 80;
 const RE_DIA = /^\d{4}-\d{2}-\d{2}$/;
 
-async function jiraMyself(email, token) {
-  const base = (process.env.JIRA_BASE_URL || '').replace(/\/+$/, '') || 'https://dexterityit.atlassian.net';
-  const r = await fetch(`${base}/rest/api/3/myself`, {
-    headers: { Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'), Accept: 'application/json' },
-  });
-  if (r.status === 401 || r.status === 403) return { ok: false, erro: 'Credenciais inválidas — confira o e-mail e o token.' };
-  if (!r.ok) return { ok: false, erro: `Jira ${r.status}: ${(await r.text()).slice(0, 200)}` };
-  const me = await r.json();
-  return { ok: true, accountId: me.accountId || '', nome: me.displayName || '', email: me.emailAddress || '' };
-}
-
 function sbMeuDia() {
   const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
   const key = process.env.SUPABASE_ANON_KEY || '';
@@ -1000,13 +993,11 @@ function sbMeuDia() {
 }
 
 // POST ?acao=meudia-ingest { email, token, dia, blocos:[{inicio,fim,app,titulo,seg}] }
-async function meuDiaIngest(res, b) {
+async function meuDiaIngest(res, b, req) {
   const s = sbMeuDia();
   if (!s) return json(res, 200, { ok: false, erro: 'O Meu dia exige a configuração compartilhada (Supabase).' });
-  const email = String(b.email || '').trim();
-  const token = String(b.token || '').trim();
-  if (!email || !token) return json(res, 400, { ok: false, erro: 'Informe email e token de API do Jira (os mesmos do painel).' });
-  const me = await jiraMyself(email, token);
+  if (!credJira(req, b) && !sessaoDoPedido(req)) return json(res, 400, { ok: false, erro: 'Informe email e token de API do Jira (os mesmos do painel).' });
+  const me = await identidade(req, b);
   if (!me.ok) return json(res, 200, { ok: false, erro: me.erro });
 
   const dia = RE_DIA.test(String(b.dia || '')) ? String(b.dia) : '';
@@ -1468,15 +1459,15 @@ export default async function handler(req, res) {
 
     // 💹 Rentabilidade → cotação no Odoo (Vendas) com um item por período de faturamento;
     // ← leitura do que já foi faturado/pago na ordem (sincronização).
-    if (acao === 'odoo-venda') return await criaCotacaoOdoo(res, b);
+    if (acao === 'odoo-venda') return await criaCotacaoOdoo(res, b, req);
     if (acao === 'odoo-venda-status') return await statusVendaOdoo(res, b);
     // 🤝 Contrato de parceria ↔ Odoo: catálogo (leitura), ordem do contrato (criar/comparar/aplicar) e cancelamento.
-    if (acao === 'odoo-catalogo') return await catalogoOdoo(res, b);
-    if (acao === 'odoo-contrato') return await sincronizaContratoOdoo(res, b);
-    if (acao === 'odoo-contrato-cancela') return await cancelaOrdemOdoo(res, b);
+    if (acao === 'odoo-catalogo') return await catalogoOdoo(res, b, req);
+    if (acao === 'odoo-contrato') return await sincronizaContratoOdoo(res, b, req);
+    if (acao === 'odoo-contrato-cancela') return await cancelaOrdemOdoo(res, b, req);
 
     // 📍 Meu dia — ingest dos blocos da ponte (não precisa de IA; valida o token do Jira).
-    if (acao === 'meudia-ingest') return await meuDiaIngest(res, b);
+    if (acao === 'meudia-ingest') return await meuDiaIngest(res, b, req);
 
     const apiKey = process.env.ANTHROPIC_API_KEY || '';
     if (!apiKey) {

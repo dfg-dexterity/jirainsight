@@ -2,6 +2,66 @@
 
 Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexterity IT.
 
+- **🔑 Entrar com a Microsoft + ⚡ gravar mais rápido (2026-11-29, a pedido do usuário: "permita o login com o Microsoft Entra e com
+  API do Jira; trabalhe na performance, o app está ficando lento; planeje com o Fable, execute com outro modelo mais barato"):**
+  decisões — **D1** a Microsoft IDENTIFICA a pessoa e o **token de API do Jira é pedido 1 vez por aparelho**, só quando ela for gravar
+  no Jira, e fica só naquele navegador · **D2** login **opcional** nesta entrega (o que abria sem login continua abrindo; obrigatório =
+  R291) · **D3** a lentidão que mais incomoda é **gravar** (apontar, mudar status). Plano e diagnóstico medido no scratchpad
+  (`login-perf-plano/plano-fable.md`, `perf-plano/diagnostico.md`), execução em 5 tarefas (T1 servidor·login, T2 servidor·desempenho,
+  T3 tela·gravar, T4 tela·login, T5 estáticos com versão). **(1) Login — servidor:** `api/_lib/entra.js` (cliente confidencial, o app
+  do Graph: authorize com PKCE S256 + `response_mode=fragment`, troca do `code` no servidor, id_token conferido por inteiro — RS256 pelo
+  JWKS, `iss`/`aud`/`tid`/`exp`/`nonce`; as chaves da Microsoft são comuns a todos os diretórios, é o par iss+tid que prova o NOSSO;
+  tenant como domínio → emissor pelo documento de descoberta; kid desconhecido relê o JWKS no máximo 1×/min; envs `ENTRA_*` com padrão nas
+  `MS_*`, `ENTRA_REDIRECTS`; **só liga com `ENTRA_LOGIN=1`** — as `MS_*` já existem na Vercel e, se bastassem, o botão apareceria para
+  o time antes de a URI de redirecionamento estar registrada no Entra) e **`api/_lib/sessao.js` = a porta ÚNICA `identidade(req, corpo, opc)`**: token do
+  Jira (corpo ou `x-jira-*`, `/myself` em cache de 10 min pelo digest do par) **ou** a sessão do Hub (`Authorization: Bearer`, HMAC com
+  segredo próprio `sha256('hub-sessao|'+(HUB_SEGREDO||ENTRA_CLIENT_SECRET||MS_CLIENT_SECRET))`, `t:'hub'`, 14 dias, **`exp` em ms**; vale
+  enquanto a pessoa for usuário ATIVO do Jira; nunca cookie; o token do portal do cliente não vale aqui nem o contrário). `opc.exigeToken`
+  = rota que grava no Jira com o token da pessoa → sessão sem token responde **401 `{precisaToken:true}`**; `opc.semConferir` = a própria
+  escrita prova a credencial (**nenhuma rota de escrita ganha uma ida ao Jira**: o apontamento simples custa 1 chamada). Jira que recusa o
+  token numa escrita (401) → **401 `{precisaToken, tokenInvalido}`** (`respostaTokenInvalido`; 403 = sem permissão, como sempre). Sub-rota
+  `?auth` do `api/config.js` (sem função nova): `GET ?auth=cfg`, `POST ?auth=1 {acao:'entra'|'eu'}`, sempre `no-store`, 404 no host do
+  portal, 10 tentativas/min por IP. A conta Microsoft casa com o usuário ATIVO do Jira pelo e-mail (`semJira` quando não casa — R292).
+  **Rota nova que precise saber quem é = `identidade`; nunca ler `x-jira-*`/`b.token` à mão.** **(2) Login — tela:** a identidade segue no
+  `localStorage dexterity_apontar_id_v1` = `{email, nome, accountId, token?, sessao?, sessaoExp?, via}`; `idApontar()` devolve quem tem
+  e-mail E (token OU sessão viva) — **`id.token` pode ser `undefined`**: `idTemToken()`, `idSessaoValida()`, `idVia()`, `idBruto()`;
+  `idMudou` só conta outra pessoa, token trocado/retirado ou sair. **O embrulho do fetch (01) é o ÚNICO ponto**: injeta o Bearer em todo
+  `/api/*` same-origin, tira `x-jira-token` vazio/`undefined`, e num 401 `precisaToken` chama **`idPedeToken()`** (13c, sobreposição
+  própria `.lg-bg`, uma por vez, Esc antes do Esc global) e **REPETE o pedido uma vez** com e-mail/token no corpo JSON e nos headers —
+  as telas não tratam nada. `public/js/13c-login.js` (prefixo `lg`): `lgEntrar` (state/nonce/verifier só no `sessionStorage` da aba),
+  `lgVolta` (o `<script>` do `<head>` tira o `#code=…&state=…` da URL antes de qualquer script; o **state é conferido no cliente**),
+  `lgSair` (= esquecer credenciais), e o token digitado sob uma sessão é validado por `?auth=1 {eu}` e **tem de ser da MESMA conta**.
+  `abreIdentidade` ganhou o `#id-entra` (consulta `?auth=cfg` ao abrir, nunca no boot). **Cuidado:** chamada em SEGUNDO PLANO a rota que
+  exige token abre a sobreposição sem a pessoa pedir — automações e pré-buscas (`agAutoCria`, `agAutoHoras`, `apTrPreBusca`) só rodam
+  com `idTemToken()`. `sw.js`: `'auth'` proibido no cache; chave da cópia offline de quem só tem sessão = `sha16(email|'s:'+sub)`.
+  **(3) Desempenho — marcas entre instâncias (`api/_lib/marcas.js`):** toda escrita toca `marcas_horas`/`marcas_listas` (duas linhas em
+  `jirainsight_config`, em PARALELO com a escrita no Jira — `comMarca`, teto 1,5 s, nunca lança) e `/api/tempo`, `/api/vencimentos` (todos
+  os modos) e `/api/atividade` só servem o cache criado depois de `marca + folga` (90 s horas · 15 s listas; dentro da folga, o cache criado
+  depois da marca vale 20 s / 5 s — a marca é do TIME inteiro, sem isso ninguém teria cache enquanto alguém aponta). Resposta com
+  **`X-JI-Marcas: 1`** → `window.__jiMarcas` → `tkNocache()`/`tkNocacheHoras()` devolvem `false` (acabou o `nocache` de 21 min / 6 min;
+  sem o cabeçalho, o comportamento antigo). **Rota nova que escreve = `comMarca([...], fetch(...))`** (worklog → horas+listas; ticket →
+  listas). `Server-Timing` (`medeResposta`) nas rotas de horas, tickets, atividade, apontar e transição. Transição com
+  **`destino:{nome,categoria}`** (do `listar` daquele ticket) não relê o status (`presumido:true`). Convites: pessoas em paralelo (4) e o
+  aviso do Teams junto com o insert. **(4) Desempenho — tela:** `fazApontamento` **não lê nada antes do POST** (total do dia = janela em
+  memória + otimista; dia fora da janela = "conferindo…" e a mensagem ganha o total depois; leitura que chega com POST no ar é descartada
+  — `ap.gravando`, `apTotalDepois`), `recarregaHoras()` (só `/api/tempo`, sem esqueleto) no `vaiPara`, `planGatePreCarrega()`, status ▾
+  com cache de 2 min + pré-busca quando o ponteiro PARA no botão (120 ms) ou no foco, linha concluída em 400 ms, convites 3 por vez, o 📝
+  da reunião fecha sem esperar o `agConcluiReuniao`. **(5) Estáticos com versão:** `npm run versiona` (`scripts/versiona-estaticos.mjs`)
+  põe `?v=<sha256[:10]>` em cada `/js/` e `/css/` dos `.html`; o gate `check-versoes.mjs` reprova versão ausente/errada — **mexeu em JS ou
+  CSS = rodar `npm run versiona` antes do commit**; `vercel.json` dá `immutable` a quem vem com `?v=` e o `sw.js` serve do cache primeiro.
+  Testes (scratchpad `login-perf-plano/`, `roda.sh <porta> <teste>`, fixture `convite-plano/servidor-convite.mjs`):
+  `login-servidor-test` (`node --test`, 83), `perf-servidor-test` (`node --test`, 87), `gravar-test` (Playwright, 62),
+  `t4/login-tela-test` (Playwright, 117), `t4/sw-sessao-test` (9) e os do `t5/`. **[Manual step]:** registrar a URI de redirecionamento
+  `https://jirainsight.vercel.app/` (plataforma Web) no app do Entra e SÓ ENTÃO criar `ENTRA_LOGIN=1` na Vercel (+ redeploy) — até lá o
+  botão não aparece e nada muda para o time.
+  Roadmap: R291–R297; R137, R139, R285 e R287 reescritos. **Revisão do PR #250 (2 achados, corrigidos):** (a) **`precisaToken` = "o
+  painel pode REPETIR o pedido inteiro"** — então a rota só responde assim enquanto NADA foi gravado naquele pedido: no lote de
+  criação (fatias de 50), token recusado depois da 1ª fatia devolve a resposta de sempre (200 com `criados` + `erros`), senão a
+  repetição duplicaria os tickets; a regra está escrita junto do `respostaTokenInvalido`; (b) ação com VÁRIAS chamadas (criar →
+  apontar → mudar status) captura a identidade uma vez, antes de a pessoa informar o token — as chamadas seguintes saíam sem ele e
+  o painel perguntava de novo: agora, se o token GUARDADO é outro que não o que o pedido levou (`jiTokenDoPedido`), o embrulho
+  repete com o guardado sem perguntar; guardado == enviado é o recusado e aí sim pergunta; a resposta do pedido repetido é sempre a
+  final (sem laço). `perf-servidor-test` 87, `login-tela-test` 117 (bloco N).
 - **⏱ Apontamento do time = as mesmas horas de "Suas horas de hoje" (2026-11-26, a pedido do usuário, com print: o card dizia
   "Diego 40m hoje · 31h45 na semana" e os tiles "1h50" e "37h"):** conferido na produção (`/api/tempo` sem cache da semana) — os
   tiles estavam certos; o card `axCarregaSemana` (08) era lido UMA vez por sessão, do cache de 20 min do servidor, e nada o relia

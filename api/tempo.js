@@ -2,10 +2,13 @@
 // Lê os apontamentos de horas do Clockwork (Pro) na janela, enriquece cada worklog
 // com projeto/categoria/tipo via Jira e classifica faturável vs não-faturável.
 import {
-  rangeFor, normalizaJanela, cacheGet, cacheSet, worklogsEnriquecidos, json,
+  rangeFor, normalizaJanela, worklogsEnriquecidos, json,
 } from './_lib/util.js';
+import { medeResposta, cacheLe, cacheGrava } from './_lib/marcas.js';
 
 export default async function handler(req, res) {
+  // 🏷 marcas de mudança (api/_lib/marcas.js): o cache só vale se nasceu depois da última marca de `horas` + folga.
+  const ctx = medeResposta(res, { tipo: 'horas' });
   try {
     // Intervalo: janela predefinida (padrão) OU intervalo livre desde/ate (usado pela
     // apuração de AMS, que precisa do trimestre vigente independentemente do período da tela).
@@ -31,7 +34,7 @@ export default async function handler(req, res) {
     }
     if (comentarios) ck += ':c';
     // ?nocache=1 força a leitura fresca (o resultado novo ainda alimenta o cache).
-    const cached = (req.query && req.query.nocache === '1') ? null : cacheGet(ck);
+    const cached = await cacheLe(ctx, ck, !!(req.query && req.query.nocache === '1'));
     if (cached) return json(res, 200, cached);
 
     const enr = await worklogsEnriquecidos(r.startDate, r.endDate, { comentarios });
@@ -44,7 +47,7 @@ export default async function handler(req, res) {
       chamados: enr.chamados,   // 🧩 tipo/faturável/ticket pai por chave (apuração do AMS por ticket principal)
       worklogs: enr.worklogs,
     };
-    return json(res, 200, cacheSet(ck, payload));
+    return json(res, 200, await cacheGrava(ctx, ck, payload));
   } catch (err) {
     return json(res, 500, { erro: String(err && err.message ? err.message : err) });
   }

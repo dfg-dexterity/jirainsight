@@ -299,6 +299,10 @@
 
 /* ---- 🍎 grupo: apontar (Apontar, Rateio, Agenda, 📞 Ligações) ---- */
 @media (hover:none) and (pointer:coarse) and (min-width:761px){
+  /* 🔑 login (13c): a sobreposição do token acompanha a altura útil (teclado/barra do Safari); botões e campos já pegam a base tablet */
+  .lg-bg{height:100vh;height:100dvh;overscroll-behavior:contain}
+  .lg-box input,.lg-eu input{min-height:var(--ipad-alvo);font-size:16px}
+  .lg-box a,.lg-eu a{display:inline-flex;align-items:center;min-height:var(--ipad-alvo)}
 
   #conteudo :is(.tela-apontar,.tela-rateio,.tela-agenda,.tela-chamadas,.vw-planejar,.vw-ondecrio,.vw-meustickets,.vw-reclass,.vw-reuvinc) .btn{min-height:44px;box-sizing:border-box}
   #conteudo :is(.tela-apontar,.tela-rateio,.tela-agenda,.tela-chamadas,.vw-planejar,.vw-ondecrio,.vw-meustickets,.vw-reclass,.vw-reuvinc) :is(select,textarea,input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=range])){min-height:44px;box-sizing:border-box}

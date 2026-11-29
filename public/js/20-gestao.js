@@ -326,14 +326,13 @@ async function gxStatusLote(){
   for(const {k, nome} of tarefas){
     if(fb){ fb.hidden=false; fb.className='alx-fb ap-fb'; fb.textContent=`Aplicando em ${k}… (${ok+erros.length+1}/${tarefas.length})`; }
     try{
-      const lj=await fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({listar:true,issue:k,email:id.email,token:id.token})}).then(x=>x.json());
+      const lj=await apTransicoes(k,id);   // ⚡ a lista de opções do ticket pode já estar em cache (pré-busca do ▾ — 13)
       const tr=((lj&&lj.transicoes)||[]).find(t=>String(t.nome||'').toLowerCase()===nome.toLowerCase());
       if(!tr){ erros.push(`${k}: não tem a transição "${nome}" no status atual`); continue; }
       // lido ANTES da transição: o ticket concluído sai da base assim que a resposta chega (🪦 tkSaiu, 01) e o histórico perderia o "de"
       const gtk=((estado.gestao.dados&&estado.gestao.dados.tickets)||[]).find(x=>x.k===k);
       const ej=await fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({issue:k,transitionId:tr.id,email:id.email,token:id.token})}).then(x=>x.json());
+        body:JSON.stringify({issue:k,transitionId:tr.id,destino:(/^(new|indeterminate|done)$/.test(tr.categoria||'')&&(tr.para||tr.nome))?{nome:tr.para||tr.nome,categoria:tr.categoria}:undefined,email:id.email,token:id.token})}).then(x=>x.json());
       if(!ej.ok){ erros.push(`${k}: ${ej.erro||'transição falhou'}`); continue; }
       if(texto){ try{ await fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({comentar:true,issue:k,texto,email:id.email,token:id.token})}); }catch(e){} }
@@ -680,6 +679,7 @@ async function gxAplicaEpico(p){
   }catch(e){ ctx.aplicando=false; if(fb){ fb.className='ap-fb err'; fb.textContent='Erro de rede: '+(e.message||e); } if(bt) bt.disabled=false; }
 }
 function renderGestao(){
+  planGatePreCarrega();   // ⚡ trava do planejamento ligada: o plano da semana já está a caminho quando a pessoa apontar (04)
   _gxRiscoW=new WeakMap();   // risco recalculado por render (os tickets podem ter mudado no lugar)
   const cont=document.getElementById('conteudo');
   const g=estado.gestao;

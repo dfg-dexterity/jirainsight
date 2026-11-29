@@ -194,6 +194,24 @@ try {
       });
     });
   });
+  // `has`/`missing` (2026-11-29: a regra imutável de /js e /css só vale com `?v=`): cada condição é {type, key[, value]} do schema da Vercel
+  const TIPOS_HAS = ['header', 'cookie', 'host', 'query'];
+  Object.keys(PERMITIDO).forEach((secao) => {
+    (Array.isArray(vj[secao]) ? vj[secao] : []).forEach((regra, i) => {
+      ['has', 'missing'].forEach((campo) => {
+        if (regra[campo] === undefined) return;
+        const lista = Array.isArray(regra[campo]) ? regra[campo] : null;
+        if (!lista || !lista.length) { erros.push(`🔧 vercel.json ${secao}[${i}].${campo}: precisa ser uma lista não vazia de {type, key, value?}.`); return; }
+        lista.forEach((c, j) => {
+          const ok = c && typeof c === 'object' && TIPOS_HAS.includes(c.type)
+            && Object.keys(c).every((k) => ['type', 'key', 'value'].includes(k))
+            && (c.type === 'host' ? typeof c.value === 'string' : typeof c.key === 'string' && c.key)
+            && (c.value === undefined || typeof c.value === 'string');
+          if (!ok) erros.push(`🔧 vercel.json ${secao}[${i}].${campo}[${j}]: condição inválida (type ∈ ${TIPOS_HAS.join('/')}, key string — host usa só value —, value string opcional).`);
+        });
+      });
+    });
+  });
   if (!erros.some((e) => e.startsWith('🔧'))) {
     const n = Object.keys(PERMITIDO).reduce((s, k) => s + (Array.isArray(vj[k]) ? vj[k].length : 0), 0);
     console.log(`vercel.json: ✓ ${n} regra(s) de headers/redirects/rewrites sem propriedade fora do schema`);
@@ -225,7 +243,7 @@ try {
   if (prof > 0) erros.push('📱 mobile.css: chave "{" sem fechar.');
   if (css.slice(ini).trim()) erros.push(`📱 mobile.css: texto solto no fim ("${css.slice(ini).trim().slice(0, 40)}").`);
   const html = readFileSync('public/index.html', 'utf8');
-  const pApp = html.indexOf('href="/css/app.css"'), pMob = html.indexOf('href="/css/mobile.css"');
+  const pApp = html.indexOf('href="/css/app.css'), pMob = html.indexOf('href="/css/mobile.css');
   if (pMob < 0) erros.push('📱 index.html não carrega /css/mobile.css.');
   else if (pMob < pApp) erros.push('📱 index.html: /css/mobile.css precisa vir DEPOIS de /css/app.css (vence os empates pela ordem).');
   if (!erros.some((e) => e.startsWith('📱'))) console.log(`Mobile: ✓ mobile.css com ${nMedia} bloco(s) @media, todos de celular/toque, carregado depois do app.css`);
@@ -275,7 +293,7 @@ try {
   if (prof > 0) erros.push('🍎 ipad.css: chave "{" sem fechar.');
   if (css.slice(ini).trim()) erros.push(`🍎 ipad.css: texto solto no fim ("${css.slice(ini).trim().slice(0, 40)}").`);
   const html = readFileSync('public/index.html', 'utf8');
-  const pApp = html.indexOf('href="/css/app.css"'), pMob = html.indexOf('href="/css/mobile.css"'), pIpad = html.indexOf('href="/css/ipad.css"');
+  const pApp = html.indexOf('href="/css/app.css'), pMob = html.indexOf('href="/css/mobile.css'), pIpad = html.indexOf('href="/css/ipad.css');
   if (pIpad < 0) erros.push('🍎 ipad.css: o index.html não carrega /css/ipad.css.');
   else if (!(pApp < pMob && pMob < pIpad)) erros.push('🍎 ipad.css: a ordem dos <link> precisa ser app.css → mobile.css → ipad.css (vence os empates pela ordem).');
   // telas de abertura (apple-touch-startup-image): o arquivo existe e a media não se repete

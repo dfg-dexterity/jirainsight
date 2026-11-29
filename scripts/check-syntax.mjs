@@ -49,7 +49,8 @@ walk('api');
 // ---------------------------------------------------------------------------
 console.log('public/js (módulos do painel):');
 const html = readFileSync('public/index.html', 'utf8');
-const noHtml = [...html.matchAll(/<script\s+defer\s+src="\/js\/([^"]+)"><\/script>/g)].map((m) => m[1]);
+// (2026-11-29) a tag leva `?v=<hash do conteúdo>` (scripts/versiona-estaticos.mjs): a lista é de NOMES de arquivo, sem a query.
+const noHtml = [...html.matchAll(/<script\s+defer\s+src="\/js\/([^"?]+)(?:\?[^"]*)?"><\/script>/g)].map((m) => m[1]);
 // Arquivos que começam com "_" são ARQUIVADOS (não carregam): ficam no repositório, fora da lista.
 const naPasta = readdirSync('public/js').filter((n) => n.endsWith('.js') && !n.startsWith('_')).sort();
 const sobrando = naPasta.filter((n) => !noHtml.includes(n));

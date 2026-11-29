@@ -249,8 +249,20 @@ function vaiPara(v){
   // ⏱ Horas lançadas depois da última leitura do período (pela 📅 Agenda, por um convite, pelo ⏱ Apontar…): a tela
   // que USA o período (📊 Timesheet, 🏆 Ranking, Resumo…) relê antes de desenhar, sem o cache do servidor — era por
   // isso que "criei o ticket, coloquei as horas e não aparecem aqui" (2026-11-24). As demais telas só redesenham.
-  if((VCHROME[v]||{per:1}).per && tempoPrecisaReler() && typeof recarrega==='function'){
-    delete estado.cache[estado.periodo]; estadoParaURL(); recarrega(true);
+  if((VCHROME[v]||{per:1}).per && tempoPrecisaReler()){
+    // ⚡ (login-perf P2) a tela aparece NA HORA com o que já tem e só o TEMPO é relido (`recarregaHoras`, 29): sem esqueleto e
+    // sem refazer atividade/usuários. Quando chega, redesenha — a não ser que alguém esteja digitando num campo da tela
+    // (a próxima navegação já usa o dado novo). Sem base em memória (boot em andamento): o caminho antigo, `recarrega(true)`.
+    if(typeof recarregaHoras==='function'&&estado.tempo&&estado.atividade){
+      render(); estadoParaURL(); window.scrollTo({ top:0, behavior:'smooth' });
+      recarregaHoras().then(novo=>{
+        if(!novo||!(VCHROME[estado.vista]||{per:1}).per) return;
+        const c=document.getElementById('conteudo'); const f=document.activeElement;
+        if(c&&f&&c.contains(f)&&/^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)&&f.type!=='checkbox'&&f.type!=='radio'&&f.type!=='button') return;
+        render(); });
+      return;
+    }
+    delete estado.cache[estado.periodo]; estadoParaURL(); if(typeof recarrega==='function') recarrega(true);
     window.scrollTo({ top:0, behavior:'smooth' }); return;
   }
   render(); estadoParaURL();

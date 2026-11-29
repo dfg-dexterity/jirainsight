@@ -590,7 +590,8 @@ async function api(acao, opcoes){
   if(o.comSessao && s && s.token) headers.Authorization='Bearer '+s.token;
   // Só a pré-visualização do gestor (aberta pelo Hub) manda a identidade do Jira — e ela
   // vive na memória desta página, nunca no localStorage. O cliente não passa por aqui.
-  if(o.jira && o.jira.email && o.jira.token){ headers['x-jira-email']=o.jira.email; headers['x-jira-token']=o.jira.token; }
+  // 🔑 a identidade do gestor pode vir só com a SESSÃO do Hub (entrou pela Microsoft, sem token do Jira): vai em Authorization, nunca na URL
+  if(o.jira && o.jira.email && (o.jira.token||o.jira.sessao)){ headers['x-jira-email']=o.jira.email; if(o.jira.token) headers['x-jira-token']=o.jira.token; if(o.jira.sessao) headers.Authorization='Bearer '+o.jira.sessao; }
   const qs='/api/config?pcli='+encodeURIComponent(acao)+(o.qs||'');
   const r=await fetch(qs,{ method:o.corpo?'POST':'GET', headers, body:o.corpo?JSON.stringify(o.corpo):undefined });
   let d=null; try{ d=await r.json(); }catch(e){ d=null; }
@@ -1004,8 +1005,8 @@ function pjPreview(key){
   const origem=location.origin;
   window.addEventListener('message',(e)=>{
     if(e.origin!==origem) return;
-    const m=e.data||{}; if(m.tipo!=='preview'||!m.email||!m.token) return;
-    _PJ={ d:null, s:null, key:k, aba:'projeto', pay:{}, preview:{ email:String(m.email), token:String(m.token) } };
+    const m=e.data||{}; if(m.tipo!=='preview'||!m.email||!(m.token||m.sessao)) return;
+    _PJ={ d:null, s:null, key:k, aba:'projeto', pay:{}, preview:{ email:String(m.email), token:String(m.token||''), sessao:String(m.sessao||'') } };
     pjMostra();
   });
   const aviso={ tipo:'portal-preview-pronto', projeto:k };

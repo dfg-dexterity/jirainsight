@@ -279,7 +279,7 @@ function salvaCfgRemota(){
   const fim=()=>{ _cfgEmVoo=false; if(_cfgDeNovo){ _cfgDeNovo=false; salvaCfgRemota(); } };
   const id=idApontar();
   const h={'Content-Type':'application/json'};
-  if(id){ h['X-Jira-Email']=id.email; h['X-Jira-Token']=id.token; }
+  if(id){ h['X-Jira-Email']=id.email; if(id.token) h['X-Jira-Token']=id.token; }   // quem entrou pela Microsoft e ainda não deu o token: só a sessão (o embrulho do fetch acrescenta o Bearer)
   const enviado=JSON.parse(JSON.stringify(cfg));
   const corpo=Object.assign({ __rev:_cfgRev||'' }, enviado);
   try{ fetch('/api/config', { method:'POST', headers:h, body:JSON.stringify(corpo) })
@@ -485,7 +485,14 @@ function tkFiltraResposta(u, r){
 // categoria = statusCategory.key do status em que o ticket FICOU (new | indeterminate | done).
 function tkStatusMudou(k, categoria){ if(categoria==='done') tkSaiu(k); else if(categoria) tkVoltou(k); }
 function tkEscreveu(){ const o=tkLe(); o.e=Date.now(); tkGrava(o); }
-function tkNocache(){ const e=tkLe().e; return e>0&&(Date.now()-e)<TK_NOCACHE_MS; }
+// ⚡ X-JI-Marcas (login-perf, 2026-11-28): quando o SERVIDOR confere o próprio cache contra as marcas "horas"/"listas" gravadas
+// no banco (cada escrita toca a marca; cache criado antes dela não vale), o navegador NÃO precisa mais furar o cache com
+// `nocache=1` por 21/6 min depois de cada escrita — era isso que fazia quem aponta o dia inteiro viver sem cache (e lento).
+// O sinal é o cabeçalho `X-JI-Marcas: 1` nas respostas de /api/tempo e /api/vencimentos (ligado/desligado pelo embrulho do
+// fetch, abaixo): sem ele (servidor sem marcas, banco fora do ar) tudo segue como antes. O ↻/🔄 (`forca`) continuam sem cache:
+// mudança feita direto no Jira não passa por marca nenhuma.
+window.__jiMarcas=false;
+function tkNocache(){ if(window.__jiMarcas) return false; const e=tkLe().e; return e>0&&(Date.now()-e)<TK_NOCACHE_MS; }
 // ---- ⏱ HORAS QUE ACABARAM DE SER LANÇADAS (2026-11-24, a pedido do usuário: "criei os tickets, coloquei as horas
 // neles e elas não aparecem aqui") ----
 // As horas do período (📊 Timesheet, 🏆 Ranking, Resumo…) vêm de `estado.tempo`, lido de /api/tempo — que fica 20 min
@@ -501,7 +508,7 @@ function tkNocache(){ const e=tkLe().e; return e>0&&(Date.now()-e)<TK_NOCACHE_MS
 const TK_HORAS_NOCACHE_MS=21*60*1000;
 const TK_HORAS_ASSENTA_MS=90*1000;
 function tkEscreveuHoras(){ const o=tkLe(); o.h=Date.now(); o.e=o.h; tkGrava(o); }
-function tkNocacheHoras(){ const h=tkLe().h; return h>0&&(Date.now()-h)<TK_HORAS_NOCACHE_MS; }
+function tkNocacheHoras(){ if(window.__jiMarcas) return false; const h=tkLe().h; return h>0&&(Date.now()-h)<TK_HORAS_NOCACHE_MS; }
 // Sem prazo (revisão do PR #245): quem lança horas e só abre o Timesheet 25 min depois ainda está com os dados lidos
 // ANTES do lançamento — o que decide é a hora da leitura, não há quanto tempo foi o lançamento. (O prazo de 21 min é
 // só do `nocache`: depois dele a cópia do servidor anterior ao lançamento já venceu sozinha.)
@@ -515,13 +522,72 @@ function horasDepoisDe(em){ const h=tkLe().h; return !!h && (Number(em)||0) < h;
 // Resposta de um POST /api/transicao (chamado pelo embrulho do fetch, ANTES de a tela continuar).
 function tkDepoisDaTransicao(j){
   if(!j||j.ok!==true||!j.issue) return;
+  if(!j.transicoes){ try{ if(typeof apTrInvalida==='function') apTrInvalida(j.issue); }catch(e){} }   // ⚡ o status pode ter mudado: a lista de opções em cache (13) sai
   if(j.excluido) tkSaiu(j.issue);
   else if(j.status&&j.status.categoria) tkStatusMudou(j.issue, j.status.categoria);
+}
+// ---- 🔑 LOGIN (2026-11-29): a sessão da Microsoft e o token do Jira pedido sob demanda — o embrulho do fetch abaixo é o ÚNICO ponto ----
+// A identidade (`dexterity_apontar_id_v1`) pode ter e-mail + token (como sempre) e/ou uma SESSÃO do Hub (`sessao`, `sessaoExp` em ms),
+// emitida no login com a Microsoft. Para todo pedido same-origin /api/*: (1) lê a identidade direto do localStorage (o 13 carrega
+// depois); (2) com sessão válida e sem `Authorization` no pedido, acrescenta `Authorization: Bearer <sessao>` e, se faltar,
+// `x-jira-email` (o service worker usa na chave da cópia offline); (3) tira `x-jira-token` vazio/'undefined'/'null' (as telas
+// montam o header com `id.token||''`); (4) se a resposta é 401 com `precisaToken:true` (o servidor identificou a sessão, mas
+// gravar no Jira exige o token da pessoa — ou o Jira recusou o token guardado: `tokenInvalido:true`) e o pedido não é a própria
+// validação nem uma chamada ?auth, pede o token (`idPedeToken`, 13c — UMA sobreposição por vez, pedidos simultâneos aguardam a mesma
+// Promise) e REPETE o pedido uma única vez com email/token no corpo JSON (se o corpo é JSON-objeto) e nos headers x-jira-*.
+// Cancelou → quem chamou recebe o 401 original (as telas já mostram o `erro`). Sessão vencida (`sessaoExp` ≤ agora) = sem sessão.
+const ID_LS_CHAVE='dexterity_apontar_id_v1';
+function jiIdLs(){ try{ const o=JSON.parse(localStorage.getItem(ID_LS_CHAVE)); return (o&&typeof o==='object')?o:null; }catch(e){ return null; } }
+function jiSessaoViva(o){ return !!(o&&o.sessao&&o.email&&Number(o.sessaoExp)>Date.now()); }
+function jiTokenVazio(t){ const s=String(t==null?'':t).trim(); return !s||s==='undefined'||s==='null'; }
+function jiPreparaHeaders(input, init){
+  const h=new Headers();
+  try{ if(input&&typeof input==='object'&&input.headers) new Headers(input.headers).forEach((v,k)=>h.set(k,v)); }catch(e){}
+  try{ if(init&&init.headers) new Headers(init.headers).forEach((v,k)=>h.set(k,v)); }catch(e){}
+  if(h.has('x-jira-token')&&jiTokenVazio(h.get('x-jira-token'))) h.delete('x-jira-token');
+  const id=jiIdLs();
+  if(jiSessaoViva(id)&&!h.has('authorization')){
+    h.set('Authorization','Bearer '+id.sessao);
+    if(!String(h.get('x-jira-email')||'').trim()) h.set('x-jira-email', id.email);
+  }
+  return h;
+}
+function jiEhValidacao(init){ try{ return /"validar"\s*:\s*(true|1)/.test(String((init&&init.body)||'')); }catch(e){ return false; } }
+// O pedido repetido: e-mail/token no corpo (JSON-objeto) e nos headers; FormData/corpo não-JSON: só headers.
+function jiRepeteInit(init, nid){
+  const h=new Headers(init.headers); h.set('x-jira-email', nid.email); h.set('x-jira-token', nid.token);
+  const novo=Object.assign({}, init, { headers:h });
+  if(typeof init.body==='string'){
+    try{ const c=JSON.parse(init.body); if(c&&typeof c==='object'&&!Array.isArray(c)){ c.email=nid.email; c.token=nid.token; novo.body=JSON.stringify(c); } }catch(e){}
+  }
+  return novo;
+}
+// O token que ESTE pedido levou (header x-jira-token ou `token` do corpo JSON); '' = foi sem token.
+function jiTokenDoPedido(init){
+  try{ const h=new Headers(init&&init.headers); const t=h.get('x-jira-token'); if(!jiTokenVazio(t)) return String(t).trim(); }catch(e){}
+  try{ if(init&&typeof init.body==='string'){ const c=JSON.parse(init.body); if(c&&typeof c==='object'&&!jiTokenVazio(c.token)) return String(c.token).trim(); } }catch(e){}
+  return '';
+}
+function jiPrecisaToken(r, input, init, reenvia){
+  if(!r||r.status!==401||typeof idPedeToken!=='function'||jiEhValidacao(init)) return r;
+  return r.clone().json().then(j=>{
+    if(!(j&&j.precisaToken===true)) return r;
+    // Revisão do PR #250: uma ação com VÁRIAS chamadas (criar → apontar → mudar status) captura a identidade uma vez, antes de a
+    // pessoa informar o token — as chamadas seguintes saem sem ele (ou com o velho) e voltam aqui. Se o token GUARDADO agora é
+    // outro que não o que este pedido levou, a pessoa já respondeu: repete com o guardado, sem perguntar de novo. (Guardado ==
+    // enviado → foi ELE o recusado: aí sim pergunta. A resposta do pedido repetido é sempre a final — nunca um laço.)
+    const g=jiIdLs();
+    if(g&&g.email&&!jiTokenVazio(g.token)&&String(g.token).trim()!==jiTokenDoPedido(init)) return reenvia(input, jiRepeteInit(init, { email:g.email, token:String(g.token).trim() }));
+    return idPedeToken('', { invalido:j.tokenInvalido===true, erro:j.erro }).then(nid=>{
+      if(!(nid&&nid.token&&nid.email)) return r;     // cancelou: a resposta original (401) segue para a tela
+      return reenvia(input, jiRepeteInit(init, nid)); // repete UMA vez — a resposta dele é a final, sem novo pedido de token
+    });
+  }, ()=>r);
 }
 (function fetchApp(){
   if(window.__fetchApp||typeof window.fetch!=='function') return; window.__fetchApp=true;
   const orig=window.fetch.bind(window);
-  window.fetch=function(input, init){
+  const comOffline=function(input, init){
     let u=null, metodo='GET';
     try{
       const href=typeof input==='string'?input:(input&&input.url)||String(input);
@@ -549,9 +615,22 @@ function tkDepoisDaTransicao(j){
         const off=r.headers.get('X-JI-Offline');
         if(off) offlineMarca(off);
         else if(r.ok && navigator.onLine!==false) offlineLimpa();
+        // ⚡ as leituras de horas/listas dizem se o servidor as confere contra as marcas (ver tkNocache)
+        if(r.ok&&(u.pathname==='/api/tempo'||u.pathname==='/api/vencimentos')) window.__jiMarcas=(r.headers.get('X-JI-Marcas')==='1'&&!off);
       }catch(e){}
       return tkFiltraResposta(u, r);   // 🪦 lista de abertos sem o ticket que acabou de ser concluído
     });
+  };
+  // o que as telas chamam: identidade (Bearer, headers limpos) por fora, offline/lápides/marcas por dentro, token sob demanda na volta
+  window.fetch=function(input, init){
+    let u=null;
+    try{ const href=typeof input==='string'?input:(input&&input.url)||String(input);
+      const x=new URL(href, location.href); if(x.origin===location.origin && x.pathname.startsWith('/api/')) u=x; }catch(e){}
+    if(!u) return comOffline(input, init);
+    const init1=Object.assign({}, init||{}, { headers:jiPreparaHeaders(input, init) });
+    const p=comOffline(input, init1);
+    if(u.searchParams.has('auth')) return p;   // a própria chamada de login/validação nunca abre a sobreposição
+    return p.then(r=>jiPrecisaToken(r, input, init1, comOffline));
   };
   window.addEventListener('offline', ()=>{ offlineMarca(''); });
   window.addEventListener('online', ()=>{ offlineLimpa(); });
@@ -709,17 +788,21 @@ async function carrega(periodo, forca){
   removeUsuariosTecnicos(t, a);
   aplicaVigenciaUsuarios(usuarios, t, a);
   estado.tempo=t; estado.atividade=a; estado.usuarios=usuarios; estado.usuariosInativos=inativos; estado.avisoAtiv=aviso;
-  // Dados frescos do Clockwork já incluem o que foi apontado nos dias que o período cobre: o acumulador otimista desses
-  // dias sai. Dentro da janela própria do ⏱ Apontar (meusLogs) ele FICA — a releitura dela (sem cache, marcada aqui)
-  // é quem reconcilia, senão um apontamento recém-feito sumiria até o Clockwork responder de novo.
-  { const ap=estado.apontar; const m=ap.meusLogs; const mt=(t&&t.meta)||{};
-    const cobre=(d)=>!!(m&&m.de&&d>=m.de&&d<=m.ate);
-    const noPeriodo=(d)=>!!(mt.startDate&&mt.endDate&&d>=mt.startDate&&d<=mt.endDate);
-    ap.extraLogs=(ap.extraLogs||[]).filter(x=>cobre(x.d)||!noPeriodo(x.d));
-    const por={}; ap.extraLogs.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por;
-    ap.meusLogsSujo=true; ap.recentes=null;
-    if(forca&&estado.acoes) estado.acoes.semSujo=true; }   // ⏱ Apontamento do time da Início: o ↻ do topo também o relê sem cache
+  aposLeituraDoPeriodo(t, forca);
   estado.cache[periodo]={tempo:t,atividade:a,usuarios,inativos,avisoAtiv:aviso,lidoEm:pedidoEm};
+}
+// Dados frescos do Clockwork já incluem o que foi apontado nos dias que o período cobre: o acumulador otimista desses
+// dias sai. Dentro da janela própria do ⏱ Apontar (meusLogs) ele FICA — a releitura dela (sem cache, marcada aqui)
+// é quem reconcilia, senão um apontamento recém-feito sumiria até o Clockwork responder de novo.
+// (Separado do carrega() em 2026-11-28: `recarregaHoras` — a releitura SÓ do tempo depois de lançar — faz o mesmo.)
+function aposLeituraDoPeriodo(t, forca){
+  const ap=estado.apontar; const m=ap.meusLogs; const mt=(t&&t.meta)||{};
+  const cobre=(d)=>!!(m&&m.de&&d>=m.de&&d<=m.ate);
+  const noPeriodo=(d)=>!!(mt.startDate&&mt.endDate&&d>=mt.startDate&&d<=mt.endDate);
+  ap.extraLogs=(ap.extraLogs||[]).filter(x=>cobre(x.d)||!noPeriodo(x.d));
+  const por={}; ap.extraLogs.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por;
+  ap.meusLogsSujo=true; ap.recentes=null;
+  if(forca&&estado.acoes) estado.acoes.semSujo=true;   // ⏱ Apontamento do time da Início: o ↻ do topo também o relê sem cache
 }
 
 // Remove apps/bots do Jira (Automation, BigGantt…) dos dados antes de usar,
