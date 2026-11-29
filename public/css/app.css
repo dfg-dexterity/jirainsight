@@ -497,6 +497,12 @@
   .reu-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 12px}
   .rv-transf{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px;padding:9px 12px;border:1px dashed var(--linha);border-radius:10px}
   .rv-transf input{padding:6px 9px;border:1px solid var(--linha);border-radius:8px;background:var(--inputbg,transparent);color:inherit}
+  /* 🔗 Vincular a tickets (2026-11-29): chamados de todos os projetos — Meus × Todos, projeto/tipo e a coluna do responsável */
+  .vw-reuvinc .rv-esc{margin:0 0 10px}
+  .vw-reuvinc .rv-semid,.vw-reuvinc .rv-trunc{margin:0 0 10px}
+  .vw-reuvinc .rc-tab td.rv-resp{font-size:12.5px;color:var(--muted)}
+  .vw-reuvinc .rc-tab td.rc-resumo{white-space:normal;min-width:220px}
+  .vw-reuvinc .rc-tab .badge.rv-reu{border-color:var(--cerceta);color:var(--cerceta)}
   .ms-proc{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 10px;padding:8px 10px;border:1px dashed var(--linha);border-radius:10px;font-size:12.5px}
   .ms-pstep{color:var(--muted);white-space:nowrap}
   .ms-pstep.ms-pon{color:inherit;font-weight:700;background:var(--hoverbg);padding:2px 8px;border-radius:8px}

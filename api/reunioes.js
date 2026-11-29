@@ -15,7 +15,7 @@ import {
 } from './_lib/util.js';
 import { transferir } from './_lib/transferir.js';
 import { identidade, sessaoDoPedido, credJira, idParaEscrever, respostaTokenInvalido } from './_lib/sessao.js';
-import { comMarca, marcaToca } from './_lib/marcas.js';   // 🏷 marcas de mudança entre instâncias
+import { comMarca, marcaToca, medeResposta, cacheLe, cacheGrava } from './_lib/marcas.js';   // 🏷 marcas de mudança entre instâncias
 import {
   graphToken, uidOk, travasLer, travaReservar, travaConfirmar, travaLiberar, travaHoras, travaDisponivel,
   alertasLer, alertasDispensar, achaTicketsReuniao, tituloBusca,
@@ -545,6 +545,51 @@ async function abertos(req, res) {
   return json(res, 200, cacheSetTTL(ck, { projeto, tickets, truncado: !!truncado }, 3));
 }
 
+// GET ?vinc=1&escopo=meus|todos[&accountId=][&proj=] — 🔗 Vincular a tickets (2026-11-29, a pedido do usuário: "amplia essa opção
+// para não somente os projetos do projeto tarefas avulsas, mas para todos os chamados"). Antes a aba listava só as REUNIÕES de UM
+// projeto (`?projeto=`, padrão RDF — que segue servindo o 🔀 Reclassificar); agora: os chamados ABERTOS de TODOS os projetos e de
+// QUALQUER tipo. Cada linha diz se é reunião (`reu`): a tela manda a reunião para o assistente de vincular e o resto para o
+// 🔗 Transferir (que leva o histórico e as horas dos colegas como convite). Escopo: "meus" = responsável OU quem criou (o padrão
+// da tela; o accountId vem do navegador, como nas outras leituras — o R291 fecha isso) · "todos" = de todo mundo. Teto de 500 (os
+// atualizados mais recentemente primeiro, `truncado` avisa) — o filtro de projeto vai para a JQL para alcançar o resto. Conta de
+// serviço; cache de 3 min por escopo + pessoa + projeto, conferindo a marca de `listas` (api/_lib/marcas.js).
+const RE_ACC_V = /^[A-Za-z0-9:_-]{6,128}$/;
+const VINC_MAX_PAGINAS = 5;   // × 100 = 500
+async function vincAbertos(req, res) {
+  const q = req.query || {};
+  const escopo = q.escopo === 'todos' ? 'todos' : 'meus';
+  const acc = String(q.accountId || '').trim();
+  const proj = String(q.proj || '').trim().toUpperCase();
+  if (escopo === 'meus' && !RE_ACC_V.test(acc)) return json(res, 400, { erro: 'Identifique-se para ver os seus chamados (ou escolha "Todos").' });
+  if (proj && !RE_PROJ.test(proj)) return json(res, 400, { erro: 'Projeto inválido.' });
+  const ctx = medeResposta(res, { tipo: 'listas' });
+  const ck = `reuvinc:todos:${escopo}:${escopo === 'meus' ? acc : ''}:${proj}`;
+  const cached = await cacheLe(ctx, ck, q.nocache === '1');
+  if (cached) return json(res, 200, cached);
+  const cond = ['statusCategory != Done', `(labels IS EMPTY OR labels != "${LABEL_ADM}")`];
+  if (proj) cond.unshift(`project = ${proj}`);
+  if (escopo === 'meus') cond.push(`(assignee = "${acc}" OR reporter = "${acc}")`);
+  const { issues, truncado } = await jiraSearchAll({
+    jql: `${cond.join(' AND ')} ORDER BY updated DESC`,
+    fields: ['summary', 'status', 'issuetype', 'project', 'assignee'],
+    pageSize: 100, maxPages: VINC_MAX_PAGINAS,
+  });
+  const tickets = issues.map((it) => {
+    const f = it.fields || {};
+    const tipo = (f.issuetype && f.issuetype.name) || '';
+    return {
+      id: it.id, k: it.key, resumo: f.summary || '',
+      status: (f.status && f.status.name) || '',
+      cat: (f.status && f.status.statusCategory && f.status.statusCategory.key) || '',
+      tipo, reu: RE_REUNI.test(tipo), sub: !!(f.issuetype && f.issuetype.subtask),
+      proj: (f.project && f.project.key) || String(it.key || '').split('-')[0],
+      projNome: (f.project && f.project.name) || '',
+      resp: (f.assignee && f.assignee.displayName) || '',
+    };
+  });
+  return json(res, 200, await cacheGrava(ctx, ck, { escopo, proj, tickets, truncado: !!truncado, max: VINC_MAX_PAGINAS * 100 }, 3));
+}
+
 // POST { vincular:1 } — cria/comenta no destino, worklog opcional e EXCLUI a reunião.
 async function vincular(req, res, b) {
   const id = await idParaEscrever(req, res, b, 'Identifique-se (e-mail + token de API).');
@@ -708,6 +753,7 @@ export default async function handler(req, res) {
     if (req.query && req.query.agenda) return json(res, 405, { erro: 'Use POST com email e token para ver a sua agenda.' });
     if (req.query && req.query.detalhe) return await detalhe(req, res);
     if (req.query && req.query.abertos) return await abertos(req, res);
+    if (req.query && req.query.vinc) return await vincAbertos(req, res);
     return await listar(req, res);
   } catch (err) {
     return json(res, 500, { erro: String(err && err.message ? err.message : err) });

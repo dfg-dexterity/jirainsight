@@ -2,6 +2,20 @@
 
 Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexterity IT.
 
+- **🔗 Vincular a tickets com todos os chamados (2026-11-29, a pedido do usuário: "amplia essa opção para não somente os projetos do
+  projeto tarefas avulsas, mas para todos os chamados"):** a aba 🗂 Reuniões › 🔗 Vincular a tickets (vista `reuvinc`, 24) listava só as
+  REUNIÕES de UM projeto (`?projeto=`, padrão RDF — que segue servindo o 🔀 Reclassificar). Decisões: **qualquer chamado, todos os
+  projetos** e **abre em "só os meus"**. Servidor: **`GET /api/reunioes?vinc=1&escopo=meus|todos[&accountId=][&proj=]`**
+  (`vincAbertos`, conta de serviço; meus = `assignee OR reporter` = o accountId, que vem do navegador como nas outras leituras — R291;
+  `processo-administrativo` continua fora; teto 500 ordenado por `updated DESC` com `truncado`; cache de 3 min por escopo+pessoa+projeto
+  conferindo a marca de `listas`; cada linha traz `proj/projNome/tipo/reu/resp`). Tela: `estado.reuvinc={escopo,proj,tipo,busca,dados,
+  chave,seq}` — 🙋 Meus × 👥 Todos (`[data-rv-esc]`; sem identidade cai em Todos com aviso), projeto (`#rv-projf`, vai ao servidor),
+  tipo (`#rv-tipof`: todos · `__reu` · `__outros` · nome exato) e busca na memória; resposta de leitura anterior é descartada (`seq`);
+  **reunião → `[data-rv-vinc]` (assistente de sempre); outro tipo → `[data-rv-tft]` → `abreTransferir`** (o assistente de reunião só
+  levaria as horas de quem vincula). `tkCampoDaLista` filtra `?vinc=` pela lápide, `tkPoda` poda `estado.reuvinc.dados` e o 23b
+  redesenha a aba depois de transferir. Testes (scratchpad `vinc-plano/`): `vinc-servidor-test` (`node --test`, 11; 10 falham no código
+  anterior) e `vinc-tela-test` (Playwright, 33, via `login-perf-plano/roda.sh <porta> ../vinc-plano/vinc-tela-test.mjs` — a lista é
+  interceptada pelo teste; 11 falham na `main`). Roadmap: R298.
 - **🔑 Entrar com a Microsoft + ⚡ gravar mais rápido (2026-11-29, a pedido do usuário: "permita o login com o Microsoft Entra e com
   API do Jira; trabalhe na performance, o app está ficando lento; planeje com o Fable, execute com outro modelo mais barato"):**
   decisões — **D1** a Microsoft IDENTIFICA a pessoa e o **token de API do Jira é pedido 1 vez por aparelho**, só quando ela for gravar
