@@ -232,6 +232,10 @@ function ptgAtualiza(forcaSemSig){
   if(!forcaSemSig&&sig!==root.dataset.sig){ if(st.edit){ st.sigPend=true; } else { ptgPinta(); return; } }
   const idx=new Map(); blocos.forEach(b=>b.G.linhas.forEach(L=>idx.set(`${b.c.id}|${L.fid}|${L.pid}`,L)));
   root.querySelectorAll('[data-ptg-c]').forEach(el=>{ const L=idx.get(`${el.dataset.cid}|${el.dataset.f}|${el.dataset.p}`); if(!L) return; const q=L.cel[el.dataset.d]; if(!q) return; ptgPintaCel(el,L,q,el.dataset.ptgC,el.dataset.cid); });
+  // fim de semana/feriado com horas fica à vista: o realizado chega do servidor DEPOIS do 1º desenho, e uma coluna escondida com horas
+  // deixava o total da linha sem bater com os dias visíveis (ex.: 4,5h num sábado somadas em REAL, coluna do sábado oculta)
+  { const tem=new Set(); blocos.forEach(b=>b.G.linhas.forEach(L=>Object.keys(L.cel).forEach(d=>{ const q=L.cel[d]; if(q&&q.flags&&q.flags.includes('naoUtil')&&(q.r!=null||q.pMan!=null||q.p>0)) tem.add(d); })));
+    root.querySelectorAll('.ptg-nu').forEach(el=>{ const t=el.dataset.ptgT||''; const d=el.dataset.ptgDh||el.dataset.d||el.dataset.ptgMd||(t.match(/\d{4}-\d{2}-\d{2}$/)||[''])[0]; if(d) el.classList.toggle('ptg-tem',tem.has(d)); }); }
   // textos de totais
   const T=new Map();
   blocos.forEach(b=>{ const G=b.G; const cid=b.c.id;
