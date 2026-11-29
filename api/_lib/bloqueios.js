@@ -655,10 +655,10 @@ export async function bqEscreve({ issue, acao, dados, headers, base, ehInterno, 
       F(`${b0}/rest/api/3/issue/${enc}?fields=${campos.join(',')}`, { headers }),
     ]);
   } catch (e) { return { ok: false, erro: `Não consegui falar com o Jira: ${String(e && e.message ? e.message : e).slice(0, 120)}` }; }
-  if (rm.status === 401 || rm.status === 403) return semPerm;
+  if (rm.status === 401 || rm.status === 403) return rm.status === 401 ? { ...semPerm, tokenInvalido: true } : semPerm;
   if (!rm.ok) return { ok: false, erro: `Jira ${rm.status} ao identificar você.` };
   if (ri.status === 404 || (!rc.ok && rc.status === 404)) return { ok: false, erro: `Ticket ${issue} não encontrado.` };
-  if (ri.status === 401 || ri.status === 403 || (!rc.ok && (rc.status === 401 || rc.status === 403))) return semPerm;
+  if (ri.status === 401 || ri.status === 403 || (!rc.ok && (rc.status === 401 || rc.status === 403))) return (ri.status === 401 || (!rc.ok && rc.status === 401)) ? { ...semPerm, tokenInvalido: true } : semPerm;
   if (!rc.ok) return { ok: false, erro: `Não consegui ler os comentários do ticket (${rc.msg.slice(0, 100)}).` };
   if (!ri.ok) return { ok: false, erro: `Jira ${ri.status} ao ler o ticket.` };
   const ator = await rm.json().catch(() => ({}));
@@ -707,7 +707,7 @@ export async function bqEscreve({ issue, acao, dados, headers, base, ehInterno, 
     let rp;
     try { rp = await F(`${b0}/rest/api/3/issue/${enc}/comment`, { method: 'POST', headers, body: JSON.stringify(payload) }); }
     catch (e) { return { ok: false, erro: `Não consegui falar com o Jira: ${String(e && e.message ? e.message : e).slice(0, 120)}` }; }
-    if (rp.status === 401 || rp.status === 403) return { ok: false, erro: 'Sem permissão para comentar neste chamado.' };
+    if (rp.status === 401 || rp.status === 403) return { ok: false, erro: 'Sem permissão para comentar neste chamado.', ...(rp.status === 401 ? { tokenInvalido: true } : {}) };
     if (rp.status === 404) return { ok: false, erro: `Ticket ${issue} não encontrado.` };
     if (!rp.ok) { const t = await rp.text().catch(() => ''); return { ok: false, erro: `Jira ${rp.status}: ${t.slice(0, 300)}` }; }
     const cj = await rp.json().catch(() => ({}));

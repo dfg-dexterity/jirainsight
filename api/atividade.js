@@ -3,8 +3,9 @@
 // e devolve eventos compactos + mapas de apoio. A atribuição "quem fez" vem do
 // AUTOR no changelog (não do assignee).
 import {
-  rangeFor, normalizaJanela, cacheGet, cacheSet, cacheSetTTL, jiraBase, json,
+  rangeFor, normalizaJanela, cacheGet, cacheSetTTL, jiraBase, json,
 } from './_lib/util.js';
+import { medeResposta, cacheLe, cacheGrava } from './_lib/marcas.js';
 import { coletaAtividade } from './_lib/atividade.js';
 
 // GET /api/atividade?fluxo=1 — Fluxo de atividade do Jira (feed Atom do activity stream).
@@ -45,12 +46,14 @@ async function fluxoAtividade(req, res) {
 }
 
 export default async function handler(req, res) {
+  // 🏷 a atividade (transições, comentários, criações) muda com a marca de `listas`; Server-Timing em tudo.
+  const ctx = medeResposta(res, { tipo: 'listas' });
   try {
     if (req.query && req.query.fluxo) return await fluxoAtividade(req, res);
     const janela = normalizaJanela((req.query && req.query.janela) || '7d');
     const ck = `atividade:${janela}`;
     // ?nocache=1 força a leitura fresca (o resultado novo ainda alimenta o cache).
-    const cached = (req.query && req.query.nocache === '1') ? null : cacheGet(ck);
+    const cached = await cacheLe(ctx, ck, !!(req.query && req.query.nocache === '1'));
     if (cached) return json(res, 200, cached);
 
     const r = rangeFor(janela);
@@ -70,7 +73,7 @@ export default async function handler(req, res) {
       resumos: col.resumos,
       eventos: col.eventos,
     };
-    return json(res, 200, cacheSet(ck, payload));
+    return json(res, 200, await cacheGrava(ctx, ck, payload));
   } catch (err) {
     return json(res, 500, { erro: String(err && err.message ? err.message : err) });
   }

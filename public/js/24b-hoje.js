@@ -924,6 +924,7 @@ function hjLinhaTempoHTML(d, dia){
   </div>`;
 }
 function renderHoje(){
+  planGatePreCarrega();   // ⚡ trava do planejamento ligada: o plano da semana já está a caminho quando a pessoa apontar (04)
   const cont=document.getElementById('conteudo'); const h=hjSt(); const idp=idApontar(); const d=hjD();
   const time=estado.vista==='hojetime';
   if(!idp){ cont.replaceChildren(el(`<div class="card full"><h2>📆 Hoje <span>o seu dia num lugar só</span></h2>

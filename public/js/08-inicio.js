@@ -190,7 +190,7 @@ function axCarregaSemana(forca){
   const hoje=hojeSP(); const seg=semChave(hoje);
   // sem o cache de 20 min do servidor quando pedido (↻/🔄), quando houve lançamento depois da última leitura ou nos 21 min
   // seguintes a qualquer lançamento deste navegador — o mesmo critério da janela das MINHAS horas (13)
-  const nc=!!(forca||ax.semSujo||tkNocacheHoras()||horasDepoisDe(ax.semEm));
+  const nc=!!(forca||ax.semSujo||tkNocacheHoras()||(!window.__jiMarcas&&horasDepoisDe(ax.semEm)));   // ⚡ com X-JI-Marcas o servidor já descarta o cache anterior ao lançamento (01)
   const pedidoEm=Date.now();   // hora do PEDIDO: um lançamento feito com a leitura no ar ainda vale como "depois"
   fetch(`/api/tempo?desde=${encodeURIComponent(seg)}&ate=${encodeURIComponent(hoje)}${nc?'&nocache=1':''}`)
     .then(r=>r.json()).then(j=>{ ax.semCarr=false;

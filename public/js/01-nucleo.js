@@ -485,7 +485,14 @@ function tkFiltraResposta(u, r){
 // categoria = statusCategory.key do status em que o ticket FICOU (new | indeterminate | done).
 function tkStatusMudou(k, categoria){ if(categoria==='done') tkSaiu(k); else if(categoria) tkVoltou(k); }
 function tkEscreveu(){ const o=tkLe(); o.e=Date.now(); tkGrava(o); }
-function tkNocache(){ const e=tkLe().e; return e>0&&(Date.now()-e)<TK_NOCACHE_MS; }
+// ⚡ X-JI-Marcas (login-perf, 2026-11-28): quando o SERVIDOR confere o próprio cache contra as marcas "horas"/"listas" gravadas
+// no banco (cada escrita toca a marca; cache criado antes dela não vale), o navegador NÃO precisa mais furar o cache com
+// `nocache=1` por 21/6 min depois de cada escrita — era isso que fazia quem aponta o dia inteiro viver sem cache (e lento).
+// O sinal é o cabeçalho `X-JI-Marcas: 1` nas respostas de /api/tempo e /api/vencimentos (ligado/desligado pelo embrulho do
+// fetch, abaixo): sem ele (servidor sem marcas, banco fora do ar) tudo segue como antes. O ↻/🔄 (`forca`) continuam sem cache:
+// mudança feita direto no Jira não passa por marca nenhuma.
+window.__jiMarcas=false;
+function tkNocache(){ if(window.__jiMarcas) return false; const e=tkLe().e; return e>0&&(Date.now()-e)<TK_NOCACHE_MS; }
 // ---- ⏱ HORAS QUE ACABARAM DE SER LANÇADAS (2026-11-24, a pedido do usuário: "criei os tickets, coloquei as horas
 // neles e elas não aparecem aqui") ----
 // As horas do período (📊 Timesheet, 🏆 Ranking, Resumo…) vêm de `estado.tempo`, lido de /api/tempo — que fica 20 min
@@ -501,7 +508,7 @@ function tkNocache(){ const e=tkLe().e; return e>0&&(Date.now()-e)<TK_NOCACHE_MS
 const TK_HORAS_NOCACHE_MS=21*60*1000;
 const TK_HORAS_ASSENTA_MS=90*1000;
 function tkEscreveuHoras(){ const o=tkLe(); o.h=Date.now(); o.e=o.h; tkGrava(o); }
-function tkNocacheHoras(){ const h=tkLe().h; return h>0&&(Date.now()-h)<TK_HORAS_NOCACHE_MS; }
+function tkNocacheHoras(){ if(window.__jiMarcas) return false; const h=tkLe().h; return h>0&&(Date.now()-h)<TK_HORAS_NOCACHE_MS; }
 // Sem prazo (revisão do PR #245): quem lança horas e só abre o Timesheet 25 min depois ainda está com os dados lidos
 // ANTES do lançamento — o que decide é a hora da leitura, não há quanto tempo foi o lançamento. (O prazo de 21 min é
 // só do `nocache`: depois dele a cópia do servidor anterior ao lançamento já venceu sozinha.)
@@ -515,6 +522,7 @@ function horasDepoisDe(em){ const h=tkLe().h; return !!h && (Number(em)||0) < h;
 // Resposta de um POST /api/transicao (chamado pelo embrulho do fetch, ANTES de a tela continuar).
 function tkDepoisDaTransicao(j){
   if(!j||j.ok!==true||!j.issue) return;
+  if(!j.transicoes){ try{ if(typeof apTrInvalida==='function') apTrInvalida(j.issue); }catch(e){} }   // ⚡ o status pode ter mudado: a lista de opções em cache (13) sai
   if(j.excluido) tkSaiu(j.issue);
   else if(j.status&&j.status.categoria) tkStatusMudou(j.issue, j.status.categoria);
 }
@@ -549,6 +557,8 @@ function tkDepoisDaTransicao(j){
         const off=r.headers.get('X-JI-Offline');
         if(off) offlineMarca(off);
         else if(r.ok && navigator.onLine!==false) offlineLimpa();
+        // ⚡ as leituras de horas/listas dizem se o servidor as confere contra as marcas (ver tkNocache)
+        if(r.ok&&(u.pathname==='/api/tempo'||u.pathname==='/api/vencimentos')) window.__jiMarcas=(r.headers.get('X-JI-Marcas')==='1'&&!off);
       }catch(e){}
       return tkFiltraResposta(u, r);   // 🪦 lista de abertos sem o ticket que acabou de ser concluído
     });
@@ -709,17 +719,21 @@ async function carrega(periodo, forca){
   removeUsuariosTecnicos(t, a);
   aplicaVigenciaUsuarios(usuarios, t, a);
   estado.tempo=t; estado.atividade=a; estado.usuarios=usuarios; estado.usuariosInativos=inativos; estado.avisoAtiv=aviso;
-  // Dados frescos do Clockwork já incluem o que foi apontado nos dias que o período cobre: o acumulador otimista desses
-  // dias sai. Dentro da janela própria do ⏱ Apontar (meusLogs) ele FICA — a releitura dela (sem cache, marcada aqui)
-  // é quem reconcilia, senão um apontamento recém-feito sumiria até o Clockwork responder de novo.
-  { const ap=estado.apontar; const m=ap.meusLogs; const mt=(t&&t.meta)||{};
-    const cobre=(d)=>!!(m&&m.de&&d>=m.de&&d<=m.ate);
-    const noPeriodo=(d)=>!!(mt.startDate&&mt.endDate&&d>=mt.startDate&&d<=mt.endDate);
-    ap.extraLogs=(ap.extraLogs||[]).filter(x=>cobre(x.d)||!noPeriodo(x.d));
-    const por={}; ap.extraLogs.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por;
-    ap.meusLogsSujo=true; ap.recentes=null;
-    if(forca&&estado.acoes) estado.acoes.semSujo=true; }   // ⏱ Apontamento do time da Início: o ↻ do topo também o relê sem cache
+  aposLeituraDoPeriodo(t, forca);
   estado.cache[periodo]={tempo:t,atividade:a,usuarios,inativos,avisoAtiv:aviso,lidoEm:pedidoEm};
+}
+// Dados frescos do Clockwork já incluem o que foi apontado nos dias que o período cobre: o acumulador otimista desses
+// dias sai. Dentro da janela própria do ⏱ Apontar (meusLogs) ele FICA — a releitura dela (sem cache, marcada aqui)
+// é quem reconcilia, senão um apontamento recém-feito sumiria até o Clockwork responder de novo.
+// (Separado do carrega() em 2026-11-28: `recarregaHoras` — a releitura SÓ do tempo depois de lançar — faz o mesmo.)
+function aposLeituraDoPeriodo(t, forca){
+  const ap=estado.apontar; const m=ap.meusLogs; const mt=(t&&t.meta)||{};
+  const cobre=(d)=>!!(m&&m.de&&d>=m.de&&d<=m.ate);
+  const noPeriodo=(d)=>!!(mt.startDate&&mt.endDate&&d>=mt.startDate&&d<=mt.endDate);
+  ap.extraLogs=(ap.extraLogs||[]).filter(x=>cobre(x.d)||!noPeriodo(x.d));
+  const por={}; ap.extraLogs.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por;
+  ap.meusLogsSujo=true; ap.recentes=null;
+  if(forca&&estado.acoes) estado.acoes.semSujo=true;   // ⏱ Apontamento do time da Início: o ↻ do topo também o relê sem cache
 }
 
 // Remove apps/bots do Jira (Automation, BigGantt…) dos dados antes de usar,

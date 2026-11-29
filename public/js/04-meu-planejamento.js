@@ -1275,6 +1275,19 @@ function planGateCarrega(w){
     .catch(()=>undefined).then(x=>{ delete mp.meuP[w]; return x; });
   mp.meuP[w]=p; return p;
 }
+// ⚡ Pré-carga (login-perf P3, 2026-11-28): com a trava LIGADA, a 1ª gravação da semana esperava `POST ?plan=1` (+1 ida) antes
+// do POST do apontamento. As telas que gravam horas (⏱ Apontar, 🛠 Gestão, 📆 Hoje) pedem o plano da semana de HOJE ao
+// serem desenhadas — dispara-e-segue, no máximo uma vez por semana e sessão (falha silenciosa: o `planGate` lê de novo quando
+// a pessoa realmente grava). Sem trava ligada ou sem identidade, nada é pedido.
+const _pgPre={};
+function planGatePreCarrega(){
+  try{
+    if(!planGateAtivo()) return;
+    const id=idApontar(); if(!(id&&id.accountId)) return;
+    const w=semChave(hojeSP()); const mp=estado.minhasemana; if(_pgPre[w]||(mp&&mp.meu&&mp.meu[w]!==undefined)) return;
+    _pgPre[w]=true; planGateCarrega(w);
+  }catch(e){}
+}
 // A porta: devolve true para seguir com o apontamento. `dias` = um dia ou uma lista ('AAAA-MM-DD').
 async function planGate(dias){
   if(!planGateAtivo()) return true;

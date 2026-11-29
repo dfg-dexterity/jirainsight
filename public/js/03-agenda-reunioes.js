@@ -910,17 +910,22 @@ async function agConfirma(){
       if(extras.length){ logAcao({acao:'agenda-convidar-extra', t:key, para:extras.join(', ').slice(0,200), motivo:`fora do convite: ${String(ev.titulo||'').slice(0,100)}`, n:extras.length, ok:true}, false); gravar=true; }
     }
     // ✅ reunião realizada → o ticket sai de "📆 Reunião Agendada" (só nesse status; nunca em reunião futura).
-    let concl=null;
-    if(!futura){ concl=await agConcluiReuniao(key, id); if(concl.feito) gravar=true;
-      else if(concl.motivo==='erro'||concl.motivo==='sem-transicao') avisos.push(`⚠ Não consegui concluir o ticket${concl.erro?` (${concl.erro})`:' (o fluxo não tem a transição)'} — mude o status no Jira.`); }
+    // ⚡ (login-perf P6, 2026-11-28) a conclusão (listar + transição + releitura no Jira) NÃO é esperada: o envio das horas e dos
+    // convites já foi confirmado (`ok:true`), então o modal fecha e o ✓ aparece na hora; a conclusão segue em segundo plano —
+    // o aviso do status novo (e a gravação extra do histórico, só se concluiu) vêm depois; falha vira aviso.
+    let conclP=null;
+    if(!futura){ conclP=agConcluiReuniao(key, id).catch(()=>({ feito:false, motivo:'erro' })); }
     // 🙋 Nenhuma hora SUA saiu (você estava desmarcado, ou ninguém foi marcado) e você não tem horas neste ticket neste
     // dia: dito com todas as letras — era assim, calado, que o ticket nascia sem as horas de quem o criou.
     if(!eu&&!futura&&!((typeof apMeuNoTicket==='function'?apMeuNoTicket(key, dia):0)>0))
       avisos.push(`ℹ As SUAS horas NÃO foram lançadas no ${key} (você estava desmarcado). Se participou, lance pelo ⏱ Apontar.`);
     try{ invalidaCacheDados(); }catch(e){}
     if(gravar) salvaCfg();
-    toast(`✓ ${key}${meu&&meu.ok?` · ${fmtH(seg)} apontadas no seu usuário`:''}${convidados?` · ${convidados} convite(s) de apontamento enviados${extras.length?` (${extras.length} fora do convite)`:''}`:''}${concl&&concl.feito?` · status ${concl.para}`:''}`,'ok');
+    toast(`✓ ${key}${meu&&meu.ok?` · ${fmtH(seg)} apontadas no seu usuário`:''}${convidados?` · ${convidados} convite(s) de apontamento enviados${extras.length?` (${extras.length} fora do convite)`:''}`:''}`,'ok');
     avisos.forEach(a=>toast(a,'warn'));
+    if(conclP) conclP.then(concl=>{
+      if(concl&&concl.feito){ try{ salvaCfg(); }catch(e){} toast(`✓ ${key} → ${concl.para}`,'ok'); }
+      else if(concl&&(concl.motivo==='erro'||concl.motivo==='sem-transicao')) toast(`⚠ Não consegui concluir o ticket ${key}${concl.erro?` (${concl.erro})`:' (o fluxo não tem a transição)'} — mude o status no Jira.`,'warn'); });
     _agM=null; fechaModal();
     // o 📝 pode ter sido aberto pelo 📆 Hoje (24b) ou pela Início: redesenha a tela que está aberta — nunca troca pela Agenda
     if(ev.uid) agTiraAlerta(ev.uid);   // ⏰ o alerta do fim do dia desta reunião sai do 📥 Inbox

@@ -19,6 +19,8 @@
 // As horas de OUTRAS pessoas não passam por aqui: a API do Jira só cria worklog no nome de quem tem o token,
 // então a tela manda um CONVITE (POST /api/apontar {convidar}) por pessoa e dia, e cada uma confirma com 1 clique.
 import { jiraBase, cacheClear, json } from './util.js';
+import { idParaEscrever, respostaTokenInvalido } from './sessao.js';
+import { comMarca } from './marcas.js';
 
 const RE_ISSUE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 const RE_PROJ = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -31,7 +33,6 @@ export const TF_LIMITES = {
   historico: 15000,          // caracteres do comentário do histórico (ADF de um parágrafo por linha pesa)
 };
 
-const auth = (email, token) => 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64');
 const txt = (v, n) => String(v == null ? '' : v).slice(0, n);
 const dataHoraBR = (iso) => {
   const s = String(iso || '');
@@ -43,6 +44,8 @@ const nomeDe = (u) => (u && (u.displayName || u.emailAddress)) || '—';
 
 async function jira(base, headers, path, opts) {
   const r = await fetch(`${base}${path}`, { ...(opts || {}), headers: { ...headers, ...((opts && opts.headers) || {}) } });
+  // S5: 401 = token vencido/revogado — nada mais nesta etapa vai funcionar; sobe para o despachante responder 401 {precisaToken, tokenInvalido}
+  if (r.status === 401) throw Object.assign(new Error('Identificação inválida — confira o e-mail e o token de API do Jira.'), { status: 401 });
   let j = null;
   const t = r.status === 204 ? '' : await r.text();
   try { j = t ? JSON.parse(t) : null; } catch (e) { j = null; }
@@ -513,17 +516,24 @@ async function excluir(base, headers, b) {
 }
 
 const ETAPAS = { ler, conferir, destino, comentarios, anexos, vinculos, remotos, filhos: filhosMover, historico, horas, excluir };
+// 🏷 marcas de mudança: toda etapa que ESCREVE toca `listas`; as que movem/apagam apontamentos (horas, excluir — a exclusão leva as horas
+// da origem junto) tocam também `horas`. ler/conferir só leem. A marca anda em paralelo com a etapa inteira (comMarca).
+const MARCAS_ETAPA = { destino: ['listas'], comentarios: ['listas'], anexos: ['listas'], vinculos: ['listas'], remotos: ['listas'],
+  filhos: ['listas'], historico: ['listas'], horas: ['horas', 'listas'], excluir: ['horas', 'listas'] };
 
 export async function transferir(req, res, b) {
-  const email = String(b.email || '').trim(); const token = String(b.token || '').trim();
-  if (!email || !email.includes('@') || !token) return json(res, 400, { erro: 'Identifique-se (e-mail + token de API do Jira).' });
+  const id = await idParaEscrever(req, res, b, 'Identifique-se (e-mail + token de API do Jira).');
+  if (!id) return;
   const fn = ETAPAS[String(b.transf || '')];
   if (!fn) return json(res, 400, { erro: 'Etapa da transferência desconhecida.' });
-  const headers = { Authorization: auth(email, token), Accept: 'application/json' };
+  const headers = { Authorization: id.auth, Accept: 'application/json' };
   try {
-    const { status, corpo } = await fn(jiraBase(), headers, b);
+    const tipos = MARCAS_ETAPA[String(b.transf || '')];
+    const exec = fn(jiraBase(), headers, b);
+    const { status, corpo } = tipos ? await comMarca(tipos, exec) : await exec;
     return json(res, status, corpo);
   } catch (e) {
-    return json(res, e && e.status === 401 ? 401 : 200, { ok: false, erro: String((e && e.message) || e).slice(0, 300) });
+    if (e && e.status === 401) return respostaTokenInvalido(res, String((e && e.message) || e).slice(0, 300));
+    return json(res, 200, { ok: false, erro: String((e && e.message) || e).slice(0, 300) });
   }
 }

@@ -17,7 +17,7 @@
 //
 // Rotas:
 //   GET  ?convites=1&accountId=X                          -> convites pendentes da pessoa
-//   POST { validar:true, email, token }                   -> confirma credenciais (GET /myself)
+//   POST { validar:true, email, token }                   -> confirma credenciais (GET /myself, em cache de 10 min)
 //   POST { issue, segundos, inicio, hora?, comentario?, email, token } -> cria o worklog próprio
 //          (hora = 'HH:MM' em São Paulo, opcional — o 📞 Call tracking manda o início real da ligação;
 //           sem ela o worklog nasce às 09:00, como sempre)
@@ -28,6 +28,8 @@
 import { randomUUID } from 'node:crypto';
 import { jiraBase, cacheClear, json, jiraUsuariosAtivos } from './_lib/util.js';
 import { notificaPessoas } from './_lib/notifica.js';
+import { identidade, sessaoDoPedido, credJira, respostaTokenInvalido } from './_lib/sessao.js';
+import { comMarca, medeResposta } from './_lib/marcas.js';
 
 const RE_ISSUE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -36,6 +38,7 @@ const MIN_SEG = 60;            // 1 minuto
 const MAX_SEG = 24 * 3600;     // 24 horas por lançamento
 const MAX_PESSOAS = 100;       // por convite
 const CONVITE_DIAS = 21;       // convites mais velhos que isso não aparecem mais
+const CONVITE_PARALELO = 4;    // pessoas de um convite em voo ao mesmo tempo
 
 function lerBody(req) {
   return new Promise((resolve) => {
@@ -48,10 +51,6 @@ function lerBody(req) {
     req.on('end', () => { try { resolve(JSON.parse(d || '{}')); } catch (e) { resolve({}); } });
     req.on('error', () => resolve({}));
   });
-}
-
-function authDe(email, token) {
-  return 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64');
 }
 
 // ---------------- Supabase (mesmo armazenamento da config compartilhada) ----------------
@@ -81,15 +80,7 @@ async function sbUpdate(s, id, patch) {
   if (!r.ok) throw new Error(`Supabase ${r.status}: ${(await r.text()).slice(0, 200)}`);
 }
 
-// ---------------- Jira: identidade e worklog ----------------
-async function jiraMyself(base, headers) {
-  const r = await fetch(`${base}/rest/api/3/myself`, { headers });
-  if (r.status === 401 || r.status === 403) return { ok: false, erro: 'Credenciais inválidas — confira o e-mail e o token.' };
-  if (!r.ok) return { ok: false, erro: `Jira ${r.status}: ${(await r.text()).slice(0, 200)}` };
-  const me = await r.json();
-  return { ok: true, accountId: me.accountId || '', nome: me.displayName || '', email: me.emailAddress || '' };
-}
-
+// ---------------- Jira: worklog (a identidade mora em api/_lib/sessao.js) ----------------
 async function criaWorklog(base, headers, { issue, segundos, inicio, comentario, hora }) {
   const corpo = {
     timeSpentSeconds: segundos,
@@ -104,11 +95,13 @@ async function criaWorklog(base, headers, { issue, segundos, inicio, comentario,
       content: [{ type: 'paragraph', content: [{ type: 'text', text: comentario }] }],
     };
   }
-  const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}/worklog`, {
+  // 🏷 a marca de `horas`+`listas` sai EM PARALELO com a escrita (api/_lib/marcas.js): a latência é a do Jira, não a soma.
+  const r = await comMarca(['horas', 'listas'], fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}/worklog`, {
     method: 'POST', headers, body: JSON.stringify(corpo),
-  });
+  }));
   if (r.status === 401 || r.status === 403) {
-    return { ok: false, erro: 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.' };
+    // 401 = token vencido/revogado (o painel pede o token de novo e repete); 403 = sem permissão no projeto (segue como sempre)
+    return { ok: false, erro: 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.', ...(r.status === 401 ? { tokenInvalido: true } : {}) };
   }
   if (r.status === 404) {
     return { ok: false, erro: `Ticket ${issue} não encontrado (ou sem permissão de visualizar).` };
@@ -126,7 +119,7 @@ async function clockworkDireto({ issue, segundos, inicio, comentario, accountId 
   const token = process.env.CLOCKWORK_API_TOKEN || '';
   if (process.env.CLOCKWORK_ESCRITA !== '1' || !token) return null;
   try {
-    const r = await fetch('https://api.clockwork.report/v1/worklogs', {
+    const r = await comMarca(['horas', 'listas'], fetch('https://api.clockwork.report/v1/worklogs', {
       method: 'POST',
       headers: { Authorization: `Token ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({
@@ -136,7 +129,7 @@ async function clockworkDireto({ issue, segundos, inicio, comentario, accountId 
         comment: comentario || '',
         author: { accountId },
       }),
-    });
+    }));
     if (r.ok) {
       const d = await r.json().catch(() => ({}));
       return { ok: true, worklogId: String(d.id || '') };
@@ -309,6 +302,7 @@ async function criarConvites(req, res, b, base, headers, me) {
   // Confere o ticket (com o token do organizador) e pega o resumo para o convite.
   const ri = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}?fields=summary`, { headers });
   if (ri.status === 404) return json(res, 200, { ok: false, erro: `Ticket ${issue} não encontrado (ou sem permissão de visualizar).` });
+  if (ri.status === 401) return respostaTokenInvalido(res, `Jira 401: ${(await ri.text()).slice(0, 200)}`);
   if (!ri.ok) return json(res, 200, { ok: false, erro: `Jira ${ri.status}: ${(await ri.text()).slice(0, 200)}` });
   const resumo = (((await ri.json()).fields || {}).summary || '').slice(0, 300);
 
@@ -318,31 +312,40 @@ async function criarConvites(req, res, b, base, headers, me) {
     criado_por: me.accountId, criado_por_nome: me.nome || me.email,
   };
 
+  // 🚀 pessoas EM PARALELO (no máximo 4 em voo; eram uma a uma em série) — a ORDEM das linhas, dos pendentes e do primeiro erro
+  // do Clockwork é a do pedido: cada pessoa devolve o seu resultado e a junção abaixo é sequencial.
+  const trata = async (p) => {
+    const row = { ...comum, account_id: p.accountId, nome: p.nome, status: 'pendente', worklog_id: '', erro: '' };
+    if (p.accountId === me.accountId) {
+      // O organizador aponta o dele na hora, com o próprio token.
+      const proprio = await criaWorklog(base, headers, { issue, segundos, inicio, comentario });
+      if (proprio.ok) { row.status = 'confirmado'; row.worklog_id = proprio.worklogId; }
+      else row.erro = proprio.erro.slice(0, 300);
+      return { row, proprio };
+    }
+    const d = await clockworkDireto({ issue, segundos, inicio, comentario, accountId: p.accountId });
+    let direto = false; let erroDir = '';
+    if (d && d.ok) { row.status = 'direto'; row.worklog_id = d.worklogId; direto = true; }
+    else if (d && !d.ok) { row.erro = d.erro.slice(0, 300); erroDir = d.erro; }
+    return { row, direto, erroDir, pendente: row.status === 'pendente' ? { accountId: p.accountId, nome: p.nome, email: p.email } : null };
+  };
+  const resultados = new Array(pessoas.length);
+  let proximo = 0;
+  const trabalhador = async () => { while (proximo < pessoas.length) { const i = proximo; proximo += 1; resultados[i] = await trata(pessoas[i]); } };
+  await Promise.all(Array.from({ length: Math.min(CONVITE_PARALELO, pessoas.length) }, trabalhador));
+
   let proprio = null;        // resultado do apontamento do organizador
   let diretos = 0;           // worklogs criados via Clockwork (modo direto)
   let erroDireto = '';       // primeira recusa do Clockwork (diagnóstico)
   const rows = [];
   const pendentes = [];        // {accountId, nome, email} — quem precisa ser avisado
-
-  for (const p of pessoas) {
-    const row = { ...comum, account_id: p.accountId, nome: p.nome, status: 'pendente', worklog_id: '', erro: '' };
-    if (p.accountId === me.accountId) {
-      // O organizador aponta o dele na hora, com o próprio token.
-      proprio = await criaWorklog(base, headers, { issue, segundos, inicio, comentario });
-      if (proprio.ok) { row.status = 'confirmado'; row.worklog_id = proprio.worklogId; }
-      else row.erro = proprio.erro.slice(0, 300);
-    } else {
-      const d = await clockworkDireto({ issue, segundos, inicio, comentario, accountId: p.accountId });
-      if (d && d.ok) { row.status = 'direto'; row.worklog_id = d.worklogId; diretos += 1; }
-      else if (d && !d.ok) { row.erro = d.erro.slice(0, 300); if (!erroDireto) erroDireto = d.erro; }
-      if (row.status === 'pendente') pendentes.push({ accountId: p.accountId, nome: p.nome, email: p.email });
-    }
-    rows.push(row);
+  for (const x of resultados) {
+    rows.push(x.row);
+    if (x.proprio) proprio = x.proprio;
+    if (x.direto) diretos += 1;
+    if (x.erroDir && !erroDireto) erroDireto = x.erroDir;
+    if (x.pendente) pendentes.push(x.pendente);
   }
-
-  await sbInsert(s, rows);
-  if (proprio && proprio.ok) { cacheClear('tempo:'); cacheClear('venc:'); }
-  if (diretos) { cacheClear('tempo:'); cacheClear('venc:'); }
 
   // Aviso no Teams: com TEAMS_DM_WEBHOOK_URL configurada, cada convidado recebe uma
   // MENSAGEM INDIVIDUAL (chat privado) — nada vai para o canal compartilhado. Sem
@@ -350,8 +353,9 @@ async function criarConvites(req, res, b, base, headers, me) {
   // individualmente (sem e-mail/falhas), o aviso cai para o canal para não se perder.
   let teams = 'nao-tentado';
   let teamsInfo = null;
-  if (b.avisarTeams === false) teams = 'desligado';
-  else if (pendentes.length) {
+  const avisaTudo = async () => {
+    if (b.avisarTeams === false) { teams = 'desligado'; return; }
+    if (!pendentes.length) return;
     const criadoPor = me.nome || me.email;
     teamsInfo = await avisaTeamsIndividual(req, { issue, resumo, segundos, inicio, pendentes, criadoPor });
     if (teamsInfo) {
@@ -366,7 +370,14 @@ async function criarConvites(req, res, b, base, headers, me) {
         issue, resumo, segundos, inicio, nomes: pendentes.map((p) => p.nome || p.accountId), criadoPor,
       });
     }
-  }
+  };
+  // O insert no Supabase e o aviso no Teams andam JUNTOS (o aviso era esperado DEPOIS do insert: somava os dois). Se o insert
+  // falha, o erro é o de sempre (500 com a mensagem do Supabase) — o aviso, que já saiu, só deixa o convidado sem o que confirmar
+  // até o organizador repetir (mesmo teto de 4,5 s por webhook).
+  const [ins, tm] = await Promise.allSettled([sbInsert(s, rows), avisaTudo()]);
+  if ((proprio && proprio.ok) || diretos) { cacheClear('tempo:'); cacheClear('venc:'); }
+  if (ins.status === 'rejected') throw ins.reason;
+  if (tm.status === 'rejected') throw tm.reason;
 
   return json(res, 200, {
     ok: true,
@@ -405,6 +416,7 @@ async function respondeConvite(req, res, b, base, headers, me) {
     issue: cv.issue, segundos: cv.segundos, inicio: cv.inicio, comentario: cv.comentario || '',
   });
   if (!wl.ok) {
+    if (wl.tokenInvalido) return respostaTokenInvalido(res, wl.erro);   // token vencido: o convite segue pendente, sem marcar erro
     await sbUpdate(s, id, { erro: wl.erro.slice(0, 300) });
     return json(res, 200, { ok: false, erro: wl.erro });
   }
@@ -415,6 +427,7 @@ async function respondeConvite(req, res, b, base, headers, me) {
 }
 
 export default async function handler(req, res) {
+  medeResposta(res);   // Server-Timing: total
   try {
     if (req.method === 'GET') {
       if (req.query && req.query.convites === '1') return await listarConvites(req, res);
@@ -422,29 +435,32 @@ export default async function handler(req, res) {
     }
     if (req.method !== 'POST') return json(res, 405, { erro: 'Use POST' });
     const b = await lerBody(req);
-    const email = String(b.email || '').trim();
-    const token = String(b.token || '').trim();
-    if (!email || !email.includes('@') || !token) {
-      return json(res, 400, { erro: 'Informe seu e-mail do Jira e o token de API.' });
-    }
+    // Identidade (2026-11-28): token do Jira (e-mail + token) OU a sessão do Hub (login com a Microsoft). A sessão só IDENTIFICA:
+    // para gravar no Jira (apontar, convidar, confirmar) o app ainda pede o token → 401 {ok:false, precisaToken:true}.
+    // Sem nenhuma das duas, a resposta é a de sempre.
+    if (!credJira(req, b) && !sessaoDoPedido(req)) return json(res, 400, { erro: 'Informe seu e-mail do Jira e o token de API.' });
     const base = jiraBase();
-    const headers = {
-      Authorization: authDe(email, token),
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-    };
+    const falha = (id) => (id.precisaToken
+      ? json(res, 401, { ok: false, erro: id.erro, precisaToken: true, ...(id.tokenInvalido ? { tokenInvalido: true } : {}) })
+      : json(res, id.semCredencial ? 400 : (id.status || 401), id.semCredencial ? { erro: 'Informe seu e-mail do Jira e o token de API.' } : { ok: false, erro: id.erro }));
 
     // ---- Modo validação: identifica a pessoa (e prova que o token funciona) ----
     if (b.validar) {
-      const me = await jiraMyself(base, headers);
-      if (!me.ok) return json(res, 200, { ok: false, erro: me.erro });
-      return json(res, 200, { ok: true, accountId: me.accountId, nome: me.nome || email, email: me.email || email });
+      if (!credJira(req, b)) return json(res, 400, { erro: 'Informe seu e-mail do Jira e o token de API.' });   // a sessão sozinha não prova o token
+      const me = await identidade(req, b);
+      if (!me.ok || me.via !== 'jira') return json(res, 200, { ok: false, erro: (me.ok ? 'Credenciais inválidas — confira o e-mail e o token.' : me.erro) });
+      return json(res, 200, { ok: true, accountId: me.accountId, nome: me.nome || me.email, email: me.email });
     }
 
     // ---- Convites de reunião (criar / confirmar / recusar) ----
     if (b.convidar || b.confirmarConvite || b.recusarConvite) {
-      const me = await jiraMyself(base, headers);
-      if (!me.ok) return json(res, 200, { ok: false, erro: me.erro });
+      const recusa = !b.convidar && !b.confirmarConvite;   // recusar não grava no Jira: a identidade basta
+      const id = await identidade(req, b, { exigeToken: !recusa });
+      // token que o /myself recusou (401): vencido/revogado — o painel pede de novo (S5). Outras falhas (Jira fora do ar…) seguem como sempre.
+      if (!id.ok && !recusa && !id.precisaToken && !id.semCredencial && id.status === 401) return respostaTokenInvalido(res, id.erro);
+      if (!id.ok) return recusa || id.precisaToken || id.semCredencial ? falha(id) : json(res, 200, { ok: false, erro: id.erro });
+      const me = { ok: true, accountId: id.accountId || '', nome: id.nome || '', email: id.email || '' };
+      const headers = id.auth ? { Authorization: id.auth, Accept: 'application/json', 'Content-Type': 'application/json' } : null;
       if (b.convidar) return await criarConvites(req, res, b, base, headers, me);
       return await respondeConvite(req, res, b, base, headers, me);
     }
@@ -462,8 +478,13 @@ export default async function handler(req, res) {
     if (!RE_DATA.test(inicio)) return json(res, 400, { erro: 'Data inválida.' });
     if (hora && !RE_HORA.test(hora)) return json(res, 400, { erro: 'Hora inválida (use HH:MM).' });
 
+    // A própria escrita no Jira prova o token: nenhuma ida extra ao /myself (regra de desempenho da `identidade`).
+    const id = await identidade(req, b, { exigeToken: true, semConferir: true });
+    if (!id.ok) return falha(id);
+    const headers = { Authorization: id.auth, Accept: 'application/json', 'Content-Type': 'application/json' };
+
     const wl = await criaWorklog(base, headers, { issue, segundos, inicio, comentario, hora });
-    if (!wl.ok) return json(res, 200, { ok: false, erro: wl.erro });
+    if (!wl.ok) return wl.tokenInvalido ? respostaTokenInvalido(res, wl.erro) : json(res, 200, { ok: false, erro: wl.erro });
 
     // O dado mudou: derruba os caches desta instância para refletir mais rápido.
     cacheClear('tempo:');

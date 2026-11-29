@@ -5,6 +5,8 @@
 // Corpo: { itens:[{projeto, tipoId, resumo, descricao?, respId?, paiKey?}], email, token }
 // Resposta: { ok, criados:[{indice,key,resumo}], erros:[{indice,erro}] }
 import { jiraBase, jiraAuthHeader, cacheClear, cacheGet, cacheSetTTL, json, jiraUsuariosAtivos, jiraSearchAll } from './_lib/util.js';
+import { identidade, sessaoDoPedido, credJira, respostaTokenInvalido } from './_lib/sessao.js';
+import { comMarca, marcaToca } from './_lib/marcas.js';   // 🏷 marcas de mudança entre instâncias (toda escrita toca, em paralelo)
 import { CF_INICIO } from './_lib/projetos.js';   // 📅 "Data de início" do épico (cronograma editável, 2026-10-21)
 
 // Campo "Departamento Dexterity" (tarefas avulsas/TAD): o id do custom field é
@@ -246,9 +248,6 @@ async function reportar(res, b, base, headersPessoa, quem) {
   const t = RP_TIPOS[b.tipo];
   if (!t) return json(res, 400, { erro: 'Escolha o tipo: bug, melhoria ou dúvida.' });
   if (!rpTxt(b.titulo, 200)) return json(res, 400, { erro: 'Dê um título ao relato.' });
-  if (!(await meusConfereIdentidade(base, headersPessoa, quem.email, String(b.token || '').trim()))) {
-    return json(res, 401, { erro: 'O Jira não aceitou o seu e-mail/token — refaça a identificação (Trocar usuário) e tente de novo.' });
-  }
   const ctx = reportarContexto(b.contexto);
   const tx = reportarTextos(b, quem, ctx);
   const avisos = [];
@@ -280,7 +279,7 @@ async function reportar(res, b, base, headersPessoa, quem) {
           project: { key: projeto }, issuetype: { id: alvo.id }, summary: resumo,
           description: adf(tx.jira), labels: ['hub-feedback', t.label],
         };
-        const rc = await fetch(`${base}/rest/api/3/issue`, { method: 'POST', headers: tent.headers, body: JSON.stringify({ fields }) });
+        const rc = await comMarca(['listas'], fetch(`${base}/rest/api/3/issue`, { method: 'POST', headers: tent.headers, body: JSON.stringify({ fields }) }));
         let dc = {};
         try { dc = await rc.json(); } catch (e) { /* sem corpo */ }
         if (rc.ok && dc.key) {
@@ -355,6 +354,8 @@ async function editaLote(res, b, base, headers) {
     if (l.acao === 'rm' && !RE_LINK_ID.test(String(l.id || ''))) return json(res, 400, { erro: 'Dependência inválida (id).' });
   }
   const resultados = [];
+  let n401 = 0;
+  const mt = marcaToca(['listas']);   // 🏷 em paralelo com as escritas do lote
   // Lotes de 5 em paralelo — gentil com o rate limit do Jira.
   for (let i = 0; i < itens.length; i += 5) {
     await Promise.all(itens.slice(i, i + 5).map(async (it) => {
@@ -372,6 +373,7 @@ async function editaLote(res, b, base, headers) {
         let msg = '';
         try { const j = await r.json(); msg = [...(j.errorMessages || []), ...Object.values(j.errors || {})].join(' '); } catch (e) { /* sem corpo */ }
         if (r.status === 401 || r.status === 403) msg = msg || 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.';
+        if (r.status === 401) n401 += 1;
         resultados.push({ key, ok: false, erro: (msg || `Jira ${r.status}`).slice(0, 300) });
       } catch (e) {
         resultados.push({ key, ok: false, erro: String(e && e.message ? e.message : e).slice(0, 300) });
@@ -397,6 +399,7 @@ async function editaLote(res, b, base, headers) {
       }
     } catch (e) { linksRes.push({ acao: l.acao, ok: false, erro: String(e && e.message ? e.message : e).slice(0, 300) }); }
   }
+  await mt;
   // Datas/responsáveis/nomes/links mudaram: derruba caches de leitura desta instância (inclusive a ficha do projeto).
   cacheClear('atividade:');
   cacheClear('venc:');
@@ -404,6 +407,10 @@ async function editaLote(res, b, base, headers) {
   cacheClear('epicos:');
   const ordem = new Map(itens.map((it, i) => [String(it.key).toUpperCase(), i]));
   resultados.sort((a, b2) => (ordem.get(a.key) || 0) - (ordem.get(b2.key) || 0));
+  // Nenhuma escrita passou e o Jira disse 401: o token venceu — o painel pede de novo e repete (S5).
+  if (n401 && !resultados.some((r) => r.ok) && !linksRes.some((r) => r.ok)) {
+    return respostaTokenInvalido(res, 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.', { resultados, links: linksRes });
+  }
   return json(res, 200, { ok: resultados.every((r) => r.ok) && linksRes.every((r) => r.ok), resultados, links: linksRes });
 }
 
@@ -436,6 +443,7 @@ async function magicoProjetos(base, headers) {
   let startAt = 0;
   for (let p = 0; p < 4; p++) {
     const r = await fetch(`${base}/rest/api/3/project/search?maxResults=100&startAt=${startAt}`, { headers });
+    if (r.status === 401) return Object.assign([], { tokenInvalido: true });   // token vencido (S5): não vai para o cache; o magicoCore avisa
     if (!r.ok) break;
     const j = await r.json();
     (j.values || []).forEach((pr) => lista.push({
@@ -708,7 +716,7 @@ export async function magicoCore(b, base, headers) {
     .map((m) => (typeof m === 'string' ? { id: m } : (m || {})))
     .filter((m) => RE_ACC.test(String(m.id || ''))).slice(0, 10);
   const projetos = await magicoProjetos(base, headers);
-  if (!projetos.length) return ({ ok: false, erro: 'Não consegui listar os projetos do Jira com o seu token.' });
+  if (!projetos.length) return ({ ok: false, erro: 'Não consegui listar os projetos do Jira com o seu token.', ...(projetos.tokenInvalido ? { tokenInvalido: true } : {}) });
 
   // Sem campos explícitos → interpreta o TEXTO com a IA.
   if (!explicito) {
@@ -836,7 +844,8 @@ export async function magicoCore(b, base, headers) {
   const reporterId = RE_ACC.test(String(b.reporterId || '')) ? String(b.reporterId) : '';
   if (reporterId) fields.reporter = { id: reporterId };
   let atribuirDepois = false;
-  let r = await fetch(`${base}/rest/api/3/issue`, { method: 'POST', headers, body: JSON.stringify({ fields }) });
+  // 🏷 criar o ticket (e, no mesmo pedido, apontar horas) deixa a marca — em paralelo com a 1ª escrita
+  let r = await comMarca(tempoSeg ? ['horas', 'listas'] : ['listas'], fetch(`${base}/rest/api/3/issue`, { method: 'POST', headers, body: JSON.stringify({ fields }) }));
   if (!r.ok && reporterId) {
     // projeto/permissão que não aceita definir o relator: cria como a própria conta
     delete fields.reporter;
@@ -856,7 +865,7 @@ export async function magicoCore(b, base, headers) {
     atribuirDepois = true;
     r = await fetch(`${base}/rest/api/3/issue`, { method: 'POST', headers, body: JSON.stringify({ fields }) });
   }
-  if (!r.ok) return ({ ok: false, erro: `Jira ${r.status}: ${(await r.text()).slice(0, 300)}`, previa });
+  if (!r.ok) return ({ ok: false, erro: `Jira ${r.status}: ${(await r.text()).slice(0, 300)}`, previa, ...(r.status === 401 ? { tokenInvalido: true } : {}) });
   const key = ((await r.json()) || {}).key || '';
   const acoes = [];
   if (respId && !atribuirDepois) acoes.push({ tipo: 'responsavel', ok: true, detalhe: `responsável: ${respNome || respId}` });
@@ -1002,24 +1011,10 @@ export function meusCandidatos(atividade, chave, tickets) {
     .sort((a, b) => (b.nota - a.nota));
   return lista.slice(0, 4).map((c) => ({ ...c, nota: Math.round(c.nota * 100) / 100 }));
 }
-// O catálogo de projetos vem de um cache comum a todos: sem esta conferência, um e-mail/token
-// qualquer chegaria à IA e à leitura dos abertos (conta de serviço). Confirma no Jira (GET /myself)
-// e guarda só o hash do par por 10 min — o token nunca é guardado.
-async function meusConfereIdentidade(base, headers, email, token) {
-  const { createHash } = await import('node:crypto');
-  const ck = 'meus:eu:' + createHash('sha256').update(`${email}|${token}`).digest('hex').slice(0, 32);
-  if (cacheGet(ck)) return true;
-  const r = await fetch(`${base}/rest/api/3/myself`, { headers });
-  if (!r.ok) return false;
-  cacheSetTTL(ck, { ok: 1 }, 10);
-  return true;
-}
+// (A conferência de identidade do 🧾 meus e do 🐞 reportar mora na `identidade` única — api/_lib/sessao.js —, com /myself em cache de 10 min.)
 async function meusTickets(res, b, base, headers) {
   const texto = String(b.texto || '').trim().slice(0, 4000);
   if (!texto) return json(res, 400, { erro: 'Conte o que você fez (texto vazio).' });
-  if (!(await meusConfereIdentidade(base, headers, String(b.email || '').trim(), String(b.token || '').trim()))) {
-    return json(res, 401, { erro: 'O Jira não aceitou o seu e-mail/token — refaça a identificação (Trocar usuário) e tente de novo.' });
-  }
   const dia = /^\d{4}-\d{2}-\d{2}$/.test(String(b.dia || '')) ? String(b.dia) : magicoHojeSP();
   const projetos = await magicoProjetos(base, headers);
   if (!projetos.length) return json(res, 200, { ok: false, erro: 'Não consegui listar os projetos do Jira com o seu token.' });
@@ -1095,6 +1090,7 @@ async function magico(res, b, base, headers) {
   // em ERRO a resposta vinha sem msg e o atalho terminava mudo — agora o
   // motivo sempre viaja em msg, e o celular fala o que impediu a criação.
   if (!out.msg && out.erro) out.msg = `Não criei o ticket: ${out.erro}`;
+  if (out.tokenInvalido) { const { tokenInvalido, ...resto } = out; void tokenInvalido; return respostaTokenInvalido(res, out.erro, resto); }   // S5: token vencido
   return json(res, 200, out);
 }
 
@@ -1193,39 +1189,31 @@ export default async function handler(req, res) {
     // pela tripla version+session/context+request, antes das rotas do painel.
     if (b.version && b.request && b.request.type) return await alexaSkill(res, b);
     if (b.feedback) return await criaFeedbackGitHub(res, b);
-    const email = String(b.email || '').trim();
-    const token = String(b.token || '').trim();
-    if (!email || !email.includes('@') || !token) {
+    // Identidade (2026-11-28): token do Jira OU a sessão do Hub (login com a Microsoft). Para CRIAR/EDITAR o app ainda pede o token
+    // (401 {ok:false, precisaToken:true}); o 🧾 `meus` só lê (catálogo/abertos pela conta de serviço) e basta a identificação.
+    if (!credJira(req, b) && !sessaoDoPedido(req)) {
       return json(res, 400, { erro: 'Identifique-se (e-mail + token de API) para criar tickets.' });
     }
+    const leitura = !!(b.reportar || b.meus);   // estas já conferiam o /myself — agora em cache; as de escrita não ganham ida nenhuma
+    const id = await identidade(req, b, { exigeToken: !b.meus, semConferir: !leitura });
+    if (!id.ok) {
+      if (id.precisaToken) return json(res, 401, { ok: false, erro: id.erro, precisaToken: true });
+      if (leitura && id.status === 401) {
+        const msg = 'O Jira não aceitou o seu e-mail/token — refaça a identificação (Trocar usuário) e tente de novo.';
+        return b.reportar ? respostaTokenInvalido(res, msg) : json(res, 401, { erro: msg });   // 🐞 reportar GRAVA: o painel pede o token de novo
+      }
+      return json(res, id.status || 401, { erro: id.erro });
+    }
+    // Sem token (só o 🧾 meus com a sessão): as leituras vão pela conta de serviço, como o catálogo e os abertos já iam.
+    const headersPessoa = () => ({ Authorization: id.auth || jiraAuthHeader(), Accept: 'application/json', 'Content-Type': 'application/json' });
     if (b.reportar) {   // 🐞 Reportar bug ou melhoria: ticket no Jira + issue no GitHub, ligados
-      return await reportar(res, b, jiraBase(), {
-        Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'),
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      }, { email, nome: rpTxt(b.nome, 120) });
+      return await reportar(res, b, jiraBase(), headersPessoa(), { email: id.email, nome: rpTxt(b.nome, 120) });
     }
     if (b.meus) {   // 🧾 Preciso criar meus tickets: separa o relato em itens e acha candidatos (sem criar nada)
-      return await meusTickets(res, b, jiraBase(), {
-        Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'),
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      });
+      return await meusTickets(res, b, jiraBase(), headersPessoa());
     }
-    if (b.magico) {
-      return await magico(res, b, jiraBase(), {
-        Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'),
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      });
-    }
-    if (b.editar) {
-      return await editaLote(res, b, jiraBase(), {
-        Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'),
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      });
-    }
+    if (b.magico) return await magico(res, b, jiraBase(), headersPessoa());
+    if (b.editar) return await editaLote(res, b, jiraBase(), headersPessoa());
     const itens = Array.isArray(b.itens) ? b.itens : [];
     if (!itens.length) return json(res, 400, { erro: 'Nenhum ticket para criar.' });
     if (itens.length > MAX_ITENS) return json(res, 400, { erro: `Máximo de ${MAX_ITENS} tickets por lote.` });
@@ -1236,11 +1224,7 @@ export default async function handler(req, res) {
     if (erros.length) return json(res, 200, { ok: false, criados: [], erros });
 
     const base = jiraBase();
-    const headers = {
-      Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'),
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-    };
+    const headers = headersPessoa();
 
     // "Departamento Dexterity": resolve o custom field por projeto (só quando usado).
     const metaDepto = {};
@@ -1296,10 +1280,13 @@ export default async function handler(req, res) {
         return { fields };
       });
 
-      const r = await fetch(`${base}/rest/api/3/issue/bulk`, {
+      const r = await comMarca(['listas'], fetch(`${base}/rest/api/3/issue/bulk`, {
         method: 'POST', headers, body: JSON.stringify({ issueUpdates }),
-      });
-      if (r.status === 401 || r.status === 403) {
+      }));
+      if (r.status === 401) {   // token vencido (S5): o painel pede de novo e repete o pedido
+        return respostaTokenInvalido(res, 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.', { criados, erros: [{ indice: i, erro: 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.' }] });
+      }
+      if (r.status === 403) {
         return json(res, 200, { ok: false, criados, erros: [{ indice: i, erro: 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.' }] });
       }
       let data = {};

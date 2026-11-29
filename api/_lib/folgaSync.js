@@ -16,6 +16,7 @@
 //      JIRA_FOLGA_HORAS_DIA (sobrepõe a jornada do Odoo), FOLGA_SYNC_LOOKBACK_DIAS (14),
 //      FOLGA_SYNC_MAX (200), JIRA_FOLGA_MAP (JSON {"email":"accountId"} para exceções de mapeamento).
 import { jiraBase, jiraAuthHeader, json } from './util.js';
+import { comMarca } from './marcas.js';   // 🏷 o cron também cria ticket e worklog: avisa as outras instâncias
 
 const env = (k) => (process.env[k] || '').trim();
 const num = (v, d) => { if (v === '' || v === null || v === undefined) return d; const n = Number(v); return Number.isFinite(n) ? n : d; };
@@ -97,10 +98,10 @@ async function jiraAccountIdPorEmail(base, auth, email, mapa) {
   return (u && u.accountId) || '';
 }
 async function criaTicketJira(base, auth, fields) {
-  const r = await fetch(`${base}/rest/api/3/issue`, {
+  const r = await comMarca(['listas'], fetch(`${base}/rest/api/3/issue`, {
     method: 'POST', headers: { Authorization: auth, Accept: 'application/json', 'Content-Type': 'application/json' },
     body: JSON.stringify({ fields }),
-  });
+  }));
   const data = await r.json().catch(() => ({}));
   if (!r.ok) return { ok: false, erro: `Jira ${r.status}: ${JSON.stringify(data).slice(0, 300)}` };
   return { ok: true, key: data.key };
@@ -111,10 +112,10 @@ async function worklogClockwork({ issueKey, segundos, started, accountId, commen
   const token = env('CLOCKWORK_API_TOKEN');
   if (env('CLOCKWORK_ESCRITA') !== '1' || !token) return { ok: false, erro: 'Worklog não criado: defina CLOCKWORK_ESCRITA=1 e CLOCKWORK_API_TOKEN.' };
   try {
-    const r = await fetch('https://api.clockwork.report/v1/worklogs', {
+    const r = await comMarca(['horas', 'listas'], fetch('https://api.clockwork.report/v1/worklogs', {
       method: 'POST', headers: { Authorization: `Token ${token}`, 'Content-Type': 'application/json', Accept: 'application/json' },
       body: JSON.stringify({ issue_key: issueKey, time_spent_seconds: segundos, started, comment: comment || '', author: { accountId } }),
-    });
+    }));
     if (r.ok) { const d = await r.json().catch(() => ({})); return { ok: true, worklogId: String(d.id || '') }; }
     return { ok: false, erro: `Clockwork ${r.status}: ${(await r.text()).slice(0, 200)}` };
   } catch (e) { return { ok: false, erro: `Clockwork: ${String(e.message || e).slice(0, 200)}` }; }

@@ -88,6 +88,8 @@ import {
 } from './_lib/util.js';
 import { ajudaLeIndice, ajudaLeProc, ajudaLeBusca, ajudaRecorteIndice, ajudaSincroniza, RE_ARQ_AJUDA } from './_lib/ajuda.js';
 import { leFotos, papeisDe, recorteParaPapel, segundaDe, dataValida, meusProjetos } from './_lib/semanal.js';
+import { identidade, loginEntra, entraLimiteExcedido } from './_lib/sessao.js';
+import { entraCfg } from './_lib/entra.js';
 import { sincronizaCustos } from './_lib/custosOdoo.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { pushEnviaPara, pushLe, pushInscreve, pushCancela, pushPrefs, pushConfigurado, pushChavePublica, pushIdDe } from './_lib/push.js';
@@ -115,25 +117,14 @@ function lerBody(req) {
   });
 }
 
-// ---- Autenticação da escrita: exige um token de API do Jira válido ----
-// A config é compartilhada pelo time; qualquer pessoa autenticada do Jira pode editar,
-// mas a gravação não pode ser anônima (senão qualquer um sobrescreve metas/contratos/tokens).
+// ---- Autenticação da escrita ----
+// A config é compartilhada pelo time; qualquer pessoa identificada pode editar (token de API do Jira OU a sessão do Hub, do
+// login com a Microsoft), mas a gravação não pode ser anônima (senão qualquer um sobrescreve metas/contratos/tokens).
+// Desde 2026-11-28 é uma casca da `identidade` única (api/_lib/sessao.js): mesmo retorno de antes + `via`, com o /myself em cache de 10 min.
 async function validaJira(req) {
-  const email = String((req.headers['x-jira-email'] || '')).trim();
-  const token = String((req.headers['x-jira-token'] || '')).trim();
-  if (!email || !email.includes('@') || !token) {
-    return { ok: false, erro: 'Autenticação necessária: configure suas credenciais do Jira (aba Apontar).' };
-  }
-  const base = jiraBase();
-  if (!base) return { ok: false, erro: 'Jira não configurado no servidor.' };
-  const auth = 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64');
-  try {
-    const r = await fetch(`${base}/rest/api/3/myself`, { headers: { Authorization: auth, Accept: 'application/json' } });
-    if (r.status === 401 || r.status === 403) return { ok: false, erro: 'Credenciais do Jira inválidas.' };
-    if (!r.ok) return { ok: false, erro: `Jira ${r.status}` };
-    const me = await r.json();
-    return { ok: true, accountId: me.accountId || '', email: me.emailAddress || email, nome: me.displayName || '' };
-  } catch (e) { return { ok: false, erro: 'Falha ao validar no Jira.' }; }
+  const id = await identidade(req, {});
+  if (!id.ok) return { ok: false, erro: id.semCredencial ? 'Autenticação necessária: configure suas credenciais do Jira (aba Apontar) ou entre com a Microsoft.' : id.erro };
+  return { ok: true, accountId: id.accountId || '', email: id.email || '', nome: id.nome || '', via: id.via };
 }
 
 // ===================== 📋 Meu Planejamento (planejamento semanal) =====================
@@ -159,19 +150,12 @@ function canonJson(v) {
 const RE_DATA_P = /^\d{4}-\d{2}-\d{2}$/;
 const RE_PROJ_P = /^[A-Za-z][A-Za-z0-9_]*$/;
 
-// Identidade validada no Jira com cache curto (chave = hash do par credencial;
-// o token NUNCA é gravado — só o digest efêmero em memória).
+// Identidade da pessoa (token do Jira validado com cache de 10 min por digest do par — o token NUNCA é gravado — ou a sessão do Hub).
+// Casca da `identidade` única (api/_lib/sessao.js).
 async function planAuth(req) {
-  const email = String((req.headers['x-jira-email'] || '')).trim();
-  const token = String((req.headers['x-jira-token'] || '')).trim();
-  if (!email || !token) return { ok: false, erro: 'Identifique-se (e-mail + token do Jira) para usar o planejamento.' };
-  const ck = 'plan:eu:' + crypto.createHash('sha256').update(`${email}|${token}`).digest('hex').slice(0, 32);
-  const c = cacheGet(ck);
-  if (c) return c;
-  const v = await validaJira(req);
-  if (!v.ok) return v;
-  const me = { ok: true, accountId: v.accountId, email: v.email, nome: v.nome || '' };
-  return cacheSetTTL(ck, me, 10);
+  const id = await identidade(req, {});
+  if (!id.ok) return { ok: false, erro: id.semCredencial ? 'Identifique-se (Microsoft ou e-mail + token do Jira) para usar o planejamento.' : id.erro };
+  return { ok: true, accountId: id.accountId || '', email: id.email || '', nome: id.nome || '', via: id.via };
 }
 
 function sbFetch(base, headers, caminho, opts) {
@@ -1799,10 +1783,51 @@ export function portalHorasContrato(c) {
     minMes: ams ? (Number(c && c.minMes) || 0) : 0, tetoMes: ams ? (Number(c && c.tetoMes) || 0) : 0 };
 }
 
+// ===========================================================================
+// 🔑 LOGIN (2026-11-28) — sub-rota ?auth, sem função nova. Sempre `no-store`; não existe no host do portal (a cerca do handler).
+//   GET  ?auth=cfg                                   → { ok, entra:{ ativo, tenant, clientId, autorizar } } (sem segredo)
+//   POST ?auth=1 {acao:'entra', code, verifier, nonce, redirect} → sessão do Hub (a lógica mora em api/_lib/sessao.js e entra.js)
+//   POST ?auth=1 {acao:'eu'} (+ Authorization ou x-jira-*)       → { ok, accountId, email, nome, via, temToken }
+// ===========================================================================
+function ipDe(req) {
+  const h = req.headers || {};
+  const f = String(h['x-forwarded-for'] || '').split(',')[0].trim();
+  return f || String(h['x-real-ip'] || '') || String((req.socket && req.socket.remoteAddress) || '') || 'desconhecido';
+}
+async function authRota(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  const q = String((req.query && req.query.auth) || '');
+  if (req.method === 'GET' && q === 'cfg') {
+    const c = entraCfg();
+    return json(res, 200, { ok: true, entra: { ativo: c.ativo, tenant: c.ativo ? c.tenant : '', clientId: c.ativo ? c.clientId : '',
+      autorizar: c.ativo ? `${c.autoridade}/${c.tenant}/oauth2/v2.0/authorize` : '' } });
+  }
+  if (req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use POST' });
+  const raw = await lerBody(req);
+  const b = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const acao = String(b.acao || '');
+  if (acao === 'entra') {
+    if (entraLimiteExcedido(ipDe(req))) return json(res, 429, { ok: false, erro: 'Muitas tentativas de login. Espere um minuto e tente de novo.' });
+    const r = await loginEntra(b);
+    return json(res, r.status, r.corpo);
+  }
+  if (acao === 'eu') {
+    const id = await identidade(req, b);
+    if (!id.ok) return json(res, 401, { ok: false, erro: id.erro });
+    return json(res, 200, { ok: true, accountId: id.accountId || '', email: id.email || '', nome: id.nome || '', via: id.via, temToken: id.via === 'jira' });
+  }
+  return json(res, 400, { ok: false, erro: 'Ação desconhecida.' });
+}
+
 export default async function handler(req, res) {
   if (hostEhPortal(req) && !(req.query && (req.query.pcli || req.query.portal))) {
     res.setHeader('Cache-Control', 'no-store');
     return json(res, 404, { ok: false, erro: 'Não encontrado.' });
+  }
+  // 🔑 Login (Microsoft Entra / sessão do Hub): não depende do Supabase.
+  if (req.query && req.query.auth) {
+    try { return await authRota(req, res); }
+    catch (err) { return json(res, 500, { ok: false, erro: 'Falha no login.' }); }
   }
   // GET /api/config?versao=1 → versão do deploy (commit/PR), injetada pela Vercel no runtime.
   // O merge squash guarda o nº do PR no fim da mensagem do commit: "Título (#60)".

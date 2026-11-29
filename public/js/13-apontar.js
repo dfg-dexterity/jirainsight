@@ -158,12 +158,20 @@ function apGaranteMeusLogs(dia){
   // Releitura pedida (↻, dado excluído) ou gravação feita nesta sessão: sem o cache de 20 min do servidor.
   // (2026-11-24) e também nos 21 min seguintes a QUALQUER lançamento deste navegador (`tkNocacheHoras`, vale depois do
   // F5 e entre abas): a janela decide se a caixa "as minhas horas" dos convites nasce marcada — não pode vir velha.
-  const fresco=!!(ap.meusLogsSujo||ap.meusLogsEscreveu||tkNocacheHoras());
+  // ⚡ (login-perf P7) com o servidor conferindo as marcas (X-JI-Marcas) o `meusLogsEscreveu` NÃO precisa mais furar o cache:
+  // a gravação tocou a marca "horas" e o cache anterior a ela não vale. `meusLogsSujo` (↻, 🔁 automação, cada leitura do
+  // período) continua pedindo `nocache=1`.
+  const escreveu0=!!ap.meusLogsEscreveu;
+  const fresco=!!(ap.meusLogsSujo||(escreveu0&&!window.__jiMarcas)||tkNocacheHoras());
   const pedidoEm=Date.now();   // quando ESTA leitura foi pedida (a 🔁 automação das horas só confia numa leitura sem cache feita depois de ela começar)
   const p=fetch(`/api/tempo?desde=${de}&ate=${hoje}${fresco?'&nocache=1':''}`).then(r=>r.json()).then(j=>{
     if(!j||!Array.isArray(j.worklogs)) throw new Error((j&&j.erro)||'tempo');
     const mt=j.meta||{};   // só vale o intervalo que o servidor DEVOLVEU (um pedido inválido viria como "7 dias")
     if(mt.janela&&mt.janela!=='custom') throw new Error('intervalo');
+    // ⚡ (login-perf P1) o apontamento já não espera esta leitura: ela pode chegar com um POST /api/apontar no ar. Aí não dá
+    // para saber se o worklog novo entrou na resposta (e o otimista, registrado depois do POST, o contaria de novo) —
+    // a resposta é descartada e `apTotalDepois` lê de novo quando a gravação termina.
+    if((ap.gravando||0)>0){ ap.meusLogsDescartada=true; return m||null; }
     const deSrv=mt.startDate||de, ateSrv=mt.endDate||hoje;
     const nomes=j.resumos||{};
     const logs=j.worklogs.filter(w=>w.a===id.accountId).map(w=>({ d:(w.d||'').slice(0,10), s:Number(w.s)||0, k:w.k||'',
@@ -182,10 +190,17 @@ function apGaranteMeusLogs(dia){
       if(i>=0) usados.add(i); else sobra.push(x); });
     ap.extraLogs=sobra; const por={}; sobra.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por;
     ap.meusLogs={ de:deSrv, ate:ateSrv, a:id.accountId, logs, em:pedidoEm, nc:fresco }; ap.meusLogsSujo=false; ap.meusLogsVelho=false; ap.meusLogsErro=0;
-    if(fresco) ap.meusLogsEscreveu=false;
+    if(fresco||escreveu0) ap.meusLogsEscreveu=false;
     return ap.meusLogs;
   }).catch(()=>{ ap.meusLogsErro=Date.now(); return null; }).then(x=>{ if(ap.meusLogsP===p) ap.meusLogsP=null; return x; });
   ap.meusLogsP=p; return p;
+}
+// Lê a janela do dia DEPOIS de uma gravação (⚡ P1): se uma leitura anterior foi descartada por haver gravação no ar,
+// lê de novo (no máximo 2 vezes) — só aí o otimista e a janela voltam a concordar.
+async function apTotalDepois(dia){
+  const ap=estado.apontar; let m=await apGaranteMeusLogs(dia);
+  for(let i=0;i<2&&ap.meusLogsDescartada&&!(ap.gravando>0);i++){ ap.meusLogsDescartada=false; m=await apGaranteMeusLogs(dia); }
+  return m;
 }
 // Meus tickets recentes (14 dias) derivados da janela + do que esta sessão apontou — sem leitura própria.
 function apRecentesDe(){
@@ -436,6 +451,7 @@ function apCarregaRecentes(hoje){
 function renderApontar(){
   const cont=document.getElementById('conteudo');
   const ap=estado.apontar;
+  planGatePreCarrega();   // ⚡ trava do planejamento ligada: o plano da semana já está a caminho quando a pessoa apontar (04)
   if(!ap.ate) ap.ate=hojeSP();
 
   let dados=ap.porData[chaveVenc()];
@@ -828,16 +844,21 @@ async function fazApontamento(btn){
   const inicio=dataEl.value||hojeSP(); const comentario=comEl.value.trim();
   if(!(await planGate(inicio))){ fb.hidden=true; return; }   // 🚧 dia sem planejamento: avisa ou bloqueia (cfg.planGate — porta única no 04)
   ocupado(btn,true); fb.textContent='Apontando…';
+  const ap=estado.apontar; ap.gravando=(ap.gravando||0)+1; let noAr=true;
+  const solta=()=>{ if(noAr){ noAr=false; ap.gravando=Math.max(0,(ap.gravando||1)-1); } };
   try{
-    // As minhas horas do dia vêm ANTES de gravar: o total do dia sai certo mesmo fora do período do topo, e a leitura
-    // (anterior ao worklog novo) não pode contar este lançamento duas vezes.
-    await apGaranteMeusLogs(inicio);
-    // A janela chegando redesenha a lista (apCarregaRecentes → renderApontar): a linha capturada pode ter saído da tela.
-    const rowNova=document.querySelector(`#conteudo .ap-row[data-k="${CSS.escape(k)}"]`);
-    if(rowNova&&rowNova!==row){ row=rowNova; tempoEl=row.querySelector('.ap-tempo'); comEl=row.querySelector('.ap-coment'); fb=fbDe(row);
-      btn=row.querySelector(`[data-ap-key="${CSS.escape(k)}"]`)||btn; fb.hidden=false; fb.className='ap-fb'; fb.textContent='Apontando…'; ocupado(btn,true); }
+    // ⚡ (login-perf P1, 2026-11-28) NENHUMA leitura antes do POST. Antes o clique esperava a janela das minhas horas
+    // (`GET /api/tempo?desde=hoje-13&nocache=1` — a leitura mais pesada do sistema, sempre "suja" depois do 1º lançamento) para
+    // só então gravar: do 2º apontamento em diante eram 2 idas em série. Agora: janela na memória cobrindo o dia (mesmo suja)
+    // → total do dia = memória + otimista, na hora; não cobre → grava primeiro e a MESMA mensagem ganha o total quando a
+    // leitura (depois do POST, em segundo plano) chegar. A reconciliação do otimista (contagem por d|k|s) não mudou.
     const j=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({issue:k,segundos:seg,inicio,comentario,email:id.email,token:id.token})}).then(r=>r.json());
+    solta();
+    // uma leitura que chegou durante o POST pode ter redesenhado a lista (apCarregaRecentes → renderApontar): a linha capturada saiu da tela
+    const rowNova=document.querySelector(`#conteudo .ap-row[data-k="${CSS.escape(k)}"]`);
+    if(rowNova&&rowNova!==row){ row=rowNova; tempoEl=row.querySelector('.ap-tempo'); comEl=row.querySelector('.ap-coment'); fb=fbDe(row);
+      btn=row.querySelector(`[data-ap-key="${CSS.escape(k)}"]`)||btn; fb.hidden=false; fb.className='ap-fb'; ocupado(btn,true); }
     if(j.ok){
       row.classList.add('feito'); tempoEl.value=''; comEl.value='';
       // Atualiza o total do ticket na lista (otimista) e derruba caches locais.
@@ -853,16 +874,30 @@ async function fazApontamento(btn){
         info.innerHTML=`⏱ <strong>${fmtH(novoTotal)}</strong> já apontadas neste ticket — o que você lançar abaixo <strong>soma</strong> a esse total.`; }
       // Painel "Meu timesheet": registra e avisa se passou da meta diária.
       registraExtraDia(inicio, seg, k); atualizaPainelHoras();
-      const meuId=idApontar(); const metaSeg=metaSegDe(meuId&&meuId.accountId)||8*3600;
-      const totalDia=minhasHorasPorDia()[inicio]||0;
+      // A mensagem da linha. `conf`: true = o total do dia foi conferido · false = sem base do dia (só este lançamento foi
+      // contado) · 'espera' = a leitura do dia ainda vem (a mensagem é refeita quando ela chegar, só se a linha ainda é esta).
+      const pinta=(f, conf, jaAvisou)=>{
+        const meuId=idApontar(); const metaSeg=metaSegDe(meuId&&meuId.accountId)||8*3600;
+        const totalDia=minhasHorasPorDia()[inicio]||0;
+        if(conf===true&&totalDia>metaSeg){ f.className='ap-fb warn';
+          f.textContent=`⚠ ${fmtH(seg)} apontadas em ${k}. Você já tem ${fmtH(totalDia)} em ${fmtBR(inicio)} — acima da meta de ${fmtH(metaSeg)}/dia.`;
+          toast(`Apontado em ${k}, mas você já passou da meta de ${fmtH(metaSeg)} em ${fmtBR(inicio)}.`,'warn'); }
+        else { f.className='ap-fb ok';
+          f.textContent=`✓ ${fmtH(seg)} apontadas em ${k} (${fmtBR(inicio)}). `+(conf===true?`Total do dia ${fmtBR(inicio)}: ${fmtH(totalDia)}.`
+            :conf==='espera'?`Total do dia ${fmtBR(inicio)}: conferindo…`
+            :`Não consegui somar o que você já tinha em ${fmtBR(inicio)} — só este lançamento foi contado.`);
+          if(!jaAvisou) toast(`✓ ${fmtH(seg)} apontadas em ${k}.`,'ok'); } };
       const conferido=apMeusLogsCobre(inicio)||apTempoCobre(inicio);   // sem base do dia, o total seria só este lançamento
-      if(conferido&&totalDia>metaSeg){ fb.className='ap-fb warn';
-        fb.textContent=`⚠ ${fmtH(seg)} apontadas em ${k}. Você já tem ${fmtH(totalDia)} em ${fmtBR(inicio)} — acima da meta de ${fmtH(metaSeg)}/dia.`;
-        toast(`Apontado em ${k}, mas você já passou da meta de ${fmtH(metaSeg)} em ${fmtBR(inicio)}.`,'warn'); }
-      else { fb.classList.add('ok');
-        fb.textContent=`✓ ${fmtH(seg)} apontadas em ${k} (${fmtBR(inicio)}). `+(conferido?`Total do dia ${fmtBR(inicio)}: ${fmtH(totalDia)}.`
-          :`Não consegui somar o que você já tinha em ${fmtBR(inicio)} — só este lançamento foi contado.`);
-        toast(`✓ ${fmtH(seg)} apontadas em ${k}.`,'ok'); }
+      if(conferido) pinta(fb, true);
+      else {
+        const token=String(Date.now())+Math.random().toString(36).slice(2,6); fb.setAttribute('data-ap-conf',token); pinta(fb,'espera');
+        apTotalDepois(inicio).then(()=>{
+          const r2=document.querySelector(`#conteudo .ap-row[data-k="${CSS.escape(k)}"]`); const f2=r2&&fbDe(r2);
+          if(!f2||f2.getAttribute('data-ap-conf')!==token) return;   // a linha foi redesenhada ou reusada: nada a corrigir
+          f2.removeAttribute('data-ap-conf'); pinta(f2, apMeusLogsCobre(inicio)||apTempoCobre(inicio), true); atualizaPainelHoras(); });
+      }
+      // uma leitura descartada por este POST no ar (apGaranteMeusLogs): relê agora que a gravação terminou
+      if(conferido&&ap.meusLogsDescartada) apTotalDepois(inicio).then(()=>{ try{ atualizaPainelHoras(); }catch(e){} });
       logAcao({acao:'apontar', t:k, para:fmtH(seg)+' em '+inicio, ok:true});
       // "Meus tickets recentes" acompanha sem nova busca.
       const recs=estado.apontar.recentes;
@@ -873,11 +908,45 @@ async function fazApontamento(btn){
       }
       invalidaCacheDados();   // painéis recarregam dados frescos na próxima navegação
     } else { const m=humanizaErro(j.erro||'Falha ao apontar.'); fb.classList.add('err'); fb.textContent=m; toast(m,'err'); }
-  }catch(e){ const m=humanizaErro(e); fb.classList.add('err'); fb.textContent=m; toast(m,'err'); }
+  }catch(e){ solta(); const m=humanizaErro(e); fb.classList.add('err'); fb.textContent=m; toast(m,'err'); }
   ocupado(btn,false);
 }
 
-// Abre/fecha o painel de transições de status de um chamado (lazy: busca no clique).
+// ---- ⚡ Status ▾: lista de transições em cache + pré-busca (login-perf P4, 2026-11-28) ----
+// Abrir o ▾ custava uma ida (`listar`, que no servidor são 2 leituras do Jira) antes de aparecerem as opções. Agora o `listar`
+// de cada ticket fica 2 min na memória, é PEDIDO quando o ponteiro chega ao botão (ou ele recebe foco / o toque começa) e o
+// clique que vem em seguida já encontra a resposta (ou a leitura em voo). O cache some quando o ticket muda de status por
+// qualquer rota (o embrulho do fetch chama `apTrInvalida`) e quando a lista da tela passa a mostrar outro status que o de
+// quando ele foi guardado (alguém mexeu fora do painel).
+const AP_TRANS_TTL_MS=2*60*1000;
+function apTrStatusDaTela(k){
+  for(const d of Object.values((estado.apontar&&estado.apontar.porData)||{})){ const t=d&&d.tickets&&d.tickets.find(x=>x.k===k); if(t&&t.status) return t.status; }
+  const tg=((estado.gestao&&estado.gestao.dados&&estado.gestao.dados.tickets)||[]).find(x=>x.k===k); return (tg&&tg.status)||'';
+}
+function apTrInvalida(k){ const c=estado.apontar&&estado.apontar.trCache; if(c&&k) delete c[k]; }
+function apTransicoes(k, id, forca){
+  const ap=estado.apontar; const c=(ap.trCache=ap.trCache||{}); const e=c[k]; const st=apTrStatusDaTela(k);
+  if(e&&!forca&&e.a===id.email&&e.st===st){
+    if(e.p) return e.p;                                                   // já em voo (pré-busca): a mesma leitura
+    if(e.j&&(Date.now()-e.em)<AP_TRANS_TTL_MS) return Promise.resolve(e.j);
+  }
+  const p=fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({listar:true,issue:k,email:id.email,token:id.token})}).then(r=>r.json()).then(j=>{
+      if(c[k]&&c[k].p===p){ if(j&&j.ok) c[k]={ a:id.email, st, em:Date.now(), j, p:null }; else delete c[k]; }
+      return j; }).catch(err=>{ if(c[k]&&c[k].p===p) delete c[k]; throw err; });
+  c[k]={ a:id.email, st, em:Date.now(), j:null, p };
+  return p;
+}
+function apTrPreBusca(ev){
+  const b=ev.target&&ev.target.closest&&ev.target.closest('[data-ap-st]'); if(!b) return;
+  if(ev.type==='pointerover'&&ev.relatedTarget&&b.contains(ev.relatedTarget)) return;   // só a chegada ao botão
+  const id=idApontar(); if(!id) return;
+  apTransicoes(b.getAttribute('data-ap-st'), id).catch(()=>{});
+}
+document.addEventListener('pointerover', apTrPreBusca);
+document.addEventListener('focusin', apTrPreBusca);
+
+// Abre/fecha o painel de transições de status de um chamado (lazy: busca no clique — ou já veio da pré-busca).
 async function toggleTransicoes(btn){
   const row=btn.closest('.ap-row'); if(!row) return;
   const k=btn.getAttribute('data-ap-st');
@@ -888,8 +957,8 @@ async function toggleTransicoes(btn){
   area.innerHTML='<span class="muted small">Carregando transições…</span>';
   row.querySelector('.ap-l2').after(area);
   try{
-    const j=await fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({listar:true,issue:k,email:id.email,token:id.token})}).then(r=>r.json());
+    const j=await apTransicoes(k,id);
+    if(!area.isConnected) return;   // a pessoa fechou o painel (ou a tela mudou) enquanto a lista vinha
     if(!j.ok){ area.innerHTML=`<span class="ap-fb err">${esc(j.erro||'Falha ao listar transições.')}</span>`; return; }
     if(!(j.transicoes||[]).length){ area.innerHTML='<span class="muted small">Nenhuma transição disponível para você neste ticket.</span>'; return; }
     area.innerHTML='<span class="ap-trans-rot">Mover para:</span>'+j.transicoes.map(tr=>
@@ -911,8 +980,11 @@ async function executaTransicao(btn){
   [...area.querySelectorAll('button')].forEach(b=>{ b.disabled=true; });
   btn.textContent='Movendo…';
   try{
+    // ⚡ `destino` = o status em que a opção escolhida (vinda do `listar` deste ticket) o deixa: o servidor não precisa reler o status
+    const destino=(novo&&/^(new|indeterminate|done)$/.test(catg||''))?{nome:novo,categoria:catg}:undefined;
     const j=await fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({issue:k,transitionId:tid,email:id.email,token:id.token})}).then(r=>r.json());
+      body:JSON.stringify({issue:k,transitionId:tid,destino,email:id.email,token:id.token})}).then(r=>r.json());
+    apTrInvalida(k);
     if(j.ok){
       const stBtn=row.querySelector('[data-ap-st]'); if(stBtn) stBtn.textContent=`${novo} ▾`;
       Object.values(estado.apontar.porData).forEach(d=>{   // todas as datas em memória, não só a da tela
@@ -931,7 +1003,7 @@ async function executaTransicao(btn){
         row.classList.add('feito');
         area.innerHTML=`<span class="ap-fb ok">✓ ${esc(k)} concluído — saindo da lista…</span>`;
         row.style.transition='opacity .5s ease'; row.style.opacity='.35';
-        setTimeout(()=>{ if(estado.vista==='apontar') renderApontar(); else if(estado.vista==='gestao') renderGestao(); }, 1100);
+        setTimeout(()=>{ if(estado.vista==='apontar') renderApontar(); else if(estado.vista==='gestao') renderGestao(); }, 400);   // ⚡ era 1100 ms só para a pessoa ver o ✓
       } else {
         area.innerHTML=`<span class="ap-fb ok">✓ Status atualizado para “${esc(novo)}”.</span>`;
         setTimeout(()=>{ area.remove(); }, 3000);
@@ -1269,20 +1341,29 @@ function buscaConvites(){
 }
 
 // Confirma (ou recusa) um convite do banner. Confirmação = worklog no próprio usuário.
-async function respondeConvite(btn, recusa){
-  const row=btn.closest('.cv-row'); if(!row) return;
+// ⚡ (login-perf P5, 2026-11-28) a lista só é redesenhada quando a resposta chega (antes: +1400 ms fixos "para ver o ✓") e só
+// quando NENHUM outro convite está em voo — um redesenho no meio apagaria o "Apontando…" dos vizinhos e reabriria os botões.
+// `opt.gateOk` = a trava do planejamento já foi conferida (confirmar todos: um aviso por DIA, antes) · `opt.lote` = quem chamou
+// redesenha no fim. Devolve true (feito) · false (falhou) · null (a pessoa desistiu na trava).
+let _cvVoo=0, _cvRedes=false, _cvLote=false;
+function cvRedesenha(){ _cvRedes=false; if(estado.vista==='apontar') renderApontar(); else if(estado.vista==='inbox'&&typeof renderInbox==='function') renderInbox(); }
+async function respondeConvite(btn, recusa, opt){
+  opt=opt||{};
+  const row=btn.closest('.cv-row'); if(!row) return null;
   const cid=btn.getAttribute(recusa?'data-cv-rec':'data-cv-conf');
-  const id=idApontar(); if(!id){ abreIdentidade(); return; }
+  const id=idApontar(); if(!id){ abreIdentidade(); return null; }
   const fb=row.querySelector('.ap-fb'); fb.hidden=false; fb.className='ap-fb';
-  if(!recusa){ const cv=(estado.apontar.convites||[]).find(c=>c.id===cid);
-    if(cv&&cv.inicio&&!(await planGate(cv.inicio))){ fb.hidden=true; return; } }   // 🚧 dia sem planejamento: avisa ou bloqueia (cfg.planGate — porta única no 04)
+  if(!recusa&&!opt.gateOk){ const cv=(estado.apontar.convites||[]).find(c=>c.id===cid);
+    if(cv&&cv.inicio&&!(await planGate(cv.inicio))){ fb.hidden=true; return null; } }   // 🚧 dia sem planejamento: avisa ou bloqueia (cfg.planGate — porta única no 04)
   [...row.querySelectorAll('button')].forEach(b=>{ b.disabled=true; });
   fb.textContent=recusa?'Recusando…':'Apontando…';
+  _cvVoo++; let resultado=false;
   try{
     const corpo=recusa?{recusarConvite:cid}:{confirmarConvite:cid};
     const j=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({...corpo,email:id.email,token:id.token})}).then(r=>r.json());
     if(j.ok){
+      resultado=true;
       row.classList.add('feito');
       fb.classList.add('ok');
       fb.textContent=recusa?'Convite recusado.':`✓ ${fmtH(j.segundos||0)} apontadas em ${j.issue||''} (${fmtBR(j.inicio||'')}).`;
@@ -1293,18 +1374,36 @@ async function respondeConvite(btn, recusa){
       // para Feito com o token de quem confirma; em qualquer outro status o agConcluiReuniao (03) não mexe — e falha é silenciosa aqui.
       if(!recusa && j.issue){ agConcluiReuniao(j.issue, id).then(c=>{ if(c&&c.feito){ salvaCfg(); toast(`✓ ${j.issue} → ${c.para}`,'ok'); } }).catch(()=>{}); }
       invalidaCacheDados();   // painéis recarregam dados frescos na próxima navegação
-      setTimeout(()=>{ if(estado.vista==='apontar') renderApontar(); else if(estado.vista==='inbox') renderInbox(); }, recusa?600:1400);
+      if(!recusa&&!opt.lote) toast(`✓ ${fmtH(j.segundos||0)} apontadas em ${j.issue||''} (${fmtBR(j.inicio||'')}).`,'ok');   // a linha some na hora: o aviso fica no toast
+      _cvRedes=true;
     } else { fb.classList.add('err'); fb.textContent=j.erro||'Falha ao confirmar.';
       [...row.querySelectorAll('button')].forEach(b=>{ b.disabled=false; }); }
   }catch(e){ fb.classList.add('err'); fb.textContent='Erro de rede: '+(e.message||e);
     [...row.querySelectorAll('button')].forEach(b=>{ b.disabled=false; }); }
+  finally{ _cvVoo--; if(_cvVoo<=0&&_cvRedes&&!_cvLote) cvRedesenha(); }
+  return resultado;
 }
 
-// Confirma todos os convites pendentes, um a um.
+// Confirma todos os convites pendentes: 3 por vez (⚡ era um a um), com a trava do planejamento conferida ANTES, uma vez por
+// DIA distinto (um aviso por dia, não um por convite — o aviso é uma sobreposição só). Um convite que falha não derruba os outros.
 async function confirmaTodosConvites(btn){
   btn.disabled=true;
-  const botoes=[...document.querySelectorAll('[data-cv-conf]')];
-  for(const b of botoes){ if(!b.disabled) await respondeConvite(b,false); }
+  const botoes=[...document.querySelectorAll('[data-cv-conf]')].filter(b=>!b.disabled);
+  const porId=new Map((estado.apontar.convites||[]).map(c=>[c.id,c]));
+  const diaDe=(b)=>((porId.get(b.getAttribute('data-cv-conf'))||{}).inicio)||'';
+  const barrados=new Set();
+  for(const d of [...new Set(botoes.map(diaDe).filter(Boolean))].sort()){ if(!(await planGate(d))) barrados.add(d); }
+  const fila=botoes.filter(b=>!barrados.has(diaDe(b)));
+  if(!fila.length){ btn.disabled=false; return; }
+  _cvLote=true; let feitos=0, falhas=0, i=0;
+  const trabalhador=async()=>{ while(i<fila.length){ const b=fila[i++]; const r=await respondeConvite(b,false,{gateOk:true,lote:true}); if(r===true) feitos++; else if(r===false) falhas++; } };
+  try{ await Promise.all([trabalhador(),trabalhador(),trabalhador()]); }
+  finally{ _cvLote=false; }
+  if(feitos) toast(`✓ ${feitos} convite(s) confirmado(s).`,'ok');
+  if(falhas) toast(`⚠ ${falhas} convite(s) não foram confirmados — veja o motivo na linha e tente de novo.`,'warn');
+  if(_cvRedes&&_cvVoo<=0) cvRedesenha();
+  if(!falhas&&barrados.size===0) return;
+  btn.disabled=false;   // sobrou convite (falha ou dia barrado): o botão volta
 }
 
 // Times salvos (presets de pessoas) — só neste navegador, de quem organiza.

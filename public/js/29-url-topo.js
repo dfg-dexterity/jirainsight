@@ -154,6 +154,32 @@ function estadoParaURL(){
   salvaFiltrosLS(qs);   // persiste a visão atual p/ sobreviver a um reload
 }
 
+// ⚡ Releitura das HORAS depois de lançar (login-perf P2, 2026-11-28): entrar no 📊 Timesheet/🏆 Ranking logo depois de
+// apontar refazia o `recarrega(true)` — esqueleto + /api/tempo + /api/atividade + /api/usuarios, tudo sem cache, de 3 a 4
+// leituras pesadas por navegação. Só o TEMPO mudou com o lançamento: aqui se lê SÓ /api/tempo do período (a atividade e os
+// usuários seguem os da tela), com o MESMO pós-processamento do `carrega` (bots, vigência, otimista, `estado.cache`,
+// `tempoLidoEm` = hora do PEDIDO). Uma leitura em voo por vez. Quem chama (vaiPara) já desenhou a tela com o que existe e
+// redesenha quando isto chega. Devolve true quando os dados novos entraram; falha = false (a hora da leitura não anda: a
+// próxima entrada na tela tenta de novo — nunca em laço, ninguém redesenha por causa da falha).
+let _rhP=null;
+function recarregaHoras(){
+  if(_rhP) return _rhP;
+  const per=estado.periodo; const a=estado.atividade;
+  if(!(estado.tempo&&a)) return Promise.resolve(false);
+  const pedidoEm=Date.now(); const nc=tkNocacheHoras()?'&nocache=1':'';
+  _rhP=fetch(`/api/tempo?janela=${per}${nc}`).then(jsonOuErro).then(t=>{
+    if(!t||t.erro) throw new Error((t&&t.erro)||'tempo');
+    if(estado.periodo!==per) return false;   // trocou o período no meio: esta leitura é de outro recorte
+    removeUsuariosTecnicos(t, a); aplicaVigenciaUsuarios(estado.usuarios, t, a);
+    estado.tempo=t; estado.tempoLidoEm=pedidoEm;
+    aposLeituraDoPeriodo(t, false);
+    estado.cache[per]={ tempo:t, atividade:a, usuarios:estado.usuarios, inativos:estado.usuariosInativos||{}, avisoAtiv:estado.avisoAtiv||'', lidoEm:pedidoEm };
+    return true;
+  }).catch(()=>{ try{ toast('Não consegui atualizar as horas agora — use o ↻ do topo para tentar de novo.','warn'); }catch(e){} return false; })
+    .then(x=>{ _rhP=null; return x; });
+  return _rhP;
+}
+
 async function recarrega(forca){
   const cont=document.getElementById('conteudo');
   document.getElementById('erro-box').innerHTML='';
