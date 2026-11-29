@@ -94,6 +94,7 @@ o PR se alguém quebrar a ordem — por isso dá para dividir sem medo.
 | `10-timesheet.js` · `11-ranking.js` · `12-tickets.js` | 🔎 Timesheet · 🏆 Ranking · 🎫 Tickets |
 | `12b-busca-tickets.js` | 🎫 **Busca de tickets** (tecla `/`, `Ctrl+J`, botão `#btn-tkb` na barra, `#btn-mais-tkb` em ⋯ Mais e as linhas 🎫 da paleta Ctrl+K): sobreposição **projeto → ticket**. O projeto sai da memória do app (`projNomes`/`projetosUnidos` + `garanteProjetos`; recentes no `localStorage`); os tickets **abertos** do projeto vêm de `GET /api/reunioes?abertos=PROJ` (sem endpoint novo — a Vercel está no limite de 12), com **cache de 3 min no navegador** (`_tkbCache`, `↻` força), **filtro em memória** (`tkbFiltra`/`tkbOrdena`, teto de `TKB_MAX` linhas) e teclado (↑ ↓ · Enter · Backspace volta). A **chave** (`RDF-123`) abre qualquer ticket, aberto ou concluído; `🌐 Todos os projetos` aparece só quando `estado.analytics.dados` já está carregado. A ficha e as ações são as de `20-gestao.js` (`abreModalTicket(k, volta)` ganhou o `↩ Voltar à busca`) |
 | `13-apontar.js` | ⏱ Apontar (identidade, minhas horas, transições, reagendar, convites, reunião em grupo) |
+| `13c-login.js` | 🔑 Login: "Entrar com a Microsoft" (PKCE, volta pelo fragmento), a sobreposição que pede o token do Jira uma vez por aparelho e o Sair |
 | `13b-apontar-pai.js` | 🧩 Hierarquia no ⏱ Apontar: caminho do pai no cartão (até 4 níveis), agrupar por épico/pai, seletor de pai por nível e vínculo em lote |
 | `14-planejar.js` | 📝 Planejar em lote, 🌳 colar estrutura, árvore "onde crio", CSV, templates |
 | `14b-meus-tickets.js` | 🧾 Preciso criar meus tickets: relato em texto livre por projeto → achar/criar o ticket → horas → status → confirmar tudo (`POST /api/criar {meus:1}`) |
@@ -288,6 +289,11 @@ O Dexterity Hub é um **PWA de classe iPad** (decisão do usuário: o mesmo app,
 | `JIRA_FOLGA_MAP` | não | JSON `{"email":"accountId"}` para exceções de mapeamento Odoo→Jira quando o e-mail não bate |
 | `CLOCKWORK_ESCRITA` | não | `1` habilita o worklog automático (no nome da pessoa) via API do Clockwork — usado pela folga-sync e pelos convites |
 | `CRON_SECRET` | não | protege os endpoints de cron (`/api/teams` e `/api/resumo?acao=folga-sync`) com `Authorization: Bearer` |
+| `ENTRA_TENANT_ID` / `ENTRA_CLIENT_ID` / `ENTRA_CLIENT_SECRET` | não | login "Entrar com a Microsoft" (`api/_lib/entra.js`). Sem elas valem as do Graph (`MS_TENANT_ID`, `MS_CLIENT_ID`, `MS_CLIENT_SECRET`). Só vale com `ENTRA_LOGIN=1`. O app do Entra precisa da plataforma **Web** com a URI de redirecionamento `https://jirainsight.vercel.app/` |
+| `ENTRA_REDIRECTS` | não | lista (vírgula) das URIs de retorno aceitas — padrão `https://jirainsight.vercel.app/` |
+| `ENTRA_LOGIN` | não | **`1` liga** o login com a Microsoft — sem ela o botão não aparece (crie só depois de registrar a URI de redirecionamento no app do Entra); o e-mail + token do Jira funciona sempre |
+| `HUB_SEGREDO` | não | segredo da sessão do Hub (`api/_lib/sessao.js`). Sem ela, deriva do segredo do cliente do Entra/Graph; trocar derruba todas as sessões abertas |
+| `HUB_SESSAO_DIAS` | não | validade da sessão do login com a Microsoft, em dias (padrão 14) |
 | `NOTION_TOKEN` | não | chave de uma integração interna do Notion com acesso às páginas do TI-14 — a fase `ajuda` do cron (`api/teams.js`, uma rodada por dia, retomável) copia o texto dos processos para `jirainsight_config` (`ajuda_indice`, `ajuda_p_<arq>`; `api/_lib/ajuda.js`) e o painel ❓ Ajuda o lê só para quem está identificado. Sem ela a ajuda mostra os guias e o link do Notion. Manual: `/api/teams?tipo=ajuda[&dry=1][&confirmar=1][&forcar=1]` com o `CRON_SECRET`; `NOTION_API_URL` só para testes |
 
 ### Convites de reunião (apontamento em grupo)

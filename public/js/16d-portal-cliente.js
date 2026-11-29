@@ -223,7 +223,8 @@ document.getElementById('conteudo').addEventListener('focusin',(e)=>{ if(estado.
 // ---- 👁 pré-visualização: o Hub entrega a identidade do gestor à página por postMessage (mesma origem) ----
 // A página /portal.html?preview=KEY chama ?pcli=preview&p=KEY com x-jira-email/x-jira-token — o cliente nunca
 // usa esse caminho (não tem token do Jira). A mensagem só sai para a própria origem.
-function ptPreviewMsg(){ const id=idApontar(); return id?{ tipo:'preview', email:id.email||'', token:id.token||'' }:null; }
+// 🔑 `sessao`: quem entrou pela Microsoft e ainda não deu o token do Jira pré-visualiza com a sessão (o servidor aceita a sessão do Hub de gestor).
+function ptPreviewMsg(){ const id=idApontar(); return id?{ tipo:'preview', email:id.email||'', token:id.token||'', sessao:idSessaoValida(id)?id.sessao:'' }:null; }
 function ptPreviewManda(win){ const m=ptPreviewMsg(); if(!win||!m) return; try{ win.postMessage(m, location.origin); }catch(e){} }
 function ptPreviewNovaAba(K){ const m=ptPreviewMsg(); if(!m){ toast('Identifique-se em ⏱ Apontar para pré-visualizar como gestor.','warn'); return; }
   const w=window.open(`/portal.html?preview=${encodeURIComponent(K)}`,'_blank'); if(!w) return;

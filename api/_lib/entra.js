@@ -4,8 +4,9 @@
 // e `response_mode=fragment`; o servidor troca o `code` aqui (client_secret + code_verifier) e CONFERE o id_token por
 // inteiro — nada que vem do navegador é aceito sem a assinatura da Microsoft. Sem dependência: node:crypto.
 //
-// Variáveis (todas opcionais — sem elas o botão não aparece): ENTRA_TENANT_ID / ENTRA_CLIENT_ID / ENTRA_CLIENT_SECRET (padrão: as do Graph,
-// MS_*), ENTRA_REDIRECTS (lista, vírgula; padrão https://jirainsight.vercel.app/), ENTRA_AUTORIDADE (só para teste), ENTRA_LOGIN=0 desliga.
+// Variáveis: **ENTRA_LOGIN=1 liga** (sem ela o botão não aparece — só depois de registrar a URI de redirecionamento no app do Entra);
+// ENTRA_TENANT_ID / ENTRA_CLIENT_ID / ENTRA_CLIENT_SECRET (padrão: as do Graph, MS_*), ENTRA_REDIRECTS (lista, vírgula; padrão
+// https://jirainsight.vercel.app/), ENTRA_AUTORIDADE (só para teste).
 // O segredo do cliente NUNCA sai daqui: nem em `entraCfg`, nem em mensagem de erro.
 import crypto from 'node:crypto';
 
@@ -26,7 +27,9 @@ export function entraCfg() {
   const tenant = env('ENTRA_TENANT_ID', 'MS_TENANT_ID'); const clientId = env('ENTRA_CLIENT_ID', 'MS_CLIENT_ID');
   const autoridade = (env('ENTRA_AUTORIDADE') || AUTORIDADE_PADRAO).replace(/\/+$/, '');
   const redirects = (env('ENTRA_REDIRECTS') || REDIRECT_PADRAO).split(',').map((s) => s.trim()).filter(Boolean);
-  const ativo = process.env.ENTRA_LOGIN !== '0' && RE_TENANT.test(tenant) && !!clientId && !!segredoCliente();
+  // LIGADO SÓ com ENTRA_LOGIN=1 (revisão): as MS_* do Graph já existem na Vercel — se bastassem, o botão apareceria para o time
+  // inteiro ANTES de a URI de redirecionamento estar registrada no app do Entra, e todo clique terminaria no erro AADSTS50011.
+  const ativo = process.env.ENTRA_LOGIN === '1' && RE_TENANT.test(tenant) && !!clientId && !!segredoCliente();
   return { ativo, tenant, clientId, autoridade, redirects };
 }
 

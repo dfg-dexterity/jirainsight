@@ -28,7 +28,7 @@ const PUSHC = 'ji-push';
 const ESTATICOS = ['/manifest.webmanifest', '/logo.svg', '/icons/marca/dexterity-hub-favicon.svg',
   '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png'];
 const DADOS_ROTAS = ['/api/config', '/api/vencimentos', '/api/tempo', '/api/atividade', '/api/usuarios', '/api/projetos', '/api/reunioes', '/api/resumo'];
-const DADOS_PARAM_PROIBIDO = ['uso', 'pcli', 'push', 'custos', 'portal', 'ct', 'ref', 'dec', 'kpis', 'rentabhist', 'semanal', 'sr', 'disc', 'ajuda'];
+const DADOS_PARAM_PROIBIDO = ['uso', 'pcli', 'push', 'custos', 'portal', 'ct', 'ref', 'dec', 'kpis', 'rentabhist', 'semanal', 'sr', 'disc', 'ajuda', 'auth'];   // 'auth': login/sessão (2026-11-29) — nunca vira cópia
 const DADOS_MAX_BYTES = 2 * 1024 * 1024;
 const DADOS_MAX_ENTRADAS = 150;
 const DADOS_MAX_IDADE_MS = 7 * 24 * 3600 * 1000;
@@ -58,11 +58,23 @@ async function sha16(txt) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(txt)));
   return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 16);
 }
+// 🔑 (2026-11-29) quem entrou pela Microsoft e ainda não deu o token do Jira lê com `Authorization: Bearer <sessão do Hub>`: a chave usa o
+// `sub` (accountId) do payload da sessão — só como chave de cópia LOCAL (não é verificado aqui: o servidor é quem confere a assinatura).
+// O prefixo 's:' não colide com um token de API (que vira o hash do par). Sem token e sem sessão legível segue como sempre.
+function sessaoSub(req) {
+  try {
+    const m = /^Bearer\s+(\S+)$/i.exec((req.headers.get('authorization') || '').trim()); if (!m) return '';
+    const c = m[1].split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+    const p = JSON.parse(atob(c + '='.repeat((4 - c.length % 4) % 4)));
+    return (p && typeof p === 'object' && typeof p.sub === 'string') ? p.sub : '';   // (typeof: uma string JSON tem String.prototype.sub — uma FUNÇÃO)
+  } catch (_) { return ''; }
+}
 // Chave sintética: origem + hash da pessoa + caminho e query. Sem e-mail = "anon".
 async function dadosChave(req, url) {
   const em = (req.headers.get('x-jira-email') || '').trim().toLowerCase();
   const tk = (req.headers.get('x-jira-token') || '').trim();
-  const h = em ? await sha16(em + '|' + tk) : 'anon';
+  const sub = tk ? '' : sessaoSub(req);
+  const h = em ? await sha16(em + '|' + (tk || (sub ? 's:' + sub : ''))) : 'anon';
   // `nocache=1` é só um recado ao cache do SERVIDOR ("leia de novo agora") — não faz parte da identidade do dado. Fora
   // da chave (2026-11-24): a leitura fresca substitui a cópia da leitura normal e, sem rede, qualquer uma das duas a
   // encontra. Com ele na chave, quem tinha acabado de lançar horas (as leituras vão com nocache por 21 min) abria o app

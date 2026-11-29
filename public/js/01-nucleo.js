@@ -279,7 +279,7 @@ function salvaCfgRemota(){
   const fim=()=>{ _cfgEmVoo=false; if(_cfgDeNovo){ _cfgDeNovo=false; salvaCfgRemota(); } };
   const id=idApontar();
   const h={'Content-Type':'application/json'};
-  if(id){ h['X-Jira-Email']=id.email; h['X-Jira-Token']=id.token; }
+  if(id){ h['X-Jira-Email']=id.email; if(id.token) h['X-Jira-Token']=id.token; }   // quem entrou pela Microsoft e ainda não deu o token: só a sessão (o embrulho do fetch acrescenta o Bearer)
   const enviado=JSON.parse(JSON.stringify(cfg));
   const corpo=Object.assign({ __rev:_cfgRev||'' }, enviado);
   try{ fetch('/api/config', { method:'POST', headers:h, body:JSON.stringify(corpo) })
@@ -526,10 +526,56 @@ function tkDepoisDaTransicao(j){
   if(j.excluido) tkSaiu(j.issue);
   else if(j.status&&j.status.categoria) tkStatusMudou(j.issue, j.status.categoria);
 }
+// ---- 🔑 LOGIN (2026-11-29): a sessão da Microsoft e o token do Jira pedido sob demanda — o embrulho do fetch abaixo é o ÚNICO ponto ----
+// A identidade (`dexterity_apontar_id_v1`) pode ter e-mail + token (como sempre) e/ou uma SESSÃO do Hub (`sessao`, `sessaoExp` em ms),
+// emitida no login com a Microsoft. Para todo pedido same-origin /api/*: (1) lê a identidade direto do localStorage (o 13 carrega
+// depois); (2) com sessão válida e sem `Authorization` no pedido, acrescenta `Authorization: Bearer <sessao>` e, se faltar,
+// `x-jira-email` (o service worker usa na chave da cópia offline); (3) tira `x-jira-token` vazio/'undefined'/'null' (as telas
+// montam o header com `id.token||''`); (4) se a resposta é 401 com `precisaToken:true` (o servidor identificou a sessão, mas
+// gravar no Jira exige o token da pessoa — ou o Jira recusou o token guardado: `tokenInvalido:true`) e o pedido não é a própria
+// validação nem uma chamada ?auth, pede o token (`idPedeToken`, 13c — UMA sobreposição por vez, pedidos simultâneos aguardam a mesma
+// Promise) e REPETE o pedido uma única vez com email/token no corpo JSON (se o corpo é JSON-objeto) e nos headers x-jira-*.
+// Cancelou → quem chamou recebe o 401 original (as telas já mostram o `erro`). Sessão vencida (`sessaoExp` ≤ agora) = sem sessão.
+const ID_LS_CHAVE='dexterity_apontar_id_v1';
+function jiIdLs(){ try{ const o=JSON.parse(localStorage.getItem(ID_LS_CHAVE)); return (o&&typeof o==='object')?o:null; }catch(e){ return null; } }
+function jiSessaoViva(o){ return !!(o&&o.sessao&&o.email&&Number(o.sessaoExp)>Date.now()); }
+function jiTokenVazio(t){ const s=String(t==null?'':t).trim(); return !s||s==='undefined'||s==='null'; }
+function jiPreparaHeaders(input, init){
+  const h=new Headers();
+  try{ if(input&&typeof input==='object'&&input.headers) new Headers(input.headers).forEach((v,k)=>h.set(k,v)); }catch(e){}
+  try{ if(init&&init.headers) new Headers(init.headers).forEach((v,k)=>h.set(k,v)); }catch(e){}
+  if(h.has('x-jira-token')&&jiTokenVazio(h.get('x-jira-token'))) h.delete('x-jira-token');
+  const id=jiIdLs();
+  if(jiSessaoViva(id)&&!h.has('authorization')){
+    h.set('Authorization','Bearer '+id.sessao);
+    if(!String(h.get('x-jira-email')||'').trim()) h.set('x-jira-email', id.email);
+  }
+  return h;
+}
+function jiEhValidacao(init){ try{ return /"validar"\s*:\s*(true|1)/.test(String((init&&init.body)||'')); }catch(e){ return false; } }
+// O pedido repetido: e-mail/token no corpo (JSON-objeto) e nos headers; FormData/corpo não-JSON: só headers.
+function jiRepeteInit(init, nid){
+  const h=new Headers(init.headers); h.set('x-jira-email', nid.email); h.set('x-jira-token', nid.token);
+  const novo=Object.assign({}, init, { headers:h });
+  if(typeof init.body==='string'){
+    try{ const c=JSON.parse(init.body); if(c&&typeof c==='object'&&!Array.isArray(c)){ c.email=nid.email; c.token=nid.token; novo.body=JSON.stringify(c); } }catch(e){}
+  }
+  return novo;
+}
+function jiPrecisaToken(r, input, init, reenvia){
+  if(!r||r.status!==401||typeof idPedeToken!=='function'||jiEhValidacao(init)) return r;
+  return r.clone().json().then(j=>{
+    if(!(j&&j.precisaToken===true)) return r;
+    return idPedeToken('', { invalido:j.tokenInvalido===true, erro:j.erro }).then(nid=>{
+      if(!(nid&&nid.token&&nid.email)) return r;     // cancelou: a resposta original (401) segue para a tela
+      return reenvia(input, jiRepeteInit(init, nid)); // repete UMA vez — a resposta dele é a final, sem novo pedido de token
+    });
+  }, ()=>r);
+}
 (function fetchApp(){
   if(window.__fetchApp||typeof window.fetch!=='function') return; window.__fetchApp=true;
   const orig=window.fetch.bind(window);
-  window.fetch=function(input, init){
+  const comOffline=function(input, init){
     let u=null, metodo='GET';
     try{
       const href=typeof input==='string'?input:(input&&input.url)||String(input);
@@ -562,6 +608,17 @@ function tkDepoisDaTransicao(j){
       }catch(e){}
       return tkFiltraResposta(u, r);   // 🪦 lista de abertos sem o ticket que acabou de ser concluído
     });
+  };
+  // o que as telas chamam: identidade (Bearer, headers limpos) por fora, offline/lápides/marcas por dentro, token sob demanda na volta
+  window.fetch=function(input, init){
+    let u=null;
+    try{ const href=typeof input==='string'?input:(input&&input.url)||String(input);
+      const x=new URL(href, location.href); if(x.origin===location.origin && x.pathname.startsWith('/api/')) u=x; }catch(e){}
+    if(!u) return comOffline(input, init);
+    const init1=Object.assign({}, init||{}, { headers:jiPreparaHeaders(input, init) });
+    const p=comOffline(input, init1);
+    if(u.searchParams.has('auth')) return p;   // a própria chamada de login/validação nunca abre a sobreposição
+    return p.then(r=>jiPrecisaToken(r, input, init1, comOffline));
   };
   window.addEventListener('offline', ()=>{ offlineMarca(''); });
   window.addEventListener('online', ()=>{ offlineLimpa(); });

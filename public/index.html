@@ -55,6 +55,17 @@
   try{ if(/(^|&)ct=/.test(location.hash.slice(1))){ sessionStorage.setItem('jirainsight_ct_frag', location.hash.slice(1));
     history.replaceState(null,'',location.pathname+location.search); } }catch(e){}
 </script>
+<!-- 🔑 Login com a Microsoft: a volta do authorize chega em /#code=…&state=… (ou #error=…&state=…). O fragmento sai da URL AQUI, antes de
+     qualquer script (inclusive os da Vercel), vai para o sessionStorage (`jirainsight_lg_volta`, uso único) e a URL de onde a pessoa saiu
+     é restaurada (só caminho + query da MESMA origem) — quem confere o state e troca o code é o 13c-login.js (lgVolta). -->
+<script>
+  try{ var _lh=location.hash.slice(1);
+    if(/(^|&)(code|error)=/.test(_lh)&&/(^|&)state=/.test(_lh)){ var _lp=new URLSearchParams(_lh);
+      sessionStorage.setItem('jirainsight_lg_volta', JSON.stringify({ code:_lp.get('code')||'', state:_lp.get('state')||'', error:_lp.get('error')||'', desc:(_lp.get('error_description')||'').slice(0,200) }));
+      var _li=null; try{ _li=JSON.parse(sessionStorage.getItem('jirainsight_lg_ida')||'null'); }catch(e2){}
+      var _lu=(_li&&typeof _li.url==='string')?_li.url:'';
+      history.replaceState(null,'',(_lu.charAt(0)==='/'&&_lu.charAt(1)!=='/'&&_lu.charAt(1)!=='\\')?_lu:location.pathname+location.search); } }catch(e){}
+</script>
 <!-- Vercel Web Analytics -->
 <script>
   window.va = window.va || function () { (window.vaq = window.vaq || []).push(arguments); };
@@ -373,6 +384,7 @@
 <script defer src="/js/12-tickets.js"></script>
 <script defer src="/js/12b-busca-tickets.js"></script>
 <script defer src="/js/13-apontar.js"></script>
+<script defer src="/js/13c-login.js"></script>
 <script defer src="/js/13b-apontar-pai.js"></script>
 <script defer src="/js/14-planejar.js"></script>
 <script defer src="/js/14b-meus-tickets.js"></script>

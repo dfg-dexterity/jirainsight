@@ -688,6 +688,11 @@
   /* 🚧 trava do planejamento: caixa justa e botões de dedo */
   .pg-bg{padding:10px;align-items:flex-end} .pg-box{padding:14px;border-radius:12px}
   .pg-acoes .btn{flex:1 1 100%;min-height:44px}
+  /* 🔑 login (13c): sobreposição do token no pé da tela, botões e campos de dedo, campo a 16 px (o iOS não dá zoom) */
+  .lg-bg{padding:10px;align-items:flex-end} .lg-box{padding:14px;border-radius:12px}
+  .lg-acoes .btn,.lg-eu-sair .btn,.lg-ms .lg-entra,.lg-eu-form .btn{flex:1 1 100%;min-height:44px}
+  .lg-box input,.lg-eu input{min-height:44px;font-size:16px}
+  .lg-box a,.lg-eu a{display:inline-block;min-height:32px;line-height:32px}
 }
 /* ---- fim: apontar ---- */
 

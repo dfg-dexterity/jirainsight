@@ -11,10 +11,26 @@ const fmtBR = (iso) => iso ? `${iso.slice(8,10)}/${iso.slice(5,7)}` : '';
 // (A API do Jira atribui o worklog ao usuário autenticado — por isso cada pessoa usa
 // o próprio token; o token do painel não serve para apontar em nome de outros.)
 const ID_KEY='dexterity_apontar_id_v1';
-function idApontar(){ try{ const o=JSON.parse(localStorage.getItem(ID_KEY)); if(o&&o.email&&o.token) return o; }catch(e){} return null; }
+// 🔑 (2026-11-29) A identidade tem DOIS caminhos, no mesmo objeto: e-mail + token de API (como sempre) e/ou a SESSÃO do Hub emitida pelo
+// login com a Microsoft (`sessao`, `sessaoExp` em ms, `via:'entra'`). `idApontar()` devolve o objeto quando há e-mail E (token OU sessão
+// ainda válida) — quem entrou pela Microsoft e ainda não deu o token é "identificado" para leituras, planejamento, Hoje, Ajuda, push…;
+// `id.token` fica `undefined` e as telas NÃO precisam tratar isso: o embrulho do fetch (01) injeta o Bearer, tira `x-jira-token` vazio e,
+// quando uma gravação no Jira exige o token, pede-o uma vez (13c `idPedeToken`) e repete o pedido. Nenhum lugar monta `Basic` no cliente.
+function idBruto(){ try{ const o=JSON.parse(localStorage.getItem(ID_KEY)); return (o&&typeof o==='object')?o:null; }catch(e){ return null; } }   // o que está guardado, vencido ou não
+function idSessaoValida(o){ return !!(o&&o.sessao&&Number(o.sessaoExp)>Date.now()); }
+function idApontar(){ const o=idBruto(); return (o&&o.email&&(o.token||idSessaoValida(o)))?o:null; }
+function idTemToken(o){ o=o||idApontar(); return !!(o&&o.token); }
+function idVia(o){ o=o||idApontar(); if(!o) return ''; return idSessaoValida(o)?'entra':(o.token?'jira':''); }
 // Trocar/esquecer a identidade: as cópias offline ('ji-dados-v2', e a v1 antiga) e a inscrição de push são da pessoa ANTERIOR.
 function apagaCopiaOffline(){ try{ if(window.caches){ caches.delete('ji-dados-v2').catch(()=>{}); caches.delete('ji-dados-v1').catch(()=>{}); } }catch(e){} }
-function idMudou(ant, nova){ return !!ant && (!nova || String(ant.email||'').trim().toLowerCase()!==String(nova.email||'').trim().toLowerCase() || String(ant.token||'')!==String(nova.token||'')); }
+// "Trocou de identidade" = outra PESSOA (e-mail), o token trocado/retirado, ou saiu. Guardar um token numa identidade que só tinha sessão e
+// trocar só a SESSÃO da mesma pessoa (login de novo) NÃO contam: as cópias offline e o push são da pessoa, não da sessão.
+function idMudou(ant, nova){
+  if(!ant) return false; if(!nova) return true;
+  const em=(x)=>String(x.email||'').trim().toLowerCase();
+  if(em(ant)!==em(nova)) return true;
+  const ta=String(ant.token||''); return !!ta&&ta!==String(nova.token||'');
+}
 function idTrocou(ant, nova){   // só em evento (o 31b carrega depois): guard typeof
   if(!idMudou(ant, nova)) return;
   apagaCopiaOffline();
@@ -22,8 +38,8 @@ function idTrocou(ant, nova){   // só em evento (o 31b carrega depois): guard t
   const mesmaPessoa=!!nova&&String(ant.email||'').trim().toLowerCase()===String(nova.email||'').trim().toLowerCase();   // só trocou o token: o push segue
   try{ if(!mesmaPessoa&&typeof pshSolta==='function') pshSolta(ant); }catch(e){}
 }
-function salvaIdApontar(o){ const ant=idApontar(); try{ localStorage.setItem(ID_KEY, JSON.stringify(o)); }catch(e){} idTrocou(ant, o); }
-function limpaIdApontar(){ const ant=idApontar(); try{ localStorage.removeItem(ID_KEY); }catch(e){} idTrocou(ant, null); }
+function salvaIdApontar(o){ const ant=idBruto(); try{ localStorage.setItem(ID_KEY, JSON.stringify(o)); }catch(e){} idTrocou(ant, o); }   // `ant` = o guardado (mesmo com a sessão vencida: as cópias dele são de quem era)
+function limpaIdApontar(){ const ant=idBruto(); try{ localStorage.removeItem(ID_KEY); }catch(e){} idTrocou(ant, null); }
 
 // Converte texto de tempo em segundos: "1h30", "2h", "30m", "1:30", "1,5" (=horas).
 function parseTempo(str){
@@ -502,12 +518,12 @@ function renderApontar(){
   // ---- Faixa de identidade ----
   const faixaId = id
     ? `<div class="ap-id">⏱ Apontando como <strong>${esc(id.nome||id.email)}</strong>
-         <span class="muted small">(worklog criado no seu usuário do Jira — aparece no Clockwork)</span>
+         <span class="muted small">(worklog criado no seu usuário do Jira — aparece no Clockwork${idSessaoValida(id)?` · entrou com a Microsoft${id.token?'':' — o token do Jira é pedido na primeira gravação'}`:''})</span>
          <span class="spacer"></span>
          <button class="btn" data-ap-act="grupo" data-tip="Reunião? Aponte para o time inteiro ou para algumas pessoas de uma vez">👥 Apontar reunião p/ várias pessoas</button>
          <button class="btn" data-ap-act="rateio" data-tip="Vários tickets de uma vez: divida as horas totais por igual, percentual ou fatias">➗ Rateio em massa</button>
          <button class="btn" data-ap-act="trocar-id">Trocar usuário</button></div>`
-    : `<div class="ap-id sem">Para apontar, identifique-se uma única vez (e-mail + token de API do Jira — 2 minutos).
+    : `<div class="ap-id sem">Para apontar, identifique-se uma única vez — entre com a Microsoft ou com e-mail + token de API do Jira.
          <span class="spacer"></span><button class="btn" data-ap-act="config-id">Identificar-se</button></div>`;
 
   // ---- Convites de reunião aguardando a confirmação desta pessoa ----
@@ -775,18 +791,32 @@ function renderApontar(){
 // 👤 Meu trabalho pede a identidade, o modal diz PARA QUÊ — senão parece erro. `opts.leitura` troca a frase (ação que
 // só LÊ: a identidade serve para saber quem você é, não grava nada no seu nome); `opts.depois` é chamado quando a
 // identidade é validada, para a ação continuar sozinha. Chamar sem `depois` esquece o anterior.
-let _idDepois=null;
+let _idDepois=null; let _idMotivo='';
+// 🔑 (2026-11-29) Duas portas: 🪟 "Entrar com a Microsoft" (só quando ?auth=cfg diz `ativo`; consultado AO ABRIR o modal, 1× por sessão — nunca no
+// boot — e o formulário de token já fica utilizável enquanto isso) e, abaixo, "ou e-mail + token de API do Jira" (o formulário de sempre).
+// Quem já entrou pela Microsoft vê, no lugar do formulário: quem é, por onde entrou, se há token neste aparelho, o campo para
+// informar/trocar o token e o botão Sair (13c). `opts.aviso` = texto de fora já escapado aqui (ex.: conta Microsoft sem usuário no Jira).
+// O `depois` roda quando a identidade é validada por e-mail + token; no login pela Microsoft a página recarrega (vai e volta do
+// authorize) e a closure não sobrevive — a vista de origem é restaurada e o toast de boas-vindas diz o `motivo` para a pessoa repetir.
 function abreIdentidade(motivo, opts){
-  const id=idApontar()||{};
+  const raw=idBruto()||{}; const id=idApontar()||{};
   const o=(opts&&typeof opts==='object')?opts:{};
-  _idDepois=(typeof o.depois==='function')?o.depois:null;
+  _idDepois=(typeof o.depois==='function')?o.depois:null; _idMotivo=(typeof motivo==='string')?motivo:'';
   const pq=(typeof motivo==='string'&&motivo)
     ?`<div class="aviso" style="margin:6px 0 10px">${o.leitura
         ?`Para <b>${esc(motivo)}</b> o painel precisa saber quem você é no Jira — é só leitura, nada é gravado no seu nome.`
         :`Para <b>${esc(motivo)}</b> o painel usa o <strong>seu</strong> token do Jira — a ação sai no seu nome.`} Identifique-se uma vez${_idDepois?' e a ação continua sozinha':' e volte ao menu'}.</div>`
     :'';
+  const aviso=o.aviso?`<div class="aviso lg-aviso" role="alert">${esc(o.aviso)}</div>`:'';
+  const expirou=(!idApontar()&&raw.sessao&&raw.email)?'<div class="aviso lg-aviso">A sua sessão da Microsoft <b>expirou</b>. Entre de novo ou use o e-mail + token de API do Jira.</div>':'';
+  const entrou=idSessaoValida(id)&&id.email;   // sessão viva = entrou pela Microsoft
+  if(entrou){
+    abreModal(`<h2>Sua identificação</h2>${pq}${aviso}${lgEuHTML(id)}`);
+    return;
+  }
   abreModal(`
-    <h2>Identificação para apontar</h2>${pq}
+    <h2>Identificação para apontar</h2>${pq}${aviso}${expirou}
+    <div id="lg-ms" class="lg-ms"></div>
     <div class="muted small">O apontamento é criado <strong>no seu usuário do Jira</strong> (vale para Clockwork,
       ranking e timesheet). Para isso você precisa de um token de API — é grátis e leva 2 minutos:</div>
     <ol class="ap-passos">
@@ -796,7 +826,7 @@ function abreIdentidade(motivo, opts){
     </ol>
     <div class="mt-form" style="margin-top:14px">
       <div class="campo" style="flex:1;min-width:220px"><label>Seu e-mail do Jira</label>
-        <input type="text" id="ap-id-email" value="${escA(id.email||'')}" placeholder="voce@dexterity.com.br"></div>
+        <input type="text" id="ap-id-email" value="${escA(id.email||raw.email||'')}" placeholder="voce@dexterity.com.br"></div>
       <div class="campo" style="flex:1;min-width:220px"><label>Token de API</label>
         <input type="password" id="ap-id-token" value="" placeholder="cole o token aqui"></div>
       <button class="btn primario" id="ap-id-validar">Validar e salvar</button>
@@ -805,6 +835,7 @@ function abreIdentidade(motivo, opts){
     <div class="muted small" style="margin-top:12px">O token fica salvo <strong>apenas neste navegador</strong> e é
       usado só para criar os seus worklogs. ${id.email?'<button class="btn" id="ap-id-sair" style="margin-left:6px">Esquecer minhas credenciais</button>':''}</div>
   `);
+  try{ lgPintaBotao(); }catch(e){}
 }
 
 // Valida e-mail+token no servidor e salva a identidade.
@@ -817,7 +848,8 @@ async function validaIdentidade(){
   try{
     const j=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({validar:true,email,token})}).then(r=>r.json());
-    if(j.ok){ salvaIdApontar({email:j.email||email,token,nome:j.nome||email,accountId:j.accountId||''});
+    if(j.ok){ const bruto=idBruto(); const mesma=!!(bruto&&bruto.sessao&&String(bruto.email||'').trim().toLowerCase()===String(j.email||email).trim().toLowerCase());   // 🔑 a sessão da Microsoft (se for desta pessoa) não se perde
+      salvaIdApontar(Object.assign({email:j.email||email,token,nome:j.nome||email,accountId:j.accountId||''}, mesma?{sessao:bruto.sessao,sessaoExp:bruto.sessaoExp,via:'entra'}:{}));
       Object.assign(estado.apontar,{ meusLogs:null, recentes:null, extraLogs:[], extraPorDia:{}, meusLogsErro:0 });   // horas da identidade anterior não valem
       estado.apontar.convites=null;   // recarrega os convites do (novo) usuário
       buscaConvites();                 // atualiza o selo de convites pendentes na aba
@@ -940,10 +972,18 @@ function apTransicoes(k, id, forca){
 function apTrPreBusca(ev){
   const b=ev.target&&ev.target.closest&&ev.target.closest('[data-ap-st]'); if(!b) return;
   if(ev.type==='pointerover'&&ev.relatedTarget&&b.contains(ev.relatedTarget)) return;   // só a chegada ao botão
-  const id=idApontar(); if(!id) return;
-  apTransicoes(b.getAttribute('data-ap-st'), id).catch(()=>{});
+  const id=idApontar(); if(!id||!idTemToken(id)) return;   // 🔑 sem token a leitura das transições exige o token: pré-buscar abriria a sobreposição sem a pessoa ter pedido nada
+  const k=b.getAttribute('data-ap-st'); const vai=()=>{ apTransicoes(k, id).catch(()=>{}); };
+  // Revisão: o ponteiro só PASSANDO pela coluna dos ▾ (descer a lista com o mouse) não pode virar um `listar` por ticket — cada um
+  // são 2 leituras do Jira com o token da pessoa. O ponteiro precisa PARAR no botão (AP_TR_PARADA_MS); foco pelo teclado vai na hora.
+  clearTimeout(_apTrPre.t);
+  if(ev.type==='pointerover'){ _apTrPre.b=b; _apTrPre.t=setTimeout(()=>{ if(_apTrPre.b===b&&b.isConnected) vai(); }, AP_TR_PARADA_MS); }
+  else vai();
 }
+const AP_TR_PARADA_MS=120; const _apTrPre={ t:0, b:null };
 document.addEventListener('pointerover', apTrPreBusca);
+document.addEventListener('pointerout', (ev)=>{ const b=ev.target&&ev.target.closest&&ev.target.closest('[data-ap-st]');
+  if(b&&b===_apTrPre.b&&!(ev.relatedTarget&&b.contains(ev.relatedTarget))){ clearTimeout(_apTrPre.t); _apTrPre.b=null; } });
 document.addEventListener('focusin', apTrPreBusca);
 
 // Abre/fecha o painel de transições de status de um chamado (lazy: busca no clique — ou já veio da pré-busca).

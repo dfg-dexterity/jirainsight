@@ -313,7 +313,7 @@ function agDiasAtras(dia){
 // Roda uma vez por carga da agenda; falhas não travam a tela (só relatam).
 async function agAutoCria(){
   const ag=estado.agenda; if(ag.autoRodou||ag.autoRodando) return;
-  const id=idApontar(); if(!id) return;
+  const id=idApontar(); if(!id||!idTemToken(id)) return;   // 🔑 criar ticket exige o token da pessoa: sem ele a automação espera (nunca abre a sobreposição do token sozinha)
   const evs=((ag.dados||{}).eventos||[]);
   const hoje=hojeSP();
   const alvos=evs.filter(ev=>!ev.privado && (ev.inicio||'').slice(0,10)===hoje
@@ -397,7 +397,7 @@ async function agAutoPlanoOk(dia){
   return planGateDia(dia).ok!==false;
 }
 async function agAutoHoras(){
-  const ag=estado.agenda; const id=idApontar(); if(!id||ag.autoHorasRodando) return;
+  const ag=estado.agenda; const id=idApontar(); if(!id||!idTemToken(id)||ag.autoHorasRodando) return;   // 🔑 lançar horas exige o token: sem ele a automação espera
   const alvos=agAutoHorasAlvos(); if(!alvos.length) return;
   ag.autoHorasRodando=true; ag.autoHorasTent=ag.autoHorasTent||{}; ag.autoHorasAvisos=ag.autoHorasAvisos||{};
   const feitos=[]; const avisos=[]; let gravar=false;
