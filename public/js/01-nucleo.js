@@ -75,7 +75,8 @@ const estado = { periodo:'7d', vista:'acoes', tempo:null, atividade:null, usuari
     // pós-criação (edição em massa de responsável/data limite, estilo planilha).
     textoEstr:'', estru:null, tiposSlot:{}, grade:null, gSalvando:false },
   // Tela "Reclassificar": mover tickets de reunião do RDF para outro projeto.
-  reuvinc:{ origem:'RDF', dados:null, carregando:false, erro:'', busca:'' },
+  // 🔗 Vincular a tickets (2026-11-29): chamados ABERTOS de todos os projetos e tipos — escopo 'meus'|'todos', projeto (vai ao servidor), tipo e busca (na memória).
+  reuvinc:{ escopo:'meus', proj:'', tipo:'', dados:null, chave:'', carregando:false, erro:'', busca:'', seq:0 },
   // 📁 Visão por Projetos: consolidado (todos) + ficha por projeto (direto do Jira).
   projetos:{ sel:'', aba:'geral', consolidado:null, fichas:{}, carregando:false, erro:'', ord:'total', dir:-1, incAberta:{} },
   // 📅 Marcos e Cronograma (R04): projeto, filtro/ordem/escala do Gantt, épico aberto no
@@ -448,6 +449,7 @@ function tkPoda(k){
   try{ poda(estado.prioridades&&estado.prioridades.venc,'tickets'); }catch(e){}
   try{ poda(estado.metricas&&estado.metricas.abertos,'tickets'); }catch(e){}
   try{ if(typeof _tkbCache!=='undefined') Object.keys(_tkbCache).forEach(c=>poda(_tkbCache[c],'tickets')); }catch(e){}   // 🎫 busca (12b)
+  try{ poda(estado.reuvinc&&estado.reuvinc.dados,'tickets'); }catch(e){}   // 🔗 Vincular a tickets (24)
 }
 function tkSaiu(k){
   k=tkChave(k); if(!k) return;
@@ -463,7 +465,7 @@ function tkVoltou(k){
 // menções, base de reunião e bloqueios ficam como vieram).
 function tkCampoDaLista(u){
   const q=u.searchParams;
-  if(u.pathname==='/api/reunioes') return q.has('abertos')?'tickets':'';
+  if(u.pathname==='/api/reunioes') return (q.has('abertos')||q.has('vinc'))?'tickets':'';
   if(u.pathname!=='/api/vencimentos') return '';
   if(q.has('detalhe')||q.has('chaves')||q.has('mencoes')||q.has('semHoras')||q.has('reuniao')||q.has('bloqueios')) return '';
   if(q.has('statusrep')) return 'itens';

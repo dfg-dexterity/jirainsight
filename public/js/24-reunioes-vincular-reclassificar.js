@@ -1,16 +1,36 @@
-// Jira Insights · 24 · 🔗 VINCULAR REUNIÕES a tickets de AMS e 🔁 RECLASSIFICAR (mover tickets de reunião).
-// ============== VINCULAR REUNIÕES A TICKETS DE AMS (menu Operação) ==============
-// Fluxo: escolhe a reunião → assistente (modal) → cria ticket de apoio funcional OU
-// comenta num ticket aberto, com worklog opcional → EXCLUI a reunião.
+// Jira Insights · 24 · 🔗 VINCULAR A TICKETS (chamados abertos de todos os projetos) e 🔁 RECLASSIFICAR (mover tickets de reunião).
+// ============== 🔗 VINCULAR A TICKETS (aba do 🗂 Reuniões) ==============
+// Desde 2026-11-29 (a pedido do usuário: "amplia essa opção para não somente os projetos do projeto tarefas avulsas, mas para todos
+// os chamados"): a lista traz os chamados ABERTOS de TODOS os projetos e de QUALQUER tipo (`GET /api/reunioes?vinc=1`), e não mais
+// só as reuniões de UM projeto. Escopo 🙋 Meus (responsável ou quem criou — o padrão) × 👥 Todos; o projeto vai ao servidor (teto de
+// 500 por leitura), tipo e busca filtram na memória. A ação depende do tipo: REUNIÃO → o assistente de sempre (cria apoio funcional ou
+// comenta num ticket aberto e exclui a reunião); QUALQUER OUTRO → o 🔗 Transferir (23b), que leva comentários, anexos, vínculos e as
+// horas dos colegas como convite — o assistente de reunião só levaria as horas de quem vincula.
+function rvChave(){ const rv=estado.reuvinc; const id=idApontar(); const esc=(rv.escopo==='meus'&&id&&id.accountId)?'meus':'todos';
+  return { esc, acc:esc==='meus'?id.accountId:'', proj:rv.proj||'' }; }
+function rvChaveTxt(c){ return `${c.esc}|${c.acc}|${c.proj}`; }
 function carregaReuVinc(forca){
-  const rv=estado.reuvinc;
-  rv.carregando=true; rv.erro='';
-  fetch(`/api/reunioes?projeto=${encodeURIComponent(rv.origem)}${forca?'&nocache=1':''}`)
-    .then(r=>r.json()).then(j=>{ rv.carregando=false;
+  const rv=estado.reuvinc; const c=rvChave(); const seq=++rv.seq;
+  rv.carregando=true; rv.erro=''; rv.chave=rvChaveTxt(c);
+  const qs=new URLSearchParams({ vinc:'1', escopo:c.esc });
+  if(c.acc) qs.set('accountId', c.acc);
+  if(c.proj) qs.set('proj', c.proj);
+  if(forca||(typeof tkNocache==='function'&&tkNocache())) qs.set('nocache','1');
+  fetch(`/api/reunioes?${qs}`)
+    .then(r=>r.json()).then(j=>{ if(seq!==rv.seq) return;   // outra leitura (escopo/projeto trocado) já foi pedida depois desta
+      rv.carregando=false;
       if(j.erro) rv.erro=j.erro; else rv.dados=j;
       if(estado.vista==='reuvinc') renderReuVinc();
-    }).catch(e=>{ rv.carregando=false; rv.erro=String(e.message||e); if(estado.vista==='reuvinc') renderReuVinc(); });
+    }).catch(e=>{ if(seq!==rv.seq) return; rv.carregando=false; rv.erro=String(e.message||e); if(estado.vista==='reuvinc') renderReuVinc(); });
 }
+// A lista em memória vale para o escopo/projeto pedido; trocar um dos dois (ou a pessoa) relê.
+function rvTroca(o){ const rv=estado.reuvinc; Object.assign(rv,o); rv.dados=null; rv.erro=''; carregaReuVinc(false); renderReuVinc(); }
+// Filtro de tipo: '' = todos · '__reu' = só reuniões · '__outros' = tudo que não é reunião · outro = o nome exato do tipo.
+function rvFiltra(lista){ const rv=estado.reuvinc; let l=lista||[];
+  if(rv.tipo==='__reu') l=l.filter(t=>t.reu); else if(rv.tipo==='__outros') l=l.filter(t=>!t.reu); else if(rv.tipo) l=l.filter(t=>t.tipo===rv.tipo);
+  if(rv.busca){ const q=semAcentoRv(rv.busca); l=l.filter(t=>semAcentoRv(`${t.k} ${t.resumo} ${t.status} ${t.tipo} ${t.resp} ${t.proj} ${t.projNome}`).includes(q)); }
+  return l; }
+function semAcentoRv(s){ return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(); }
 let _rv=null;   // estado do assistente (só enquanto o modal está aberto)
 // SEM restrição de destino: qualquer projeto serve nos dois fluxos. No fluxo de
 // reunião os AMS vêm primeiro (e são o padrão), por ser o caso mais comum.
@@ -141,43 +161,75 @@ document.addEventListener('click',(e)=>{
 });
 function renderReuVinc(){
   const cont=document.getElementById('conteudo');
-  const rv=estado.reuvinc;
+  const rv=estado.reuvinc; const id=idApontar();
+  const c=rvChave();
+  if(rv.dados && rv.chave!==rvChaveTxt(c)) rv.dados=null;   // trocou de pessoa (ou perdeu a identidade): a lista era de outro escopo
   if(!rv.dados && !rv.carregando && !rv.erro) carregaReuVinc(false);
-  if(!_projetosCache) garanteProjetos().catch(()=>{});
-  if(rv.erro){
-    cont.replaceChildren(el(`<div class="erro"><strong>Falha ao carregar.</strong> ${esc(rv.erro)}
-      <button class="btn" id="rv-retry" style="margin-left:10px">Tentar de novo</button></div>`));
-    return; }
-  if(!rv.dados){ cont.replaceChildren(el(`<div class="estado">Buscando reuniões abertas em ${esc(rv.origem)}…</div>`)); return; }
-  const d=rv.dados; const id=idApontar();
+  if(!_projetosCache) garanteProjetos().then(()=>{ if(estado.vista==='reuvinc') renderReuVinc(); }).catch(()=>{});
   const faixaId = id
     ? `<div class="ap-id">🔗 Vinculando como <strong>${esc(id.nome||id.email)}</strong> <span class="muted small">(cria/comenta e exclui com o seu usuário do Jira)</span><span class="spacer"></span><button class="btn" data-ap-act="trocar-id">Trocar usuário</button></div>`
-    : `<div class="ap-id sem">Para vincular reuniões, identifique-se uma vez (e-mail + token de API do Jira).<span class="spacer"></span><button class="btn" data-ap-act="config-id">Identificar-se</button></div>`;
-  let lista=d.tickets||[];
-  if(rv.busca){ const q=rv.busca.toLowerCase(); lista=lista.filter(t=>(t.k+' '+t.resumo+' '+t.status).toLowerCase().includes(q)); }
-  const rows=lista.map(t=>`<tr>
-    <td><a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener">${esc(t.k)} ↗</a></td>
-    <td class="rc-resumo" title="${escA(t.resumo)}">${esc(t.resumo||'—')}</td>
-    <td><span class="badge">${esc(t.status)}</span></td>
-    <td class="num"><button class="btn primario" data-rv-vinc="${escA(t.k)}">Vincular →</button></td></tr>`).join('');
+    : `<div class="ap-id sem">Para vincular ou transferir chamados, identifique-se uma vez (Microsoft ou e-mail + token de API do Jira).<span class="spacer"></span><button class="btn" data-ap-act="config-id">Identificar-se</button></div>`;
+  const semId = rv.escopo==='meus' && c.esc!=='meus';   // "Meus" sem identidade: mostra todos e diz por quê
+  const d=rv.dados;
+  const todosTks=(d&&d.tickets)||[];
+  const lista=rvFiltra(todosTks);
+  const tiposVistos=[...new Set(todosTks.map(t=>t.tipo).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'pt'));
+  const chip=(at,val,rot,tip,on)=>`<button class="chip${on?' primario-chip':''}" ${at}="${escA(val)}" aria-pressed="${on?'true':'false'}" data-tip="${escA(tip)}">${rot}</button>`;
+  const chips=`<div class="reu-tabs rv-esc" role="group" aria-label="De quem são os chamados">
+      ${chip('data-rv-esc','meus','🙋 Meus','Os chamados em que você é o responsável ou quem criou',c.esc==='meus')}
+      ${chip('data-rv-esc','todos','👥 Todos','Os chamados abertos de todo mundo (até 500 por leitura — filtre por projeto para ver o resto)',c.esc==='todos')}
+    </div>`;
+  const projs=(_projetosCache||[]).slice().sort((a,b)=>a.key.localeCompare(b.key));
+  if(rv.proj && !projs.some(p=>p.key===rv.proj)) projs.unshift({ key:rv.proj, nome:rv.proj });
+  const projOpt=`<option value="">Todos os projetos</option>`+projs.map(p=>`<option value="${escA(p.key)}" ${rv.proj===p.key?'selected':''}>${esc(p.key)} — ${esc(p.nome||p.key)}</option>`).join('');
+  const tipoOpt=[['','Todos os tipos'],['__reu','📅 Só reuniões'],['__outros','Tudo menos reuniões'],...tiposVistos.map(t=>[t,t])]
+    .map(([v,r])=>`<option value="${escA(v)}" ${rv.tipo===v?'selected':''}>${esc(r)}</option>`).join('');
+  const filtros=`<div class="ap-filtros">
+        <div class="campo"><label for="rv-projf">Projeto</label><select id="rv-projf">${projOpt}</select></div>
+        <div class="campo"><label for="rv-tipof">Tipo</label><select id="rv-tipof">${tipoOpt}</select></div>
+        <div class="campo"><label for="rv-busca">Buscar</label><input type="search" id="rv-busca" placeholder="código, resumo, responsável…" value="${escA(rv.busca)}"></div>
+        <div class="campo"><label>&nbsp;</label><button class="btn" id="rv-refresh">Atualizar lista</button></div>
+      </div>`;
+  const quem = c.esc==='meus' ? 'seus' : 'de todos';
+  const onde = c.proj ? ` em ${esc(c.proj)}` : ' em todos os projetos';
+  let corpo='';
+  if(rv.erro){
+    corpo=`<div class="erro"><strong>Falha ao carregar.</strong> ${esc(rv.erro)} <button class="btn" id="rv-retry" style="margin-left:10px">Tentar de novo</button></div>`;
+  } else if(!d){
+    corpo=`<div class="estado">Buscando os chamados abertos ${quem}${onde}…</div>`;
+  } else {
+    const rows=lista.map(t=>`<tr data-rv-k="${escA(t.k)}">
+      <td><a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener">${esc(t.k)} ↗</a></td>
+      <td class="rc-resumo" title="${escA(t.resumo)}">${esc(t.resumo||'—')}</td>
+      <td class="rv-meta" title="${escA(t.projNome||t.proj)}">${esc(t.proj)}</td>
+      <td class="rv-meta"><span class="badge${t.reu?' rv-reu':''}">${t.reu?'📅 ':''}${esc(t.tipo||'—')}</span></td>
+      <td class="rv-meta"><span class="badge">${esc(t.status)}</span></td>
+      <td class="rv-meta rv-resp">${esc(t.resp||'sem responsável')}</td>
+      <td class="num">${t.reu
+        ? `<button class="btn primario" data-rv-vinc="${escA(t.k)}" data-tip="Reunião: vira apoio funcional (ou comentário num ticket aberto) e é excluída">Vincular →</button>`
+        : `<button class="btn" data-rv-tft="${escA(t.k)}" data-tip="Leva o histórico inteiro (comentários, anexos, vínculos e horas — as dos colegas como convite) para o destino e exclui o original">Transferir →</button>`}</td></tr>`).join('');
+    corpo = todosTks.length
+      ? `${d.truncado?`<div class="aviso rv-trunc">Mostrando os ${esc(String(todosTks.length))} chamados atualizados mais recentemente — escolha um projeto para ver o resto.</div>`:''}
+        <div class="ts-wrap"><table class="rc-tab"><thead><tr><th>Chamado</th><th>Resumo</th><th>Projeto</th><th>Tipo</th><th>Status</th><th>Responsável</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="7" class="muted small">Nada com esse filtro.</td></tr>'}</tbody></table></div>`
+      : `<div class="estado">Nenhum chamado aberto ${quem}${onde}.${c.esc==='meus'?' Use 👥 Todos para ver os do time.':''}</div>`;
+  }
+  const n=d?lista.length:0; const tot=todosTks.length;
+  const resumoCab = d ? `${n===tot?tot:`${n} de ${tot}`} chamado(s) aberto(s) ${quem}${onde}` : 'chamados abertos';
   cont.replaceChildren(el(`<div class="vw-reuvinc">
     ${faixaId}
     <div class="card full">
-      <h2>🗂 Reuniões <span>gestão e reclassificação · ${d.tickets.length} reunião(ões) aberta(s) em ${esc(d.projeto)}</span></h2>
+      <h2>🗂 Reuniões <span>gestão e reclassificação · ${resumoCab}</span></h2>
       ${reuTabsHTML('reuvinc')}
-      <div class="muted small" style="margin:0 0 10px">Escolha a reunião e o assistente faz o resto: <strong>cria um ticket de apoio funcional</strong> (ou <strong>comenta num ticket aberto</strong>) com os detalhes da reunião e, no fim, <strong>exclui a reunião</strong>.</div>
-      <div class="ap-filtros">
-        <div class="campo"><label>Projeto das reuniões</label><input type="text" id="rv-origem" value="${escA(rv.origem)}" maxlength="12" style="width:110px"></div>
-        <div class="campo"><label>Buscar</label><input type="search" id="rv-busca" placeholder="código, resumo…" value="${escA(rv.busca)}"></div>
-        <div class="campo"><label>&nbsp;</label><button class="btn" id="rv-refresh">Atualizar lista</button></div>
-      </div>
+      <div class="muted small" style="margin:0 0 10px">Os chamados abertos de <strong>todos os projetos</strong>. <strong>Reunião</strong> → <b>Vincular</b>: o assistente cria um ticket de apoio funcional (ou comenta num ticket aberto) com os detalhes e <strong>exclui a reunião</strong>. <strong>Qualquer outro chamado</strong> → <b>Transferir</b>: leva o histórico inteiro (comentários, anexos, vínculos e horas) para o destino e só então <strong>exclui o original</strong>.</div>
+      ${chips}
+      ${semId?`<div class="aviso rv-semid">Identifique-se para ver só os <b>seus</b> chamados — por enquanto aparecem os de todos.</div>`:''}
+      ${filtros}
       <div class="rv-transf">
-        <span class="muted small"><b>🔁 Transferir OUTRO ticket</b> (qualquer tipo, não só reunião): informe o número — o assistente copia os detalhes para um ticket novo ou existente, <b>vincula o esforço (horas)</b> ao destino e <b>exclui o original</b>.</span>
-        <input type="text" id="rv-transf-key" placeholder="ex.: TAD-123" maxlength="20" style="width:130px;text-transform:uppercase">
+        <span class="muted small"><b>🔁 Chamado fora da lista?</b> (concluído ou além dos 500) Informe o número — o 🔗 Transferir leva o histórico inteiro para um ticket novo ou existente e <b>exclui o original</b>.</span>
+        <input type="text" id="rv-transf-key" placeholder="ex.: TAD-123" maxlength="20" style="width:130px;text-transform:uppercase" aria-label="Chave do chamado a transferir">
         <button class="btn primario" data-rv-transf="1">Transferir →</button>
       </div>
-      ${d.tickets.length?`<div class="ts-wrap"><table class="rc-tab"><thead><tr><th>Reunião</th><th>Resumo</th><th>Status</th><th></th></tr></thead><tbody>${rows||'<tr><td colspan="4" class="muted small">Nada com esse filtro.</td></tr>'}</tbody></table></div>`
-        :`<div class="estado">${esc(d.aviso||`Nenhuma reunião aberta em ${d.projeto}.`)}</div>`}
+      ${corpo}
     </div></div>`));
 }
 function renderReclass(){
@@ -431,6 +483,12 @@ document.getElementById('conteudo').addEventListener('input', (e)=>{
 document.getElementById('conteudo').addEventListener('click', (e)=>{
   const v=e.target.closest&&e.target.closest('[data-rv-vinc]');
   if(v){ abreRvWizard(v.getAttribute('data-rv-vinc')); return; }
+  const tf=e.target.closest&&e.target.closest('[data-rv-tft]');   // chamado que não é reunião: 🔗 Transferir (23b) com o histórico inteiro
+  if(tf){ if(!idApontar()){ abreIdentidade('transferir o chamado'); return; } abreTransferir(tf.getAttribute('data-rv-tft')); return; }
+  const ec=e.target.closest&&e.target.closest('[data-rv-esc]');
+  if(ec){ const v2=ec.getAttribute('data-rv-esc');
+    if(v2==='meus'&&!(idApontar()&&idApontar().accountId)){ abreIdentidade('ver só os seus chamados'); return; }
+    if(estado.reuvinc.escopo!==v2) rvTroca({ escopo:v2 }); return; }
   const t=e.target.closest&&e.target.closest('button'); if(!t) return;
   const rv=estado.reuvinc;
   if(t.id==='rv-retry'){ rv.erro=''; rv.dados=null; renderReuVinc(); }
@@ -451,8 +509,9 @@ document.getElementById('conteudo').addEventListener('input', (e)=>{
 });
 document.getElementById('conteudo').addEventListener('change', (e)=>{
   const t=e.target; if(!t) return;
-  if(t.id==='rv-origem'){ const v=t.value.trim().toUpperCase();
-    if(/^[A-Z][A-Z0-9_]*$/.test(v)){ estado.reuvinc.origem=v; estado.reuvinc.dados=null; carregaReuVinc(false); } }
+  if(t.id==='rv-projf'){ const v=String(t.value||'').trim().toUpperCase();
+    if(!v||/^[A-Z][A-Z0-9_]*$/.test(v)){ if(estado.reuvinc.proj!==v) rvTroca({ proj:v }); } }
+  else if(t.id==='rv-tipof'){ estado.reuvinc.tipo=t.value; renderReuVinc(); }
 });
 document.getElementById('modal-body').addEventListener('click', (e)=>{
   const t=e.target.closest&&e.target.closest('button'); if(!t||!_rv) return;

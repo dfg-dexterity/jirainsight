@@ -1717,7 +1717,7 @@
   /* campos que o app.css não estiliza (input sem type, fora do .pl-grid) nasciam com a borda
      cinza nativa; :where() deixa o tema (cantos do Dexterity, fundo do escuro) mandar */
   :where(.vw-planejar .pl-grid input:not([type]),.vw-admin #ad-obs,.vw-ondecrio .campo>input.arv-in[type=text],
-    .vw-reuvinc #rv-origem,.vw-config #cf-reu-thora){font-family:var(--corpo);font-size:13px;padding:8px 10px;
+    .vw-config #cf-reu-thora){font-family:var(--corpo);font-size:13px;padding:8px 10px;
     border:1px solid var(--linha);border-radius:8px;background:var(--cartao);color:var(--grafite);
     width:100%;box-sizing:border-box}
   .vw-ondecrio .campo>input.arv-in[type=text]{margin-bottom:10px}
@@ -1892,9 +1892,10 @@
   .vw-reuvinc .rc-tab td:first-child{order:1;flex:1 1 auto}
   .vw-reuvinc .rc-tab td.num{order:2;margin-left:auto}
   .vw-reuvinc .rc-tab td.rc-resumo{order:3}
-  .vw-reuvinc .rc-tab td:nth-child(3){order:4}
-  .vw-reuvinc .rc-tab td.num .btn{padding:6px 12px}
-  .vw-reuvinc #rv-origem{width:100%!important}
+  .vw-reuvinc .rc-tab td.rv-meta{order:4}
+  .vw-reuvinc .rc-tab td.num .btn{padding:6px 12px;min-height:40px}
+  .vw-reuvinc .rv-esc .chip{min-height:40px;padding:8px 14px}
+  .vw-reuvinc :is(#rv-projf,#rv-tipof){width:100%}
   .vw-reuvinc .rv-transf{padding:10px;gap:8px}
   .vw-reuvinc #rv-transf-key{flex:1 1 120px;width:auto!important;min-width:0}
   /* assistente (modal): o "registrar como meu apontamento" encostava na direita */
