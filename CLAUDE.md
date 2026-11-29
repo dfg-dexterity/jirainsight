@@ -50,7 +50,7 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   põe `?v=<sha256[:10]>` em cada `/js/` e `/css/` dos `.html`; o gate `check-versoes.mjs` reprova versão ausente/errada — **mexeu em JS ou
   CSS = rodar `npm run versiona` antes do commit**; `vercel.json` dá `immutable` a quem vem com `?v=` e o `sw.js` serve do cache primeiro.
   Testes (scratchpad `login-perf-plano/`, `roda.sh <porta> <teste>`, fixture `convite-plano/servidor-convite.mjs`):
-  `login-servidor-test` (`node --test`, 82), `perf-servidor-test` (`node --test`, 85), `gravar-test` (Playwright, 62),
+  `login-servidor-test` (`node --test`, 83), `perf-servidor-test` (`node --test`, 85), `gravar-test` (Playwright, 62),
   `t4/login-tela-test` (Playwright, 111), `t4/sw-sessao-test` (9) e os do `t5/`. **[Manual step]:** registrar a URI de redirecionamento
   `https://jirainsight.vercel.app/` (plataforma Web) no app do Entra e SÓ ENTÃO criar `ENTRA_LOGIN=1` na Vercel (+ redeploy) — até lá o
   botão não aparece e nada muda para o time.
