@@ -4100,7 +4100,10 @@
   .ptg-pend{opacity:.6}.ptg-pend::after{content:'◌';margin-left:2px}
   .ptg-err{box-shadow:inset 0 0 0 1px var(--err)}
   .ptg-edita{padding:0!important}
-  .ptg-in{width:100%;min-width:44px;box-sizing:border-box;border:0;outline:2px solid var(--cerceta);padding:2px 3px;text-align:center;font:inherit;background:var(--cartao);color:var(--grafite)}
+  /* o editor fica POR CIMA da célula (absoluto): um input na largura natural esticava a coluna do dia (40 → 167 px) e um arrasto que começava
+     com o editor aberto selecionava dias a mais quando o layout encolhia no meio do gesto */
+  .ptg-tab td[data-ptg-c]{position:relative}
+  .ptg-in{position:absolute;top:0;bottom:0;left:0;right:0;width:100%;height:100%;min-width:44px;box-sizing:border-box;border:0;outline:2px solid var(--cerceta);padding:2px 3px;text-align:center;font:inherit;background:var(--cartao);color:var(--grafite)}
   .ptg-in.ptg-bad{outline-color:var(--err)}
   .ptg-prj th,.ptg-prj td{background:var(--cartao2);border-top:1px solid var(--linha)}
   .ptg-rj.ptg-vazia>*{padding:0;font-size:0;line-height:0;height:0;border:0;overflow:hidden}
@@ -4108,6 +4111,8 @@
   .ptg-neg{color:var(--err)}.ptg-pos{color:var(--musgo)}
   .ptg-faixa{margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--cartao2);line-height:1.5;font-size:13.5px}
   .ptg-sem-t{color:var(--amarelo);font-weight:600}
+  .ptg-dif{color:var(--amarelo);font-weight:600}
+  .ptg-apurar{margin-left:6px;min-height:36px}
   .ptg-lote{position:sticky;bottom:8px;z-index:5;display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px;padding:8px 10px;border:1px solid var(--marca);border-radius:8px;background:var(--cartao);box-shadow:var(--sombra)}
   .ptg-lote[hidden]{display:none}
   .ptg-lote input[type=text]{width:64px}

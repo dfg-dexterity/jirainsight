@@ -2,6 +2,63 @@
 
 Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexterity IT.
 
+- **🤝 Parceiros → contrato → projeto → timesheet (previsto × realizado por profissional e dia) (2026-11-29, a pedido do usuário,
+  que já tinha pedido "algumas vezes": cadastro de contrato com parceiro — parceiro (seleção ou cadastro), vigência início/fim, apuração
+  mensal, prazo de pagamento, conta bancária —; contrato ↔ 1..N projetos com profissionais alocados DENTRO do projeto; grade diária por
+  projeto como timesheet + planejamento (realizado e previsto por dia); editar a MINHA alocação por dia e em lote por período; "não gere
+  telas estáticas: a lógica conecta Parceiro → Contrato → Projeto → Apontamentos diários e a edição atualiza os totais"):** diagnóstico
+  (plano em `parceiros-plano/plano-fable.md` no scratchpad): o módulo tinha sido construído **a partir da nota** (contrato → período →
+  Odoo → caixa) e o pedido é **a partir do dia** — parceiro e conta eram texto livre, não existia realizado diário (o importador lia dia e
+  pessoa e DESCARTAVA), a grade `pcDiarioHTML` era dia × projeto sem profissional, a alocação morava numa gaveta por pessoa e não havia
+  "minha alocação" nem lote por intervalo. Decisões do usuário (todas as recomendadas): **D1** realizado = o que a pessoa DIGITA (o Jira
+  é dica + "⇩ Trazer do Jira"; a planilha do parceiro também preenche os dias) · **D2** realizado só vira nota pelo botão **✔ Apurar pelo
+  timesheet** · **D3** cada pessoa edita as PRÓPRIAS horas (previsto e realizado), gestor/negócio/admin editam todas · **D4** conta
+  bancária = **contas DA DEXTERITY** escolhidas no contrato. **(1) Modelo:** `cfg.parceiros[] {id:'pa_<fnv8>', cod:'PA-00n', nome, doc,
+  contato, email, obs}` e `cfg.contasBanco[] {id:'cb_<fnv8>', apelido, banco, ag, cc, pix, titular, uso}`; o contrato ganhou
+  `parceiroId`, `contaId`, `semFim` e **`c.consultoria`/`c.conta` continuam gravados como ESPELHO** (16c, 16f, 17b e
+  `api/_lib/rentab.js` não mudaram); `pcMigraEntidades()` (16b) é determinística (mesmo nome normalizado = mesmo id; roda no render para
+  quem pode editar, UMA `salvaCfg()`). Projetos = `c.frentes` (`f.proj` escolhido do Jira); alocação = `c.equipe[].regras[]` com `fr`
+  (`pcAlocaNoProjeto`). **Previsto por pessoa e dia** = exceção ao trecho em **`rec.dias[fid][dia]`** (na cfg: nota/Odoo/caixa leem de
+  forma síncrona); `pcFrPrevisto` soma **`pcAlocDeltaExc`** (exceção − automático) — **sem exceção o resultado é bit a bit o de antes**
+  (teste de invariância contra o 16b anterior); `pcAlocDiaSet` com o valor automático APAGA a exceção. **Realizado** = linhas
+  **`pcr_<contrato>_<AAAA-MM>`** em `jirainsight_config` (nunca na cfg), `cel["fid|pid|dia"] = {h,o,por,em,obs?}`, `pid` = accountId ou
+  `rc:<rec.id>`, `o` ∈ man · lote · prev · jira · plan. **(2) Servidor** (`api/_lib/parcerias.js`, formato v1 no cabeçalho; ramo
+  `parcRota` do `api/config.js`, sem função nova): `GET ?parc=real&contrato=&de=&ate=` (≤ 124 dias) e `POST ?parc=1
+  {acao:'lancar', contrato, cels}` (≤ 400; grava as válidas e devolve `recusadas` com `codigo`; 403 quando TUDO foi negado por permissão;
+  INSERT/PATCH condicional ao `updated_at`, 3 tentativas) e `{acao:'meus', de, ate}`; identidade por `identidade()` SEM `exigeToken`;
+  regras: vigência, frente existe, alocação (fora do trecho = aviso), 0–24 em passos de 0,25, Σ do dia > 24 recusa / > 12 avisa, futuro
+  recusado, **célula de outra pessoa ou `rc:*` só gestor/admin/negócio**, ciclo com apuração FECHADA só gestor/admin; nenhum R$ sai da
+  rota; `'parc'` em `DADOS_PARAM_PROIBIDO` do `sw.js`. O **previsto e os cadastros seguem sem conferência no servidor** (moram na cfg —
+  R045 reescrito). **(3) Motor** `public/js/16h-parcerias-modelo.js` (puro): **`pcGradeCalc(c, {de, ate, frentes, pids, hoje}, real,
+  jira)` é a fonte ÚNICA dos totais** (linhas por projeto × profissional com P/R/dica, `porDia`, `porFrente`, `porPessoa`, `ciclos` com
+  `vaiNota`, `semLanc`, `tot`; saldo só até hoje; o `c.diario` antigo vira `ajuste` "sem profissional"; invariante Σ linhas.p + Σ ajuste
+  == `pcFrPrevisto` por ciclo), `pcGradeValida` (mesmas regras/mensagens do servidor, para avisar antes de enviar), `pcGradePodeEditar`,
+  `pcGradeParceiro`. **(4) Tela 🗓 Alocação e timesheet** (`public/js/16i-parcerias-grade.js`, prefixo `ptg`, vista **`parctime`**, 3ª
+  aba do grupo `admin` 📑 Contratos; menu Negócio › CONTRATOS e 👤 Meu trabalho › "🗓 Lançar minhas horas em projeto de parceiro"
+  `data-acao="parcminhas"`; URL `ptc/ptf/ptd/pte`; card "🗓 Horas de parceiro sem lançar" na 🏠 Início via `pcard`, peso `parc-lancar`):
+  parceiro ▾ · contrato ▾ · ciclo ◀ ▶ · projeto(s) · P+R/só P/só R; células `[data-ptg-c="P|R|J"]`, totais `[data-ptg-t]` trocados no
+  lugar por `ptgAtualiza()` (nunca `render()` com célula em edição; leitura que chega não apaga célula suja); edição pontual (Enter/Tab/
+  Esc/setas/Delete, `parseTempo`), lote por arrasto `#ptg-lote` (Aplicar · Zerar · ↺ automático · Copiar P→R · ⇩ Trazer do Jira, com
+  confirmação sobre digitado) e "Aplicar por datas" `#ptg-lf-*`; previsto → `pcAlocDiaSet/pcAlocLote` + `salvaCfg()` com debounce de
+  600 ms; realizado → POST otimista em fila; **✔ Apurar pelo timesheet** `[data-ptg-apurar]` (`pcApurSet(c, ym, fid, {h: Σ realizado,
+  fonte:'timesheet'})`, ciclo em andamento = `parcial`, reapurar só gestor, confirmação com de → para, aviso Σ realizado ≠ apurado);
+  "🙋 Minha alocação" (`pte=1`); celular = lista de dias por pessoa; iPad com colunas `sticky`. **(5) Tela 🤝 Parceiros reorganizada
+  (16b):** contratos primeiro, agrupados por parceiro (`.pc-lista`, `[data-pc-grade]` → grade); formulário em 3 passos (① parceiro
+  `#pc-f-parceiro` + "＋ Novo parceiro…" que só nasce no salvar, início/fim ou ☐ prazo indeterminado · ② fechamento/nota/prazo/conta
+  `#pc-f-conta-id` + "＋ Nova conta…" · ③ projetos e equipe no cartão), obrigatórios conferidos campo a campo (`#pc-f-fb` + foco),
+  contrato antigo incompleto abre com "⚠ complete: …"; cada projeto com "👥 Profissionais alocados" e "＋ Alocar profissional"
+  (`[data-pc-al-novo]`); a grade antiga `pcDiarioHTML` saiu (o `c.diario` continua somando). **(6) Importador (16e):** além da ✔ apuração
+  (IGUAL à de antes), grava cada dia de cada profissional ALOCADO como realizado `o:'plan'` (lotes de 400); recurso sem par / sem
+  alocação ficam fora e são contados no resultado; **dia já DIGITADO na grade com outro valor → pergunta antes de trocar**
+  (`pcImpFiltraDigitadas`; Cancelar mantém o digitado); falha ao ler/gravar as células nunca impede a apuração. Testes (scratchpad
+  `parceiros-plano/`, `roda.sh <porta> <teste>`, fixture `servidor-parceiros.mjs` com `parcValidaCels`/`parcAplica` reais e controle
+  `POST /api/_parc {limpar|cfg|cel|wl|falha|lento}`): `parc-servidor-test` (`node --test`, 45), `parc-modelo-test` (node + vm, 148,
+  invariância por JSON contra o 16b anterior), `parc-grade-test` (Playwright, 170), `parc-cadastro-test` (Playwright, 116),
+  `parc-fontes-test` (Playwright, 75), `parc-digitado-test` (Playwright, 10 — 3 falham sem a pergunta) e `parc-e2e-test` (os 13 passos
+  do aceite, duas pessoas); regressão `ipad-negocio` 379, `contratos-manut` 122, `menus` 186, `check-rentab-paridade` e
+  `check-kpi-paridade` verdes. Documento: `docs/parceiros-timesheet-2026-11-29.md`. **[Manual step]:** depois do merge, abrir cada
+  contrato de parceria real e conferir que a 🧾 previsão por ciclo e o ↻ Sincronizar (comparar) do Odoo não mudaram, e completar parceiro/
+  conta/fim que o "⚠ complete" apontar. Roadmap: R299–R305 novos; R039, R045, R057, R107, R108 e R110 reescritos.
 - **🔗 Vincular a tickets com todos os chamados (2026-11-29, a pedido do usuário: "amplia essa opção para não somente os projetos do
   projeto tarefas avulsas, mas para todos os chamados"):** a aba 🗂 Reuniões › 🔗 Vincular a tickets (vista `reuvinc`, 24) listava só as
   REUNIÕES de UM projeto (`?projeto=`, padrão RDF — que segue servindo o 🔀 Reclassificar). Decisões: **qualquer chamado, todos os

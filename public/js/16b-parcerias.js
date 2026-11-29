@@ -215,7 +215,7 @@ function pcPrevOrfaos(c, periodos){
 //   • tipo 'ams' (🛠️ AMS sob demanda): paga as horas atendidas no mês — a previsão é a estimativa `estMes`
 //     (h por mês, a partir de `de`/da 1ª apuração/de hoje) ou os trechos, e o real vem da apuração.
 // 📥 APURAÇÃO = as horas APROVADAS no sistema do parceiro, por período de faturamento e frente — a base da nota:
-// `c.apur['AAAA-MM'][frenteId] = { h, fonte:'planilha'|'manual', parcial, ate, em, por, arq }`.
+// `c.apur['AAAA-MM'][frenteId] = { h, fonte:'planilha'|'manual'|'timesheet', parcial, ate, em, por, arq }`.
 // A regra de cada célula (período × frente) mora numa função só, pcFrPeriodo: apuração fechada > apuração parcial
 // + o previsto do resto do período > previsto. Contrato SEM frentes segue exatamente como antes (um item por
 // período, ✎ ajuste manual em `c.prev`). Leitores não criam objetos; quem grava é o handler, com salvaCfg().
@@ -760,7 +760,7 @@ function pcDocsHTML(c, gestor){
 // 💰 Data prevista do recebimento de um período: dia da nota + prazo do contrato (dias corridos).
 function pcMaisDias(s, n){ const [y,m,d]=String(s).split('-').map(Number); return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10); }
 function pcRecebeEm(c, P){ return pcData(P&&P.nota)?pcMaisDias(P.nota,pcPrazo(c)):''; }
-const PC_FONTE_ROT={ apur:['✔','apurado — horas aprovadas no parceiro'], parcial:['◐','apurado em parte + previsto do resto do período'], prev:['','previsto pela alocação/estimativa'] };
+const PC_FONTE_ROT={ apur:['✔','apurado — horas aprovadas no parceiro'], parcial:['◐','apurado em parte + previsto do resto do período'], prev:['','previsto pela alocação/estimativa'], timesheet:['🗓','apurado pelo timesheet — realizado lançado na grade'] };
 function pcPessoasOpts(){ const pessoas=(typeof pessoasUnidas==='function')?pessoasUnidas():{}; const ocultos=new Set((cfg.ocultos||[]).map(o=>o&&o.a).filter(Boolean));
   return Object.entries(pessoas).filter(([a,p])=>!ocultos.has(a)&&!(typeof RE_EXCLUIR!=='undefined'&&RE_EXCLUIR.test((p&&p.nome)||''))).sort((x,y)=>((x[1]&&x[1].nome)||'').localeCompare((y[1]&&y[1].nome)||'','pt')); }
 // Os profissionais de UM projeto = as pessoas com trecho (ou exceção de dia) nele. Leitor: não cria nada.
@@ -854,7 +854,7 @@ function pcFrentesHTML(c, gestor, plan, hoje){
 function pcGradeFrentesHTML(c, gestor, P, hoje){
   const frs=P.frentes||[]; if(!P.periodos.length) return `<div class="estado" style="margin-top:10px">Ainda não há previsão: aloque a equipe nos projetos de alocação (👥), informe a estimativa dos de AMS ou 📥 importe os apontamentos.</div>`;
   const cel=(x,f)=>{ const z=x.porFr&&x.porFr[f.id]; if(!z||!(z.h>0||z.ap)) return '<span class="muted">—</span>'; const F=PC_FONTE_ROT[z.fonte]||PC_FONTE_ROT.prev;
-    const tip=`${F[1]} · previsto ${fmtHd(z.prev)}${z.ap?` · apurado ${fmtHd(Number(z.ap.h)||0)}${z.ap.parcial&&z.ap.ate?' até '+dataBR(z.ap.ate):''}${z.ap.fonte==='planilha'?' (planilha'+(z.ap.arq?' '+z.ap.arq:'')+')':z.ap.fonte==='manual'?' (digitado)':''}${z.ap.por?' por '+z.ap.por:''}`:''} · ${fmtBRL(z.v)}`;
+    const tip=`${F[1]} · previsto ${fmtHd(z.prev)}${z.ap?` · apurado ${fmtHd(Number(z.ap.h)||0)}${z.ap.parcial&&z.ap.ate?' até '+dataBR(z.ap.ate):''}${z.ap.fonte==='planilha'?' (planilha'+(z.ap.arq?' '+z.ap.arq:'')+')':z.ap.fonte==='manual'?' (digitado)':z.ap.fonte==='timesheet'?' (timesheet)':''}${z.ap.por?' por '+z.ap.por:''}`:''} · ${fmtBRL(z.v)}`;
     return `<span class="pc-fr-cel pc-fc-${z.fonte}" data-tip="${escA(tip)}">${F[0]?F[0]+' ':''}${fmtHd(z.h)}</span>`; };
   const rows=P.periodos.map(x=>{ const atual=x.ini<=hoje&&hoje<=x.fim; const rec=pcRecebeEm(c,x);
     return `<tr class="${atual?'rm-destaque':''}${x.semApur?' pc-sem-apur':''}"><td><b>${esc(labelMesAbbr(x.ym))}</b>${x.semApur?' <span class="rp-neg" data-tip="O período já fechou e ainda há projeto sem apuração — importe a planilha de apontamentos aprovados ou digite em ✔ apurar">⚠</span>':''}</td>
@@ -880,7 +880,7 @@ function pcAbreApurar(c, ym){ const st=estado.parcerias=estado.parcerias||{}; st
     <div class="scroll-x"><table class="mp-tab-mini pc-ap-tab"><thead><tr><th>Projeto</th><th class="num">Previsto</th><th>Apurado (h)</th><th>Origem</th></tr></thead><tbody>${frs.map(f=>{ const z=(x.porFr||{})[f.id]||pcFrPeriodo(c,f,x); const ap=pcApurDe(c,ym,f.id);
       return `<tr><td>${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrNome(f))}${f.ref?` <span class="muted small">${esc(f.ref)}</span>`:''}</td><td class="num">${fmtHd(z.prev)}</td>
         <td><input type="number" min="0" step="0.25" data-pc-apm="${escA(f.id)}" value="${ap&&!ap.parcial?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" data-ini="${ap&&!ap.parcial?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" placeholder="${escA(String(Math.round(z.h*100)/100))}" style="width:96px" aria-label="Horas apuradas de ${escA(pcFrNome(f))}"></td>
-        <td class="muted small">${ap?`${ap.fonte==='planilha'?'📥 planilha'+(ap.arq?' '+esc(ap.arq):''):'✎ digitado'}${ap.parcial?` · parcial${ap.desde?' desde '+dataBR(ap.desde):''}${ap.ate?' até '+dataBR(ap.ate):''} (${fmtHd(Number(ap.h)||0)})`:''}${ap.por?' · '+esc(ap.por):''}${ap.em?' · '+dataBR(ap.em):''} <button class="btn rt-step" type="button" data-pc-apm-limpa="${escA(f.id)}" data-tip="Apaga a apuração deste projeto no período — volta à previsão">↺ previsão</button>`:'—'}</td></tr>`; }).join('')}</tbody></table></div>
+        <td class="muted small">${ap?`${ap.fonte==='planilha'?'📥 planilha'+(ap.arq?' '+esc(ap.arq):''):ap.fonte==='timesheet'?'🗓 timesheet':'✎ digitado'}${ap.parcial?` · parcial${ap.desde?' desde '+dataBR(ap.desde):''}${ap.ate?' até '+dataBR(ap.ate):''} (${fmtHd(Number(ap.h)||0)})`:''}${ap.por?' · '+esc(ap.por):''}${ap.em?' · '+dataBR(ap.em):''} <button class="btn rt-step" type="button" data-pc-apm-limpa="${escA(f.id)}" data-tip="Apaga a apuração deste projeto no período — volta à previsão">↺ previsão</button>`:'—'}</td></tr>`; }).join('')}</tbody></table></div>
     <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn primario" data-pc-apm-ok="1">Salvar apuração</button><button class="btn" data-pc-apm-fechar="1">Cancelar</button></div>`); }
 // 👥 Equipe e alocação: os recursos do contrato, cada um com os seus trechos, e as horas por período de faturamento.
 function pcEquipeHTML(c, gestor, plan){
