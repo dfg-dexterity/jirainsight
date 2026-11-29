@@ -591,6 +591,7 @@
   #conteudo .vw-reclass .ap-filtros>.campo,#conteudo .vw-reuvinc .ap-filtros>.campo{flex:1 1 200px;min-width:0}
   #conteudo .vw-reclass .ap-filtros>.campo:last-child>label,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child>label{display:none}
   #conteudo .vw-reclass .ap-filtros>.campo:last-child,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child{flex:0 0 auto}
+  #conteudo .vw-reuvinc .ap-filtros>.campo:not(:last-child){flex-basis:120px}
 }
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){
@@ -613,6 +614,7 @@
   #conteudo .vw-reclass .ap-filtros>.campo,#conteudo .vw-reuvinc .ap-filtros>.campo{flex:1 1 200px;min-width:0}
   #conteudo .vw-reclass .ap-filtros>.campo:last-child>label,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child>label{display:none}
   #conteudo .vw-reclass .ap-filtros>.campo:last-child,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child{flex:0 0 auto}
+  #conteudo .vw-reuvinc .ap-filtros>.campo:not(:last-child){flex-basis:120px}
 }}
 /* ---- fim: config ---- */
 
