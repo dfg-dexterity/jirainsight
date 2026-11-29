@@ -1660,6 +1660,31 @@
     border-radius:8px;background:var(--cartao);color:var(--grafite);width:100%;min-width:0!important;box-sizing:border-box}
   .pc-form>.campo>span{min-width:0}
   .pc-form>.campo>span>input{flex:1 1 auto}
+  /* 🤝 (2026-11-29) contrato em 3 passos: campos em largura total, sem a grade antiga de 2 colunas */
+  .pc-f-grid{grid-template-columns:minmax(0,1fr);gap:10px}
+  .pc-f-grid :is(input:not([type=checkbox]),select){width:100%!important;min-width:0!important;font-size:16px;min-height:44px;font-family:var(--corpo)}
+  .pc-passo{padding:8px 8px} .pc-f-semfim{min-height:44px}
+  /* classe repetida de propósito: ganha dos 36 px dos botões-ícone de tabela (:is(.pc-tela…) td>.btn.rt-step), só nas regiões novas */
+  .pc-tela.pc-tela :is(.pc-form,.pc-ent-ficha,.pc-al-form,.pc-l-acoes,.pc-l-grp,.pc-al,.pc-fr-acoes,.pc-ent-acoes,.pc-ent-btns) .btn,.pc-tela.pc-tela .pc-fr>.pc-eq-h .btn{min-height:44px;min-width:44px}
+  .pc-f-mais .campo input:not([type=checkbox]){min-height:44px;font-size:16px;width:100%;min-width:0!important;box-sizing:border-box;font-family:var(--corpo)}
+  .pc-f-mais .campo>span{display:flex;gap:6px;align-items:center;min-width:0}
+  .pc-l-tab thead{display:none} .pc-l-tab,.pc-l-tab tbody{display:block} .pc-l-tab tr{display:flex;flex-wrap:wrap;gap:4px 8px;padding:8px 0;border-bottom:1px solid var(--linha)} .pc-l-tab td{border:0;padding:0;min-width:0}
+  .pc-l-tab,.pc-l-tab tbody{width:100%;min-width:0!important} .pc-l-tab td,.pc-l-tab td:first-child{white-space:normal} .pc-l-tab td:first-child{flex:1 1 100%}
+  .pc-l-tab tr.pc-l-grp{padding:0} .pc-l-tab tr.pc-l-grp td{flex:1 1 100%;padding:8px}
+  .pc-l-tab td.pc-l-acoes{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px} .pc-l-acoes .btn{margin:0;flex:1 1 auto}
+  .pc-ent-grid{grid-template-columns:minmax(0,1fr)} .pc-ent-acoes .btn{min-height:44px;min-width:44px}
+  .pc-al-tab,.pc-al-tab>tbody{display:block;width:100%;min-width:0!important} .pc-al-tab>thead{display:none}
+  .pc-al-tab>tbody>tr[data-pc-al]{display:flex;flex-wrap:wrap;gap:6px 8px;padding:8px 0;border-bottom:1px solid var(--mpb)} .pc-al-tab>tbody>tr[data-pc-al]>td{border:0;padding:0;min-width:0}
+  .pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(1){flex:1 1 100%} .pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(2),.pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(3){flex:1 1 calc(50% - 4px)}
+  .pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(4){flex:1 1 40%} .pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(5){flex:1 1 40%;text-align:left}
+  .pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(6){flex:1 1 100%} .pc-al-tab>tbody>tr.pc-al-exp,.pc-al-tab>tbody>tr.pc-al-exp>td{display:block;width:100%}
+  .pc-al-tab input{width:100%!important;min-width:0!important;box-sizing:border-box;font-size:16px;min-height:44px} .pc-al-acoes .btn,.pc-al-tab .btn{min-height:44px}
+  .pc-al-tab td:nth-child(2)::before,.pc-al-tab td:nth-child(3)::before,.pc-al-tab td:nth-child(4)::before,.pc-al-tab td:nth-child(5)::before{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+  .pc-al-tab td:nth-child(2)::before{content:'De'} .pc-al-tab td:nth-child(3)::before{content:'Até'} .pc-al-tab td:nth-child(4)::before{content:'h/dia'} .pc-al-tab td:nth-child(5)::before{content:'Total previsto'}
+  .pc-al-exp .scroll-x{max-width:100%}
+  .pc-al-tab td{white-space:normal} .pc-al-tab td.pc-al-acoes{display:flex;flex-wrap:wrap;gap:6px} .pc-al-tab td:nth-child(1){min-width:0}
+  .pc-fr .pc-eq-h .btn{min-height:44px} .pc-fr-acoes>.btn{min-height:44px}
+  .pc-det>summary{padding:12px 10px;min-height:44px;box-sizing:border-box} .pc-ent>summary{min-height:44px}
 }
 @media (pointer:coarse){
   /* o app.css dá 42px a todo .btn no toque; os botões-ícone DENTRO das linhas de tabela (🧾 📁 🗑 ↺ ✕)
@@ -1702,6 +1727,28 @@
 @media (pointer:coarse){
   /* 🔗 custo/h do Odoo (2026-11-06): o ↺ "voltar ao Odoo" é alvo de dedo também no tablet (a regra de 600 px não o alcançava) */
   .ct-cfg .ct-orig-volta{min-width:32px;min-height:32px}
+}
+/* 🗓 Alocação e timesheet do parceiro (16i): no celular a grade vira lista de dias por pessoa */
+@media (max-width:760px){
+  .ptg-scroll{display:none}
+  .ptg-lista{display:block}
+  .ptg-lote{position:static}
+  .ptg-ciclo-t{min-width:0;flex:1}
+  .ptg-ctl{align-items:stretch}.ptg-ctl label{flex:1 1 100%}.ptg-ctl select{flex:1;min-width:0}
+  .ptg-tela :is(.btn,.chip,.seg button){min-height:44px}
+  .ptg-tela :is(input[type=text],input[type=date],select){min-height:44px;font-size:16px;box-sizing:border-box}
+  .ptg-ver{display:flex;flex-wrap:wrap}.ptg-ver button{flex:1 1 auto;text-align:center}
+  .ptg-m-pes{margin-bottom:8px}
+  .ptg-m-dia{border:1px solid var(--linha);border-radius:8px;padding:8px 10px;margin-bottom:8px;background:var(--cartao)}
+  .ptg-m-dia.ptg-hoje{border-color:var(--marca)}
+  .ptg-nofds .ptg-m-dia.ptg-nu:not(.ptg-tem){display:none}
+  .ptg-m-l{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+  .ptg-m-prj{flex:1 1 100%;font-size:12px;color:var(--muted)}
+  .ptg-m-l label{display:flex;align-items:center;gap:4px;font-weight:600}
+  .ptg-m-l input{width:76px;text-align:center}
+  .ptg-m-l input.ptg-sem{background:color-mix(in srgb,var(--amarelo) 18%,var(--cartao))}
+  .ptg-m-tot{position:sticky;bottom:0;padding:8px 10px;background:var(--cartao2);border-top:1px solid var(--linha);font-size:13px}
+  .ptg-lf label{flex:1 1 45%}.ptg-lf input,.ptg-lf select{width:100%}
 }
 /* ---- fim: negocio ---- */
 

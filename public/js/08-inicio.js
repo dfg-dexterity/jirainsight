@@ -425,7 +425,7 @@ function radDados(){
 // peso base por destino (`goto`) do item; severidade soma 1000 (crítico) ou 500 (atenção); empate = ordem desta tabela
 const AX_PRIO={ 'bloqueios':95, 'aguardando-resposta':90, 'bloqueios-vencidos':88, 'apontar-vencidos':85, 'minhasemana':80,
   'apontar-vencehoje':75, 'inbox':70, 'hoje-fechar':65, 'agcontrole':60, 'time-sem-apontar':55, 'hoje-planejar':45,
-  'apontar':40, 'gestao-cliente':30, 'apontar-semdata':25 };
+  'apontar':40, 'parc-lancar':35, 'gestao-cliente':30, 'apontar-semdata':25 };
 const AX_SEV={ crit:1000, aten:500 };
 const AX_FILA_N=5;
 // destinos que JÁ têm tile de estado no topo: não viram chip "Em dia"
@@ -802,6 +802,7 @@ function renderAcoes(){
           `<div class="ax-num">#${minhaPos+1} <span class="muted" style="font-size:14px;font-weight:400">de ${rankLista.length}</span></div>
            <div class="ax-det">${meuPct}% da meta da semana até hoje</div>`,
           'ranking','Abrir Ranking →');
+    if(typeof ptgCardInicio==='function'){ const px=ptgCardInicio(acc); if(px) pcard(px.cls,'🗓','Horas de parceiro sem lançar',px.corpo,'parc-lancar','Lançar horas →'); }   // 🗓 grade do parceiro (16i): previsto sem realizado
     // ---- 🗓 Ponto de partida do dia: agenda de HOJE · meus tickets · plano × realizado ----
     // 📅 eventos de hoje (Outlook, já carregado para o card de pendências)
     const evsHoje=((estado.agenda.dados&&estado.agenda.dados.eventos)||[]).filter(ev=>(ev.inicio||'').slice(0,10)===hoje)
@@ -1187,6 +1188,7 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   // 📆 Seu dia (24b): abre o Hoje — e já com o ritual quando o card pediu
   if(g==='hoje-planejar'||g==='hoje-fechar'){ estado.hoje.d=hojeSP(); vaiPara('hoje'); setTimeout(()=>{ try{ if(g==='hoje-planejar') hjRitualPlanejar(hojeSP()); else hjRitualFechar(hojeSP()); }catch(e){} },80); return; }
   if(g==='hoje'){ estado.hoje.d=hojeSP(); vaiPara('hoje'); return; }
+  if(g==='parc-lancar'){ const st=ptgSt(); st.eu=true; st.ym=''; st.rolouHoje=false; vaiPara('parctime'); return; }
   if(g==='time-sem-apontar'){ vaiPara('timesheet'); return; }   // item da fila (chave própria na tabela AX_PRIO) → destino real
   if(g==='bloqueios-vencidos'){ if(typeof bqVai==='function') bqVai('time',{venc:true}); else vaiPara('bloqueios'); return; }   // ⛔ vencidos dos MEUS projetos: escopo 👥 Time só com os vencidos
   if(g==='bloqueios'){ if(typeof bqVai==='function') bqVai('meus'); else vaiPara('bloqueios'); return; }   // ⛔ card Bloqueios (20d)

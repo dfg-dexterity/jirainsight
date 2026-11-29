@@ -70,6 +70,7 @@ function renderVista(){
   if(estado.vista==='planrel') return renderPlanRel();
   if(estado.vista==='admin') return renderAdmin();
   if(estado.vista==='parcerias') return renderParcerias();
+  if(estado.vista==='parctime') return renderParcTime();   // 🗓 grade projeto × profissional × dia (16i)
   if(estado.vista==='uso') return renderUso();
   if(estado.vista==='semanal') return renderSemanal();
   if(['dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'].includes(estado.vista)) return renderDash();   // 📊 Dashboard de KPIs (18c)
@@ -120,7 +121,7 @@ const ABAS=[
   { id:'timesheet',    rot:'⏱ Horas do time',           abas:[ {v:'timesheet',rot:'⏱ Timesheet'}, {v:'ranking',rot:'🏆 Ranking'} ] },
   { id:'planrel',      rot:'📊 Planejamento do time',   abas:[ {v:'planrel',aud:'gestor',rot:'👥 Por gestor'}, {v:'planrel',aud:'exec',rot:'👔 Visão executiva'}, {v:'planrel',aud:'proj',rot:'📁 Por projetos'} ] },
   // fase 3 — Dexterity Negócio
-  { id:'admin',        rot:'📑 Contratos',              abas:[ {v:'admin',rot:'🏢 Clientes'}, {v:'parcerias',rot:'🤝 Parceiros (consultorias)'} ] },
+  { id:'admin',        rot:'📑 Contratos',              abas:[ {v:'admin',rot:'🏢 Clientes'}, {v:'parcerias',rot:'🤝 Parceiros (consultorias)'}, {v:'parctime',rot:'🗓 Alocação e timesheet'} ] },
   { id:'ams',          rot:'🛡 Apuração de contratos',  abas:[ {v:'ams',rot:'🛡 AMS (por ciclo)'}, {v:'receita',rot:'💰 Bolsa de horas & projetos'} ] },
   // fase 3 — Dexterity Insights
   // 2026-11-07 (📊 Dashboard de KPIs): a visão geral e as 4 visões por indicador, lidas das fotos semanais/mensais do servidor.
@@ -302,6 +303,7 @@ const NAVCAT=[
   ['acao:meusproj','🎫 Ver meus tickets de um projeto…','hub','meus tickets por projeto em tal projeto so os meus apontar filtrar por projeto abertos no meu nome'],
   ['acao:transferir','🔗 Transferir ticket com o histórico…','hub','transferir um ticket para outro com todo o historico inteiro juntar mover excluir original comentarios anexos horas'],
   ['acao:convidar','📨 Convidar colegas a apontar…','hub','convidar para apontar num ticket convite apontamento horas colegas time reuniao em grupo'],
+  ['acao:parcminhas','🗓 Lançar minhas horas em projeto de parceiro','hub','lancar minhas horas projeto parceiro parceria alocacao timesheet previsto realizado grade dia'],
   ['acao:transformar','🔀 Transformar chamado em atividade…','hub','transformar chamado atividade subtarefa origem destino levar para dentro de outro'],
   ['meustickets','📝 Criar ticket › 🧾 Preciso criar meus tickets','hub','preciso criar meus tickets criar tickets do que eu ja fiz o que fiz hoje relato texto livre por projeto achar ticket criar apontar horas status assistente dia fechar o dia timesheet novo'],
   // Dexterity Entrega — gestores de entrega e PMs
@@ -324,6 +326,7 @@ const NAVCAT=[
   // Dexterity Negócio — comercial, financeiro e controladoria
   ['admin','📑 Contratos › 🏢 Clientes','negocio','valores contratos admin clientes ams bolsa projeto configuracoes cadastro contratos clientes'],
   ['parcerias','📑 Contratos › 🤝 Parceiros (consultorias)','negocio','contratos parceria consultoria parceira modalidade horas abertas ams demanda fechada valor hora negociada aviso previo validade faturamento fechamento dia nota conta bancaria calendario configuracoes odoo ordem de venda faturamentos sincronizar horas extras objeto de resultado rateio conta analitica proximas notas'],
+  ['parctime','📑 Contratos › 🗓 Alocação e timesheet','negocio','alocacao timesheet parceiros parceria previsto realizado dia horas profissional projeto grade lancar horas ciclo nota apurar consultoria'],
   ['ams','🛡 Apuração de contratos › 🛡 AMS (por ciclo)','negocio','ciclo faturado banco horas chamados gestao apuracao ams governanca'],
   ['receita','🛡 Apuração de contratos › 💰 Bolsa de horas & projetos (Receita)','negocio','bolsa horas projetos consumo contratado gestao receita apuracao'],
   ['rentab','💹 Rentabilidade de projetos','negocio','rentabilidade plano projeto duracao carga horaria valor hora receita esforco previsto eficiencia cenario simulacao alocacao consultor junior gestao custo margem folga planner visual realizado odoo ordem de venda faturamento periodos'],
@@ -430,6 +433,7 @@ function navAcao(a){
     case 'bloqueio': comId('registrar um bloqueio no Jira', ()=>abreBuscaTickets('', (k)=>abreBloqueio(k), '⛔ Registrar bloqueio: escolha o ticket')); return;
     case 'transformar': comId('transformar um chamado em atividade', ()=>abreTransformar('')); return;
     case 'meusproj': abreMeusTicketsProjeto(); return;
+    case 'parcminhas': comId('lançar as suas horas em projeto de parceiro', ()=>{ const st=ptgSt(); if(st.edit) ptgFechaEdicao(); st.eu=true; st.ym=''; st.rolouHoje=false; vaiPara('parctime'); }); return;
     case 'projficha': abreEscolheProjeto({ titulo:'🔎 Abrir a ficha de um projeto', sub:'escolha o projeto — abre 📁 Projetos já na ficha dele (a 🦴 espinha leva a Contrato, Parceria, Plano, Cronograma, Execução, Apuração e Resultado)', aoEscolher:(k)=>{ if(typeof projAbreFicha==='function') projAbreFicha(k); } }); return;
     default: return;
   }

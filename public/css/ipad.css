@@ -548,6 +548,9 @@
   /* cartões de contrato: um cartão só ocupa a linha (auto-fit), vários dividem em colunas de ≥ 340 px */
   :is(.pc-tela,.vw-admin) .ad-grid{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
   .ct-l-acoes .btn{margin:2px 4px 2px 0}
+  /* 🤝 lista de contratos de parceria: o código/modalidade e os botões com rótulo quebram linha para a tabela caber no iPad em pé */
+  .pc-l-tab td:first-child{white-space:normal}
+  .pc-l-tab .ct-l-acoes .btn{white-space:normal}
   /* 🛡 AMS: a barra de ciclo (anterior · ciclo · próximo · atualizar) quebra com respiro e os botões têm texto inteiro */
   .ams-tela .ams-nav{flex-wrap:wrap;row-gap:8px}
   .ams-tela .ams-nav [data-ams-nav],.ams-tela .ams-nav [data-ams-cur]{white-space:nowrap}
@@ -567,6 +570,15 @@
     .rc2-grid{grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}
     .rp-tela .vg-hero{grid-template-columns:repeat(2,minmax(0,1fr))}
   }
+}
+/* 🗓 Alocação e timesheet do parceiro (16i): a 1ª coluna e os totais ficam à vista ao rolar a grade */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  .ptg-scroll{-webkit-overflow-scrolling:touch}
+  .ptg-tab th.ptg-nome,.ptg-tab th.ptg-tp{position:sticky}
+  .ptg-tab thead th.ptg-tt:last-child,.ptg-tab td.ptg-tt:last-child{position:sticky;right:0;z-index:2}
+  .ptg-c{min-width:var(--ipad-alvo);height:var(--ipad-alvo)}
+  .ptg-in{font-size:16px}
+  .ptg-lote{position:sticky}
 }
 /* ---- fim: negocio ---- */
 
