@@ -22,7 +22,12 @@
 //     {tipo:'navegar', url} (ou abre a janela); 'pushsubscriptionchange' reinscreve com a chave pública guardada em 'ji-push'
 //     e entrega a inscrição nova à página (a página tem a identidade; o SW não guarda token).
 //  3) /icons/ (splash, selo) em cache-first por prefixo, só quando pedidos.
-const VERSAO = 'ji-pwa-v4';   // v4 (2026-11-22): ícones da iconografia dos apps (o cache-first de /icons/ precisa de cache novo)
+//
+// v5 (2026-11-29, estáticos com versão): os <script>/<link> do index.html levam `?v=<sha256[:10] do conteúdo>` (scripts/versiona-estaticos.mjs).
+//  /js/ e /css/ COM `?v=` = CACHE PRIMEIRO (o endereço só muda quando o arquivo muda: achou = devolve sem rede; não achou = busca, guarda
+//  e apaga as OUTRAS versões do mesmo caminho); sem rede e sem a versão pedida, serve a versão guardada do mesmo caminho (offline).
+//  /js/ e /css/ SEM `?v=` seguem rede primeiro, como antes. Parte de dados e push não mudaram.
+const VERSAO = 'ji-pwa-v5';   // v5 (2026-11-29): estáticos com versão (v4: ícones da iconografia, 2026-11-22). O v4 sai no activate
 const DADOS = 'ji-dados-v2';
 const PUSHC = 'ji-push';
 const ESTATICOS = ['/manifest.webmanifest', '/logo.svg', '/icons/marca/dexterity-hub-favicon.svg',
@@ -129,6 +134,43 @@ function redePrimeiro(req, chave) {
     .catch(() => caches.match(chave || req).then(r => r || Promise.reject(new Error('offline'))));
 }
 
+// 🔖 /js e /css com ?v=: cache primeiro. A chave é a URL COMPLETA (com o v); nada de ignoreSearch no caminho normal.
+async function estaticoVersionado(e, req, url) {
+  const c = await caches.open(VERSAO);
+  const achou = await c.match(req.url, { ignoreVary: true });
+  if (achou) return achou;
+  try {
+    const resp = await fetch(req);
+    if (resp.ok) e.waitUntil(guardaVersao(c, url, resp.clone()));
+    return resp;
+  } catch (err) {
+    const velha = await versaoGuardada(c, url);          // sem rede: a versão antiga do MESMO caminho ainda monta a página
+    if (velha) return velha;
+    throw err;
+  }
+}
+// outras entradas do mesmo caminho (/js/x.js?v=…), menos a que acabou de entrar; a cópia sem ?v= (rede primeiro) não é tocada
+async function outrasVersoes(c, url) {
+  const l = [];
+  for (const k of await c.keys()) {
+    let u; try { u = new URL(k.url); } catch (_) { continue; }
+    if (u.origin === url.origin && u.pathname === url.pathname && u.searchParams.has('v') && u.search !== url.search) l.push(k);
+  }
+  return l;
+}
+async function guardaVersao(c, url, resp) {
+  try {
+    await c.put(url.href, resp);
+    for (const k of await outrasVersoes(c, url)) await c.delete(k);
+  } catch (_) { /* cache cheio / sem permissão: a página segue pela rede */ }
+}
+async function versaoGuardada(c, url) {
+  try {
+    const l = await outrasVersoes(c, url);
+    return l.length ? (await c.match(l[l.length - 1], { ignoreVary: true })) : undefined;
+  } catch (_) { return undefined; }
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -149,9 +191,10 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // CSS e JS do painel: rede primeiro (304 barato), cópia guardada para o offline.
+  // CSS e JS do painel: com `?v=` (versão do conteúdo) = cache primeiro; sem ele, rede primeiro (304 barato) e cópia para o offline.
   if (url.pathname.startsWith('/js/') || url.pathname.startsWith('/css/')) {
-    e.respondWith(redePrimeiro(req));
+    if (url.searchParams.has('v')) e.respondWith(estaticoVersionado(e, req, url));
+    else e.respondWith(redePrimeiro(req));
     return;
   }
 
