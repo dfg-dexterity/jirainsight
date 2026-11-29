@@ -1283,10 +1283,13 @@ export default async function handler(req, res) {
       const r = await comMarca(['listas'], fetch(`${base}/rest/api/3/issue/bulk`, {
         method: 'POST', headers, body: JSON.stringify({ issueUpdates }),
       }));
-      if (r.status === 401) {   // token vencido (S5): o painel pede de novo e repete o pedido
+      // Token vencido (S5): o painel pede o token de novo e REPETE o pedido — então isso só vale enquanto NADA foi criado.
+      // Com uma fatia anterior já criada (revisão do PR #250), repetir o pedido inteiro duplicaria aqueles tickets: a resposta
+      // é a de sempre (200 com `criados` + `erros`), sem `precisaToken`, e a tela mostra o que entrou e o que ficou de fora.
+      if (r.status === 401 && !criados.length) {
         return respostaTokenInvalido(res, 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.', { criados, erros: [{ indice: i, erro: 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.' }] });
       }
-      if (r.status === 403) {
+      if (r.status === 401 || r.status === 403) {
         return json(res, 200, { ok: false, criados, erros: [{ indice: i, erro: 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.' }] });
       }
       let data = {};

@@ -117,6 +117,8 @@ export async function identidade(req, corpo, opc = {}) {
 // S5 (2026-11-28): o Jira recusou (401) o token da pessoa numa ESCRITA — token vencido/revogado. A resposta da rota vira HTTP 401 com
 // `precisaToken` + `tokenInvalido`: o painel pede o token de novo e repete o pedido. 403 (sem permissão no projeto) NÃO passa por aqui.
 // `erro` = a mensagem que a rota já dava; sem chamada extra ao Jira.
+// ⚠ O painel REPETE o pedido inteiro ao receber isto — então só responda assim enquanto NADA foi gravado neste pedido (revisão do
+// PR #250: num lote com uma fatia já criada, repetir duplicaria os tickets). Com escrita parcial, devolva a resposta de sempre da rota.
 export function respostaTokenInvalido(res, erro, extra) {
   return json(res, 401, { ...(extra && typeof extra === 'object' ? extra : {}), ok: false, erro: String(erro || 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.'), precisaToken: true, tokenInvalido: true });
 }
