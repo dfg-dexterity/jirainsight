@@ -562,10 +562,22 @@ function jiRepeteInit(init, nid){
   }
   return novo;
 }
+// O token que ESTE pedido levou (header x-jira-token ou `token` do corpo JSON); '' = foi sem token.
+function jiTokenDoPedido(init){
+  try{ const h=new Headers(init&&init.headers); const t=h.get('x-jira-token'); if(!jiTokenVazio(t)) return String(t).trim(); }catch(e){}
+  try{ if(init&&typeof init.body==='string'){ const c=JSON.parse(init.body); if(c&&typeof c==='object'&&!jiTokenVazio(c.token)) return String(c.token).trim(); } }catch(e){}
+  return '';
+}
 function jiPrecisaToken(r, input, init, reenvia){
   if(!r||r.status!==401||typeof idPedeToken!=='function'||jiEhValidacao(init)) return r;
   return r.clone().json().then(j=>{
     if(!(j&&j.precisaToken===true)) return r;
+    // Revisão do PR #250: uma ação com VÁRIAS chamadas (criar → apontar → mudar status) captura a identidade uma vez, antes de a
+    // pessoa informar o token — as chamadas seguintes saem sem ele (ou com o velho) e voltam aqui. Se o token GUARDADO agora é
+    // outro que não o que este pedido levou, a pessoa já respondeu: repete com o guardado, sem perguntar de novo. (Guardado ==
+    // enviado → foi ELE o recusado: aí sim pergunta. A resposta do pedido repetido é sempre a final — nunca um laço.)
+    const g=jiIdLs();
+    if(g&&g.email&&!jiTokenVazio(g.token)&&String(g.token).trim()!==jiTokenDoPedido(init)) return reenvia(input, jiRepeteInit(init, { email:g.email, token:String(g.token).trim() }));
     return idPedeToken('', { invalido:j.tokenInvalido===true, erro:j.erro }).then(nid=>{
       if(!(nid&&nid.token&&nid.email)) return r;     // cancelou: a resposta original (401) segue para a tela
       return reenvia(input, jiRepeteInit(init, nid)); // repete UMA vez — a resposta dele é a final, sem novo pedido de token

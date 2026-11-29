@@ -50,11 +50,18 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   põe `?v=<sha256[:10]>` em cada `/js/` e `/css/` dos `.html`; o gate `check-versoes.mjs` reprova versão ausente/errada — **mexeu em JS ou
   CSS = rodar `npm run versiona` antes do commit**; `vercel.json` dá `immutable` a quem vem com `?v=` e o `sw.js` serve do cache primeiro.
   Testes (scratchpad `login-perf-plano/`, `roda.sh <porta> <teste>`, fixture `convite-plano/servidor-convite.mjs`):
-  `login-servidor-test` (`node --test`, 83), `perf-servidor-test` (`node --test`, 85), `gravar-test` (Playwright, 62),
-  `t4/login-tela-test` (Playwright, 111), `t4/sw-sessao-test` (9) e os do `t5/`. **[Manual step]:** registrar a URI de redirecionamento
+  `login-servidor-test` (`node --test`, 83), `perf-servidor-test` (`node --test`, 87), `gravar-test` (Playwright, 62),
+  `t4/login-tela-test` (Playwright, 117), `t4/sw-sessao-test` (9) e os do `t5/`. **[Manual step]:** registrar a URI de redirecionamento
   `https://jirainsight.vercel.app/` (plataforma Web) no app do Entra e SÓ ENTÃO criar `ENTRA_LOGIN=1` na Vercel (+ redeploy) — até lá o
   botão não aparece e nada muda para o time.
-  Roadmap: R291–R297; R137, R139, R285 e R287 reescritos.
+  Roadmap: R291–R297; R137, R139, R285 e R287 reescritos. **Revisão do PR #250 (2 achados, corrigidos):** (a) **`precisaToken` = "o
+  painel pode REPETIR o pedido inteiro"** — então a rota só responde assim enquanto NADA foi gravado naquele pedido: no lote de
+  criação (fatias de 50), token recusado depois da 1ª fatia devolve a resposta de sempre (200 com `criados` + `erros`), senão a
+  repetição duplicaria os tickets; a regra está escrita junto do `respostaTokenInvalido`; (b) ação com VÁRIAS chamadas (criar →
+  apontar → mudar status) captura a identidade uma vez, antes de a pessoa informar o token — as chamadas seguintes saíam sem ele e
+  o painel perguntava de novo: agora, se o token GUARDADO é outro que não o que o pedido levou (`jiTokenDoPedido`), o embrulho
+  repete com o guardado sem perguntar; guardado == enviado é o recusado e aí sim pergunta; a resposta do pedido repetido é sempre a
+  final (sem laço). `perf-servidor-test` 87, `login-tela-test` 117 (bloco N).
 - **⏱ Apontamento do time = as mesmas horas de "Suas horas de hoje" (2026-11-26, a pedido do usuário, com print: o card dizia
   "Diego 40m hoje · 31h45 na semana" e os tiles "1h50" e "37h"):** conferido na produção (`/api/tempo` sem cache da semana) — os
   tiles estavam certos; o card `axCarregaSemana` (08) era lido UMA vez por sessão, do cache de 20 min do servidor, e nada o relia
