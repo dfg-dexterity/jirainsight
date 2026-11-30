@@ -274,7 +274,7 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   decisões — **D1** o texto aparece DENTRO do app, com "abrir no Notion ↗" ao lado · **D2** botão **❓ Ajuda fixo no topo**
   (`#btn-ajuda-topo`, tecla **F1**) · **D3** **só para quem está identificado** (o repositório é público e o painel abre sem login): nada
   do Notion vai para o GitHub nem para `public/` (o gate reprova `public/ajuda/`). (1) **`api/_lib/ajuda.js` = fonte ÚNICA** (formato
-  v1 no cabeçalho): `AJUDA_FONTES` (TI-14-002…029 = 28 páginas; TI-14-001 só link — **processo novo = linha aqui**), leitura pela API
+  v1 no cabeçalho): `AJUDA_FONTES` (TI-14-002…030 = 29 páginas; TI-14-001 só link — **processo novo = linha aqui**), leitura pela API
   oficial por blocos (`Notion-Version 2022-06-28`, deps trocáveis em `AJUDA_DEPS`, `NOTION_API_URL` só para teste), `ajudaConverte`
   (subconjunto seguro: títulos, parágrafos, listas, tabela, toggle, callout, código/mermaid, divisória; imagem = `omit` sem URL; link
   externo só https; link para outro processo = `p`), **`ajudaMascara`** (tokens, JWT, webhooks, connection strings, chaves privadas
@@ -1597,6 +1597,7 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   | TI-14-027 | Dashboard de KPIs em Insights: fotos semanais/mensais dos indicadores, linha do tempo e 🏦 Controladoria rápida por ano | `411c6937-1e17-8196-9b04-c38185acfaae` |
   | TI-14-028 | Dexterity Hub de classe iPad: camada iPad, barra lateral, Web Push e offline de leitura | `413c6937-1e17-815a-88f7-fb381e20dfe8` |
 | TI-14-029 | Pendências e bloqueios: nível, quem destrava e prazo no ticket do Jira, avisos e escalonamento | `41ec6937-1e17-81d9-9a45-ccdb2eb602bf` |
+| TI-14-030 | Parceiros: contrato, projetos, alocação e timesheet (previsto × realizado por profissional e dia) | `428c6937-1e17-81f4-8c36-f68a0d75a5d9` |
 
   (O 📅 Marcos e Cronograma — inclusive a edição na própria tela, 2026-10-21 — mora na seção 6 do TI-14-012.)
 
