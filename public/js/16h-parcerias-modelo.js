@@ -1,0 +1,147 @@
+// ===========================================================================
+// 🤝 GRADE Projeto × Profissional × Dia — previsto × realizado (2026-11-29). Módulo PURO: sem DOM, sem rede, sem listeners.
+// É a função ÚNICA dos totais da grade: rodapés, faixa do ciclo, cartão do projeto e chip da Início leem daqui — ninguém soma por conta
+// própria. O previsto passa pelas MESMAS regras do 16b (trechos, estimativa AMS, 📆 diário antigo e a exceção por pessoa), então a
+// grade e a nota nunca divergem:
+//   INVARIANTE (por projeto e ciclo, janela = ciclo, sem filtro de pessoa):  Σ linhas.p + Σ ajuste == pcFrPrevisto(c, f, ini, fim)
+//   (igualdade até o arredondamento de centavos: a grade soma o valor bruto de cada dia, o motor arredonda o total).
+// Realizado = o que foi DIGITADO (mapa `real` vindo do servidor: "<frenteId>|<pid>|<AAAA-MM-DD>" → {h, o, …}); o Jira só aparece como
+// dica (mapa `jira`, mesma chave → horas). Leitores não criam nada na cfg.
+// ===========================================================================
+const PC_GRADE_MAX_DIAS=400;
+const pcGr2=(n)=>Math.round(n*100)/100;
+function pcGradeChave(fid, pid, d){ return `${fid}|${pid}|${d}`; }
+// Quem pode editar a linha de quem: a própria pessoa (nunca recurso de nome livre `rc:*`); gestor / admin / negócio, todas.
+function pcGradePodeEditar(linha, eu, papeis){
+  const pid=(typeof linha==='string')?linha:(linha&&linha.pid); const quem=(typeof eu==='string')?eu:(eu&&eu.accountId);
+  const ps=(Array.isArray(papeis)?papeis:[]).map(x=>String(x||'').toLowerCase());
+  if(ps.some(x=>x==='gestor'||x==='admin'||x==='negocio'||x==='negócio')) return true;
+  return !!pid&&!!quem&&!String(pid).startsWith('rc:')&&String(pid)===String(quem); }
+function pcGradeEhGestor(papeis){ return (Array.isArray(papeis)?papeis:[]).some(x=>{ x=String(x||'').toLowerCase(); return x==='gestor'||x==='admin'; }); }
+// Projetos da grade: os cadastrados + "Sem projeto" quando sobrou trecho (ou apuração) sem projeto — como o pcFrentesEf, mas sem criar nada.
+function pcGradeFrentes(c){ const fs=pcFrentes(c).slice(); if(!fs.length) return fs;
+  const sobra=pcEquipeR(c).some(p=>(Array.isArray(p.regras)?p.regras:[]).some(r=>r&&pcRegraFr(c,r)===PC_SEM_FR&&Number(r.v)>0));
+  const apSem=Object.keys(pcApur(c)).some(ym=>pcApurDe(c,ym,PC_SEM_FR));
+  if(sobra||apSem) fs.push({ id:PC_SEM_FR, nome:'Sem projeto', tipo:'aloc' }); return fs; }
+function pcGradeTemTrecho(c, fid){ return pcEquipeR(c).some(p=>(Array.isArray(p.regras)?p.regras:[]).some(r=>r&&pcRegraFr(c,r)===fid)); }
+// Estimativa AMS do dia (a mesma conta do pcFrPrevistoAuto, por dia): só projeto AMS SEM trecho, dentro da janela da estimativa.
+function pcGradeAmsDia(c, f, d, util){ const est=Math.max(0,Number(f.estMes)||0); if(!util||est<=0||pcFrTipo(f)!=='ams'||pcGradeTemTrecho(c,f.id)) return 0;
+  const J=pcFrJanelaAms(c,f); if(!pcData(J.de)||!pcData(J.ate)||d<J.de||d>J.ate) return 0;
+  const m=d.slice(0,7); const tot=pcDiasUteis(m+'-01',pcUltimoDia(m)); return tot>0?est/tot:0; }
+function pcGradeDias(c, de, ate){ const out=[]; let d=de, g=0; const fim=(!c.semFim&&pcData(c.fim))?c.fim:'';
+  while(d<=ate&&g++<PC_GRADE_MAX_DIAS){ out.push({ d, util:ehUtil(d)&&!ehFeriado(d), fora:(pcData(c.inicio)&&d<c.inicio)||(!!fim&&d>fim) }); d=proxDia(d); } return out; }
+const pcGradeFonteRot={ apur:'apurado', parcial:'parcial', prev:'previsto' };
+
+// pcGradeCalc(c, {de, ate, frentes?, pids?, hoje?, eu?}, real, jira?) →
+//   { de, ate, hoje, semFrentes, dias:[{d,util,fora}], frentes:[{id,nome,tipo}],
+//     linhas:[{fid, pid, nome, eu, orfa, trechos:[{id,de,ate,modo,v}], cel:{[d]:{p,pAuto,pMan,r,o,j,flags[]}}, totP, totR, totRAteHoje, saldo, semLanc}],
+//     ajuste:{[fid]:{[d]:h}}  // "ajuste do projeto" (sem profissional): o 📆 diário antigo (c.diario − o automático) + a estimativa AMS
+//     ajusteAms:{[fid]:{[d]:h}}  // a parte do ajuste que é só estimativa AMS (já está dentro de `ajuste`)
+//     porDia:{[d]:{p,r,aj}}, porFrente:{[fid]:{p,r,saldo,aj}}, porPessoa:{[pid]:{p,r,saldo}},
+//     ciclos:[{ym,ini,fim,nota,p,r,apur,fonte,vaiNota,parcial,porFrente:{[fid]:{p,r,h,fonte,apur,aparcial}}}],
+//     semLanc (nº de células: dia útil ≤ hoje, previsto > 0 e nada lançado), tot:{p,r,saldo} }
+// `p` de porDia/porFrente/ciclos/tot INCLUI o ajuste; `saldo` = realizado − previsto só nos dias ≤ hoje (dia futuro não é atraso;
+// "não lançado" conta 0 e é dito em semLanc).
+function pcGradeCalc(c, o, real, jira){
+  o=o||{}; c=c||{}; const hoje=pcData(o.hoje)?o.hoje:hojeSP(); const de=o.de, ate=o.ate;
+  const out={ de, ate, hoje, semFrentes:!pcFrentes(c).length, dias:[], frentes:[], linhas:[], ajuste:{}, ajusteAms:{}, porDia:{}, porFrente:{}, porPessoa:{}, ciclos:[], semLanc:0, tot:{ p:0, r:0, saldo:0 } };
+  if(!pcData(de)||!pcData(ate)||ate<de) return out;
+  out.dias=pcGradeDias(c,de,ate); const mapa={}; out.dias.forEach(x=>{ mapa[x.d]=x; });
+  let frs=pcGradeFrentes(c); if(Array.isArray(o.frentes)&&o.frentes.length) frs=frs.filter(f=>o.frentes.includes(f.id));
+  out.frentes=frs.map(f=>({ id:f.id, nome:pcFrNome(f), tipo:pcFrTipo(f) }));
+  const filtroPid=Array.isArray(o.pids)&&o.pids.length?new Set(o.pids.map(String)):null; const eu=o.eu?String(o.eu):'';
+  const R=real&&typeof real==='object'?real:{}, J=jira&&typeof jira==='object'?jira:{}; const eq=pcEquipeR(c);
+  const tot={ p:0, r:0, pAte:0, rAte:0 }; const porDia={}, porFr={}, porPes={};
+  out.dias.forEach(x=>{ porDia[x.d]={ p:0, r:0, aj:0 }; });
+  const pidsNaEquipe=new Set(eq.map(pcPid));
+  frs.forEach(f=>{ const fid=f.id; const F=porFr[fid]={ p:0, r:0, pAte:0, rAte:0, aj:0 }; out.ajuste[fid]={}; out.ajusteAms[fid]={};
+    // ---- linhas: quem tem trecho (ou exceção) neste projeto + quem tem realizado lançado sem estar alocado ----
+    const recs=eq.filter(rec=>(Array.isArray(rec.regras)&&rec.regras.some(r=>r&&pcRegraFr(c,r)===fid))||(rec.dias&&rec.dias[fid]&&Object.keys(rec.dias[fid]).length));
+    const linhas=recs.map(rec=>({ pid:pcPid(rec), rec }));
+    const orfas=new Set(); Object.keys(R).forEach(k=>{ const [kf,kp,kd]=k.split('|'); if(kf===fid&&kp&&mapa[kd]&&!recs.some(rc=>pcPid(rc)===kp)) orfas.add(kp); });
+    orfas.forEach(kp=>{ const rc=eq.find(r=>pcPid(r)===kp); linhas.push({ pid:kp, rec:rc||null, orfa:true }); });
+    linhas.forEach(L=>{ if(filtroPid&&!filtroPid.has(L.pid)) return; const rec=L.rec;
+      const trechos=rec&&Array.isArray(rec.regras)?rec.regras.filter(r=>r&&pcRegraFr(c,r)===fid).map(r=>({ id:r.id, de:r.de, ate:r.ate, modo:pcModo(r), v:Number(r.v)||0 })):[];
+      const linha={ fid, pid:L.pid, nome:rec?pcNomeRec(rec):L.pid, eu:!!eu&&L.pid===eu, orfa:!!L.orfa, trechos, cel:{}, totP:0, totR:0, totRAteHoje:0, saldo:0, semLanc:0 };
+      let sp=0, sr=0, srAte=0, spAte=0;
+      out.dias.forEach(x=>{ const d=x.d; const pAuto=rec?pcAlocDiaAuto(rec,fid,d,c):0; const pMan=rec?pcAlocExc(rec,fid,d):null; const p=pMan!=null?pMan:pAuto;
+        const k=pcGradeChave(fid,L.pid,d); const rx=R[k]; const rn=rx!=null?(typeof rx==='object'?rx.h:rx):null; const r=(rn!=null&&rn!==''&&isFinite(Number(rn)))?Number(rn):null;
+        const jn=J[k]; const j=(jn!=null&&isFinite(Number(jn)))?Number(jn):null; const flags=[];
+        if(!x.util) flags.push('naoUtil'); if(x.fora) flags.push('fora'); if(d>hoje) flags.push('futuro'); if(pMan!=null) flags.push('exc');
+        if(r!=null&&!trechos.some(t=>pcData(t.de)&&pcData(t.ate)&&d>=t.de&&d<=t.ate)) flags.push('foraAloc');
+        if(x.util&&!x.fora&&d<=hoje&&r==null&&p>0){ flags.push('semLanc'); linha.semLanc++; }
+        if(j!=null&&r!=null&&Math.abs(j-r)>0.01) flags.push('divergeJira'); if(j!=null&&r==null) flags.push('soJira');
+        linha.cel[d]={ p, pAuto, pMan, r, o:(rx&&typeof rx==='object'&&rx.o)||'', j, flags };
+        sp+=p; if(r!=null) sr+=r; if(d<=hoje){ spAte+=p; if(r!=null) srAte+=r; }
+        porDia[d].p+=p; if(r!=null) porDia[d].r+=r; });
+      linha.totP=pcGr2(sp); linha.totR=pcGr2(sr); linha.totRAteHoje=pcGr2(srAte); linha.saldo=pcGr2(srAte-spAte); out.semLanc+=linha.semLanc; out.linhas.push(linha);
+      F.p+=sp; F.r+=sr; F.pAte+=spAte; F.rAte+=srAte;
+      const P=porPes[L.pid]||(porPes[L.pid]={ p:0, r:0, pAte:0, rAte:0 }); P.p+=sp; P.r+=sr; P.pAte+=spAte; P.rAte+=srAte; });
+    // ---- ajuste do projeto (sem profissional): 📆 diário antigo = digitado − o automático das pessoas; ou só a estimativa AMS ----
+    out.dias.forEach(x=>{ const d=x.d; const man=pcDiaMan(c,fid,d); const peopleAuto=eq.reduce((s,rec)=>s+pcAlocDiaAuto(rec,fid,d,c),0);
+      let aj=0; if(man!=null) aj=man-peopleAuto; else { const est=pcGradeAmsDia(c,f,d,x.util); if(est){ aj=est; out.ajusteAms[fid][d]=est; } }
+      if(Math.abs(aj)>1e-9){ out.ajuste[fid][d]=aj; F.aj+=aj; F.p+=aj; porDia[d].aj+=aj; porDia[d].p+=aj; if(d<=hoje) F.pAte+=aj; } });
+  });
+  // ---- totais ----
+  out.dias.forEach(x=>{ const v=porDia[x.d]; out.porDia[x.d]={ p:pcGr2(v.p), r:pcGr2(v.r), aj:pcGr2(v.aj) }; tot.p+=v.p; tot.r+=v.r; if(x.d<=hoje){ tot.pAte+=v.p; tot.rAte+=v.r; } });
+  Object.keys(porFr).forEach(k=>{ const v=porFr[k]; out.porFrente[k]={ p:pcGr2(v.p), r:pcGr2(v.r), saldo:pcGr2(v.rAte-v.pAte), aj:pcGr2(v.aj) }; });
+  Object.keys(porPes).forEach(k=>{ const v=porPes[k]; out.porPessoa[k]={ p:pcGr2(v.p), r:pcGr2(v.r), saldo:pcGr2(v.rAte-v.pAte) }; });
+  out.tot={ p:pcGr2(tot.p), r:pcGr2(tot.r), saldo:pcGr2(tot.rAte-tot.pAte) };
+  // ---- ciclos do contrato dentro da janela: o que a grade soma × o que VAI PARA A NOTA (pcFrPeriodo) ----
+  if(frs.length) pcPeriodos(c,de,ate).forEach(Pj=>{ const cic=pcPeriodos(c,Pj.ini,Pj.fim).find(q=>q.ym===Pj.ym)||Pj; const a=cic.iniPlano, b=cic.fimPlano;
+    const ci={ ym:cic.ym, ini:a, fim:b, nota:cic.nota, p:0, r:0, apur:null, fonte:'', vaiNota:0, parcial:!(a>=de&&b<=ate), porFrente:{} }; const fontes=new Set();
+    frs.forEach(f=>{ const fid=f.id; let p=0, r=0;
+      out.dias.forEach(x=>{ if(x.d<a||x.d>b) return; p+=(out.ajuste[fid][x.d]||0); });
+      out.linhas.forEach(L=>{ if(L.fid!==fid) return; out.dias.forEach(x=>{ if(x.d<a||x.d>b) return; const q=L.cel[x.d]; p+=q.p; if(q.r!=null) r+=q.r; }); });
+      const x=pcFrPeriodo(c,f,cic); fontes.add(x.fonte); ci.vaiNota+=x.h; if(x.ap){ ci.apur=(ci.apur||0)+(Number(x.ap.h)||0); }
+      ci.porFrente[fid]={ p:pcGr2(p), r:pcGr2(r), h:x.h, fonte:x.fonte, apur:x.ap?(Number(x.ap.h)||0):null, aparcial:!!(x.ap&&x.ap.parcial) }; ci.p+=p; ci.r+=r; });
+    ci.p=pcGr2(ci.p); ci.r=pcGr2(ci.r); ci.vaiNota=pcGr2(ci.vaiNota); if(ci.apur!=null) ci.apur=pcGr2(ci.apur);
+    ci.fonte=fontes.size===1?[...fontes][0]:(fontes.size?'misto':''); out.ciclos.push(ci); });
+  return out; }
+
+// pcGradeValida(c, cels, quem, papeis, hoje, real?) — as MESMAS regras do servidor (1–7 do plano), para a tela avisar antes de enviar.
+//   cels = [{f,p,d,h|null}] (ou mapa "f|p|d" → h|{h}); quem = {accountId}; papeis = papeisDe(); real = realizado já lançado (soma do dia).
+//   → { ok (sem erros), cels (as válidas, h já em múltiplos de 0,25), erros:[{f,p,d,regra,motivo}], avisos:[{f,p,d,regra,motivo,confirmar?}] }
+//   regra 0 = permissão (D3) · 1 vigência · 2 projeto · 3 alocação · 4 horas/Σ do dia · 5 futuro · 6 fim de semana/feriado · 7 ciclo apurado
+function pcGradeValida(c, cels, quem, papeis, hoje, real){
+  hoje=pcData(hoje)?hoje:hojeSP(); c=c||{}; const R=real&&typeof real==='object'?real:{};
+  const lista=Array.isArray(cels)?cels:Object.keys(cels||{}).map(k=>{ const [f,p,d]=k.split('|'); const v=cels[k]; return { f, p, d, h:(v&&typeof v==='object')?v.h:v }; });
+  const erros=[], avisos=[]; const ruins=new Set(); const eq=pcEquipeR(c); const eu=(quem&&quem.accountId)||''; const gestor=pcGradeEhGestor(papeis);
+  const fim=(!c.semFim&&pcData(c.fim))?c.fim:'';
+  const E=(x,regra,motivo,i)=>{ erros.push({ f:x.f, p:x.p, d:x.d, regra, motivo }); ruins.add(i); }; const A=(x,regra,motivo,extra)=>{ avisos.push(Object.assign({ f:x.f, p:x.p, d:x.d, regra, motivo }, extra||{})); };
+  const novas=[];
+  lista.forEach((x,i)=>{ if(!x||typeof x!=='object'){ erros.push({ f:'', p:'', d:'', regra:0, motivo:'célula inválida' }); ruins.add(i); return; }
+    const apaga=(x.h===null||x.h===undefined||x.h==='');
+    if(!pcData(x.d)){ E(x,0,'dia inválido',i); return; } if(!x.f||!x.p){ E(x,0,'célula sem projeto ou profissional',i); return; }
+    if(!pcGradePodeEditar(x.p,{ accountId:eu },papeis)){ E(x,0,String(x.p).startsWith('rc:')?'só gestor lança as horas de um recurso sem conta no Jira':'só gestor edita as horas de outra pessoa',i); return; }
+    if(!pcFrente(c,x.f)){ E(x,2,'o projeto não pertence ao contrato',i); return; }
+    const ap=pcApurDe(c,pcYmDaData(c,x.d),x.f);
+    if(ap&&!ap.parcial){ if(!gestor){ E(x,7,'o ciclo já foi apurado — só gestor altera as horas dele',i); return; } A(x,7,'o ciclo já foi apurado: a nota não muda sozinha',{ confirmar:true }); }
+    if(apaga) { novas.push({ i, x, h:null }); return; }
+    const n=Number(String(x.h).replace(',','.')); if(!isFinite(n)||n<0||n>24){ E(x,4,'as horas do dia vão de 0 a 24',i); return; }
+    const h=Math.round(n*4)/4;
+    if(pcData(c.inicio)&&x.d<c.inicio||(fim&&x.d>fim)){ E(x,1,'fora da vigência do contrato',i); return; }
+    if(x.d>hoje){ E(x,5,'realizado em dia futuro não pode ser lançado',i); return; }
+    const rec=eq.find(p=>pcPid(p)===x.p); const tr=rec&&Array.isArray(rec.regras)?rec.regras.filter(r=>r&&pcRegraFr(c,r)===x.f):[];
+    if(!rec||!tr.length){ E(x,3,'aloque a pessoa no projeto primeiro',i); return; }
+    if(!tr.some(r=>pcData(r.de)&&pcData(r.ate)&&x.d>=r.de&&x.d<=r.ate)) A(x,3,'fora do período alocado');
+    if(!(ehUtil(x.d)&&!ehFeriado(x.d))) A(x,6,'fim de semana ou feriado');
+    novas.push({ i, x, h }); });
+  // Σ da pessoa no dia, somando TODOS os projetos do contrato (o lançado + o que está sendo enviado)
+  const soma={}; Object.keys(R).forEach(k=>{ const [,p,d]=k.split('|'); const v=R[k]; const h=Number(typeof v==='object'?(v&&v.h):v); if(isFinite(h)) soma[p+'|'+d]=(soma[p+'|'+d]||0)+h; });
+  const nova={}; novas.forEach(n=>{ const k=pcGradeChave(n.x.f,n.x.p,n.x.d); nova[k]=n.h; });
+  Object.keys(nova).forEach(k=>{ const [f,p,d]=k.split('|'); const ant=R[k]; const a=Number(typeof ant==='object'?(ant&&ant.h):ant); soma[p+'|'+d]=(soma[p+'|'+d]||0)-(isFinite(a)?a:0)+(nova[k]==null?0:nova[k]); });
+  novas.forEach(n=>{ if(n.h==null) return; const t=soma[n.x.p+'|'+n.x.d]||0;
+    if(t>24+1e-9) E(n.x,4,`a soma do dia passa de 24h (${pcGr2(t)}h somando todos os projetos)`,n.i); else if(t>12+1e-9) A(n.x,4,`mais de 12h no dia (${pcGr2(t)}h somando todos os projetos)`); });
+  const ok=novas.filter(n=>!ruins.has(n.i)).map(n=>({ f:n.x.f, p:n.x.p, d:n.x.d, h:n.h }));
+  return { ok:!erros.length, cels:ok, erros, avisos }; }
+
+// Agregado acima do contrato: a soma das grades dos contratos de UM parceiro (realPorContrato: {contratoId → mapa cel}).
+function pcGradeParceiro(parceiroId, o, realPorContrato, jiraPorContrato){
+  o=o||{}; const out={ parceiroId, contratos:[], porDia:{}, tot:{ p:0, r:0, saldo:0 }, semLanc:0 }; if(!parceiroId) return out;
+  pcListaR().forEach(c=>{ const p=pcParceiroDe(c); if(!p||p.id!==parceiroId) return;
+    const g=pcGradeCalc(c,{ de:o.de, ate:o.ate, hoje:o.hoje, eu:o.eu },(realPorContrato||{})[c.id]||{},(jiraPorContrato||{})[c.id]||{});
+    out.contratos.push({ id:c.id, cod:(c.cod||''), nome:c.consultoria||'', grade:g });
+    out.tot.p+=g.tot.p; out.tot.r+=g.tot.r; out.tot.saldo+=g.tot.saldo; out.semLanc+=g.semLanc;
+    Object.keys(g.porDia).forEach(d=>{ const x=out.porDia[d]||(out.porDia[d]={ p:0, r:0 }); x.p=pcGr2(x.p+g.porDia[d].p); x.r=pcGr2(x.r+g.porDia[d].r); }); });
+  out.tot={ p:pcGr2(out.tot.p), r:pcGr2(out.tot.r), saldo:pcGr2(out.tot.saldo) }; return out; }

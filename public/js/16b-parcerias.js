@@ -83,11 +83,11 @@ function pcStatus(c){ const h=hojeSP(); const fim=pcData(c.fim)?c.fim:''; const 
   if(pcData(c.inicio)&&h<c.inicio) return { k:'futuro', rot:'Começa em '+dataBR(c.inicio), avisoAte };
   if(fim&&h>fim) return { k:'encerrado', rot:'Encerrado em '+dataBR(fim), avisoAte };
   if(fim&&avisoAte&&h>=avisoAte) return { k:'avencer', rot:`Vence em ${pcDias(h,fim)} dia(s)`, avisoAte, avisoPassou:h>avisoAte };
-  return { k:'vigente', rot:fim?'Vigente':'Vigente (sem fim definido)', avisoAte }; }
+  return { k:'vigente', rot:fim?'Vigente':(c.semFim?'Vigente (prazo indeterminado)':'Vigente (sem fim definido)'), avisoAte }; }
 // Histórico do contrato (quem gravou/alterou o quê) — mesmo formato do plano de rentabilidade.
 function pcLog(c, o, d){ if(!Array.isArray(c.hist)) c.hist=[]; const q=pcQuem(); c.hist.push({ em:new Date().toISOString().slice(0,16), por:q.nome, o, d:String(d||'').slice(0,240) }); if(c.hist.length>40) c.hist=[c.hist[0]].concat(c.hist.slice(-39)); c.atualizadoEm=hojeSP(); c.atualizadoPor=q.nome; }
 function pcQuando(em){ if(!em) return ''; const d=new Date(em.length===16?em+':00Z':em); if(isNaN(d)) return em; return d.toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}); }
-const PC_CAMPOS={ consultoria:'consultoria', modalidade:'modalidade', inicio:'início', fim:'fim', valorHora:'valor-hora', avisoDias:'aviso (dias)', fatFecha:'fechamento (dia)', fatDia:'nota (dia)', prazoReceb:'recebimento (dias após a nota)', retPct:'retenção na fonte (%)', conta:'conta', contato:'contato', obs:'obs.', pasta:'pasta do contrato' };
+const PC_CAMPOS={ consultoria:'consultoria', modalidade:'modalidade', inicio:'início', fim:'fim', valorHora:'valor-hora', avisoDias:'aviso (dias)', fatFecha:'fechamento (dia)', fatDia:'nota (dia)', prazoReceb:'recebimento (dias após a nota)', retPct:'retenção na fonte (%)', conta:'conta', semFim:'prazo indeterminado', contato:'contato', obs:'obs.', pasta:'pasta do contrato' };
 function pcDiff(a, b){ const out=[]; Object.keys(PC_CAMPOS).forEach(k=>{ const x=a[k]==null?'':String(a[k]), y=b[k]==null?'':String(b[k]); if(x!==y) out.push(`${PC_CAMPOS[k]}: ${x||'—'} → ${y||'—'}`); }); return out; }
 // Planos da 💹 Rentabilidade ligados a este contrato.
 function pcPlanosDe(id){ const r=cfg.rentab&&Array.isArray(cfg.rentab.planos)?cfg.rentab.planos:[]; return r.filter(p=>p&&p.contrato===id); }
@@ -104,7 +104,7 @@ function pcCopia(c){ const x=JSON.parse(JSON.stringify(c||{}));
   x.id=pcId('pc'); x.ajustes={}; x.hist=[]; x.consultoria=(String(c.consultoria||'').trim()+' (cópia)').slice(0,120);
   x.docs=(Array.isArray(x.docs)?x.docs:[]).map(d=>Object.assign({}, d, { id:pcId('dc') }));
   const frIds={}; x.frentes=(Array.isArray(x.frentes)?x.frentes:[]).filter(f=>f&&f.id).map(f=>{ const n=pcId('fr'); frIds[f.id]=n; return Object.assign({}, f, { id:n }); });   // 🗂 projetos com ids novos; os trechos acompanham
-  x.equipe=(Array.isArray(x.equipe)?x.equipe:[]).map(p=>Object.assign({}, p, { id:pcId('rc'), regras:(Array.isArray(p.regras)?p.regras:[]).map(r=>Object.assign({}, r, { id:pcId('rg'), fr:(r&&r.fr&&frIds[r.fr])||'' })) }));
+  x.equipe=(Array.isArray(x.equipe)?x.equipe:[]).map(p=>{ const q=Object.assign({}, p, { id:pcId('rc'), regras:(Array.isArray(p.regras)?p.regras:[]).map(r=>Object.assign({}, r, { id:pcId('rg'), fr:(r&&r.fr&&frIds[r.fr])||'' })) }); delete q.dias; return q; });   // rec.dias (exceção por dia) é da vida DESTE contrato e vem chaveado pelos ids antigos dos projetos
   x._dupDe={ id:c.id, cod:pcCod(c), nome:c.consultoria||'' }; return x; }
 
 // ===========================================================================
@@ -215,7 +215,7 @@ function pcPrevOrfaos(c, periodos){
 //   • tipo 'ams' (🛠️ AMS sob demanda): paga as horas atendidas no mês — a previsão é a estimativa `estMes`
 //     (h por mês, a partir de `de`/da 1ª apuração/de hoje) ou os trechos, e o real vem da apuração.
 // 📥 APURAÇÃO = as horas APROVADAS no sistema do parceiro, por período de faturamento e frente — a base da nota:
-// `c.apur['AAAA-MM'][frenteId] = { h, fonte:'planilha'|'manual', parcial, ate, em, por, arq }`.
+// `c.apur['AAAA-MM'][frenteId] = { h, fonte:'planilha'|'manual'|'timesheet', parcial, ate, em, por, arq }`.
 // A regra de cada célula (período × frente) mora numa função só, pcFrPeriodo: apuração fechada > apuração parcial
 // + o previsto do resto do período > previsto. Contrato SEM frentes segue exatamente como antes (um item por
 // período, ✎ ajuste manual em `c.prev`). Leitores não criam objetos; quem grava é o handler, com salvaCfg().
@@ -292,6 +292,7 @@ function pcFrDia(c, f, dia){ const m=pcDiaMan(c,f.id,dia); return m!=null?m:pcFr
 function pcFrPrevisto(c, f, ini, fim){ if(!f||!pcData(ini)||!pcData(fim)||fim<ini) return 0;
   let h=pcFrPrevistoAuto(c,f,ini,fim);
   pcDiasMan(c,f.id,ini,fim).forEach(d=>{ h+=pcDiaMan(c,f.id,d)-pcFrDiaAuto(c,f,d); });
+  h+=pcAlocDeltaExc(c,f.id,ini,fim);   // 🗓 + Σ (exceção do dia por pessoa − automático dela): sem exceção soma 0 e o resultado é bit a bit o de antes
   return Math.round(h*100)/100; }
 // UMA célula período × frente: o que vai para a nota (h, v) e de onde veio (fonte: apur · parcial · prev).
 function pcFrPeriodo(c, f, P){ const ini=P.iniPlano||P.ini, fim=P.fimPlano||P.fim; const prev=pcFrPrevisto(c,f,ini,fim); const ap=pcApurDe(c,P.ym,f.id); const vh=pcFrVh(c,f);
@@ -311,6 +312,7 @@ function pcPlanejamentoFrentes(c){
   Object.keys(pcApur(c)).forEach(ym=>{ if(!/^\d{4}-\d{2}$/.test(ym)) return; if(!frs.some(f=>pcApurDe(c,ym,f.id))) return; const P=pcPeriodo(c,ym); amplia(P.ini,P.fim); });   // a apuração traz o período inteiro
   frs.forEach(f=>{ if(pcFrTipo(f)==='ams'&&Number(f.estMes)>0){ const J=pcFrJanelaAms(c,f); amplia(J.de,J.ate); } });
   frs.forEach(f=>{ const ds=pcDiasMan(c,f.id,'0000-01-01','9999-12-31'); if(ds.length) amplia(ds[0],ds[ds.length-1]); });   // 📆 dia digitado fora da alocação também é previsão
+  frs.forEach(f=>{ const r=pcAlocDiasRange(c,f.id); if(r) amplia(r.de,r.ate); });   // 🗓 exceção por pessoa fora do trecho também é previsão
   if(de&&pcData(c.inicio)&&de<c.inicio) de=c.inicio; if(ate&&pcData(c.fim)&&ate>c.fim) ate=c.fim;
   const porRec={}; eq.forEach(p=>{ porRec[p.id]=0; });
   const totFr={}; frs.forEach(f=>{ totFr[f.id]={ h:0, v:0, prev:0, apur:0, nApur:0 }; });
@@ -342,6 +344,121 @@ function pcFrHorasPorMes(c, fid, plan){ const P=plan||pcPlanejamento(c); const o
 function pcFrenteDoProjeto(key, contratoId){ const k=String(key||'').trim().toUpperCase(); if(!k) return null;
   const lista=contratoId?[pcDe(contratoId)].filter(Boolean):pcLista();
   for(const c of lista){ const f=pcFrentes(c).find(x=>String(x.proj||'').toUpperCase()===k); if(f) return { c, f }; } return null; }
+
+// ===========================================================================
+// 🤝 MODELO: parceiro · conta bancária · previsto por PESSOA e dia (2026-11-29 — Parceiros → Contrato → Projeto → Timesheet)
+// Só dados e contas (nada de DOM). Regra do módulo: LEITORES nunca criam objeto/lista na cfg; quem grava é um setter + salvaCfg()
+// no handler (uma vez por ação). A grade (previsto × realizado) mora em 16h-parcerias-modelo.js e passa por aqui.
+//   cfg.parceiros[]  = {id, cod:'PA-001', nome, doc, contato, email, obs, criadoEm, criadoPor}
+//   cfg.contasBanco[] = {id, apelido, banco, ag, cc, pix, titular, uso:'receber'|'pagar'|'ambos'}   (contas DA Dexterity)
+//   c.parceiroId, c.contaId, c.semFim — c.consultoria / c.conta seguem gravados como ESPELHO do nome/apelido
+//   rec.dias[frenteId][AAAA-MM-DD] = h — exceção do dia para UMA pessoa num projeto (0 vale; ausente = automático do trecho)
+// ===========================================================================
+const PC_CONTA_USOS=['receber','pagar','ambos'];
+const pcNomeNorm=(s)=>String(s==null?'':s).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
+// FNV-1a 32 bits, síncrono, em 8 hex — só para ids determinísticos (nada de segurança).
+function pcHash8(s){ let h=0x811c9dc5; const t=String(s); for(let i=0;i<t.length;i++){ h^=t.charCodeAt(i); h=Math.imul(h,0x01000193)>>>0; } return h.toString(16).padStart(8,'0'); }
+function pcListaR(){ return Array.isArray(cfg.parcerias)?cfg.parcerias.filter(c=>c&&typeof c==='object'&&c.id):[]; }
+function pcParceiros(){ return Array.isArray(cfg.parceiros)?cfg.parceiros.filter(p=>p&&typeof p==='object'&&p.id):[]; }
+function pcContasBanco(){ return Array.isArray(cfg.contasBanco)?cfg.contasBanco.filter(p=>p&&typeof p==='object'&&p.id):[]; }
+// O parceiro do contrato: por id; sem id (ou id que não existe mais), pelo nome normalizado. Não cria nada.
+function pcParceiroDe(c){ if(!c) return null; const L=pcParceiros(); if(c.parceiroId){ const p=L.find(x=>x.id===c.parceiroId); if(p) return p; }
+  const n=pcNomeNorm(c.consultoria); return n?(L.find(x=>pcNomeNorm(x.nome)===n)||null):null; }
+function pcContaDe(c){ if(!c) return null; const L=pcContasBanco(); if(c.contaId){ const p=L.find(x=>x.id===c.contaId); if(p) return p; }
+  const n=pcNomeNorm(c.conta); return n?(L.find(x=>pcNomeNorm(x.apelido)===n)||null):null; }
+function pcCodNum(cod){ const m=/^PA-(\d+)$/.exec(String(cod||'')); return m?Number(m[1]):0; }
+function pcProxCodParceiro(){ let mx=Math.max(0,Math.round(Number(cfg.paSeq)||0)); pcParceiros().forEach(p=>{ mx=Math.max(mx,pcCodNum(p.cod)); }); cfg.paSeq=mx+1; return 'PA-'+String(mx+1).padStart(3,'0'); }
+function pcTxt(x,n){ return String(x==null?'':x).trim().slice(0,n); }
+// Cria (sem id) ou atualiza (com id) um parceiro. Devolve o registro, ou null se faltar o nome. Renomear regrava o ESPELHO c.consultoria
+// dos contratos dele. NÃO chama salvaCfg().
+function pcParceiroSalva(d){ d=d||{}; const nome=pcTxt(d.nome,120); if(!nome) return null;
+  if(!Array.isArray(cfg.parceiros)) cfg.parceiros=[];
+  let p=d.id?cfg.parceiros.find(x=>x&&x.id===d.id):null; const q=pcQuem();
+  if(!p){ p={ id:d.id||pcId('pa'), cod:pcProxCodParceiro(), nome:'', doc:'', contato:'', email:'', obs:'', criadoEm:hojeSP(), criadoPor:q.nome }; cfg.parceiros.push(p); }
+  p.nome=nome; ['doc','contato','email'].forEach(k=>{ if(d[k]!==undefined) p[k]=pcTxt(d[k],120); }); if(d.obs!==undefined) p.obs=pcTxt(d.obs,600);
+  pcListaR().forEach(c=>{ if(c.parceiroId===p.id) c.consultoria=nome; });
+  return p; }
+// Recusa (ok:false) enquanto há contrato ligado ao parceiro (por id ou pelo nome).
+function pcParceiroRemove(id){ const L=pcParceiros(); if(!L.some(p=>p.id===id)) return { ok:false, motivo:'não existe', n:0 };
+  const usados=pcListaR().filter(c=>{ const p=pcParceiroDe(c); return p&&p.id===id; });
+  if(usados.length) return { ok:false, motivo:`${usados.length} contrato(s) usam este parceiro`, n:usados.length };
+  cfg.parceiros=cfg.parceiros.filter(p=>!(p&&p.id===id)); return { ok:true, n:0 }; }
+function pcContaSalva(d){ d=d||{}; const apelido=pcTxt(d.apelido,80); if(!apelido) return null;
+  if(!Array.isArray(cfg.contasBanco)) cfg.contasBanco=[];
+  let p=d.id?cfg.contasBanco.find(x=>x&&x.id===d.id):null;
+  if(!p){ p={ id:d.id||pcId('cb'), apelido:'', banco:'', ag:'', cc:'', pix:'', titular:'', uso:'receber' }; cfg.contasBanco.push(p); }
+  p.apelido=apelido; ['banco','ag','cc','pix','titular'].forEach(k=>{ if(d[k]!==undefined) p[k]=pcTxt(d[k],120); });
+  if(d.uso!==undefined) p.uso=PC_CONTA_USOS.includes(d.uso)?d.uso:'receber';
+  pcListaR().forEach(c=>{ if(c.contaId===p.id) c.conta=apelido; });
+  return p; }
+function pcContaRemove(id){ if(!pcContasBanco().some(p=>p.id===id)) return { ok:false, motivo:'não existe', n:0 };
+  const usados=pcListaR().filter(c=>{ const p=pcContaDe(c); return p&&p.id===id; });
+  if(usados.length) return { ok:false, motivo:`${usados.length} contrato(s) usam esta conta`, n:usados.length };
+  cfg.contasBanco=cfg.contasBanco.filter(p=>!(p&&p.id===id)); return { ok:true, n:0 }; }
+// Migração do que já existe (consultoria → parceiro; conta em texto → conta cadastrada). DETERMINÍSTICA — duas sessões chegam aos
+// MESMOS ids (pa_<hash8(nome normalizado)>, cb_<hash8(texto normalizado)>) e a mescla da config não duplica; "Cast" e "cast " = 1 parceiro.
+// Idempotente. Devolve true se mudou algo; NÃO chama salvaCfg() — quem chama grava.
+function pcMigraEntidades(){ const cts=pcListaR(); let mudou=false;
+  const grupo=(getTxt)=>{ const m={}; cts.forEach(c=>{ const raw=pcTxt(getTxt(c),120), n=pcNomeNorm(raw); if(!n) return; (m[n]=m[n]||[]).push(raw); }); return m; };
+  const gp=grupo(c=>c.consultoria), gc=grupo(c=>c.conta);
+  const menor=(arr)=>arr.slice().sort()[0];
+  const novos=[];   // parceiros criados agora (o código sai em ordem de nome normalizado)
+  Object.keys(gp).sort().forEach(n=>{ if(pcParceiros().some(p=>pcNomeNorm(p.nome)===n)) return;
+    if(!Array.isArray(cfg.parceiros)) cfg.parceiros=[];
+    const p={ id:'pa_'+pcHash8(n), cod:'', nome:menor(gp[n]), doc:'', contato:'', email:'', obs:'', criadoEm:'', criadoPor:'migração' };
+    cfg.parceiros.push(p); novos.push(p); mudou=true; });
+  novos.forEach(p=>{ p.cod=pcProxCodParceiro(); });
+  pcParceiros().forEach(p=>{ if(!p.cod){ p.cod=pcProxCodParceiro(); mudou=true; } });
+  Object.keys(gc).sort().forEach(n=>{ if(pcContasBanco().some(p=>pcNomeNorm(p.apelido)===n)) return;
+    if(!Array.isArray(cfg.contasBanco)) cfg.contasBanco=[];
+    cfg.contasBanco.push({ id:'cb_'+pcHash8(n), apelido:menor(gc[n]), banco:'', ag:'', cc:'', pix:'', titular:'', uso:'receber' }); mudou=true; });
+  cts.forEach(c=>{ const p=pcParceiroDe(c); if(p&&c.parceiroId!==p.id){ c.parceiroId=p.id; mudou=true; }
+    const b=pcContaDe(c); if(b&&c.contaId!==b.id){ c.contaId=b.id; mudou=true; } });
+  return mudou; }
+
+// ---- 🗓 previsto por PESSOA e dia ----
+// O id da pessoa na grade: o accountId do Jira, ou rc:<id do recurso> para nome livre (sem conta Jira).
+function pcPid(rec){ return (rec&&rec.a)?String(rec.a):('rc:'+(rec&&rec.id)); }
+function pcEquipeR(c){ return (c&&Array.isArray(c.equipe))?c.equipe.filter(p=>p&&typeof p==='object'):[]; }
+const pcFidDe=(f)=>(f&&typeof f==='object')?f.id:String(f==null?'':f);
+// Automático do dia de UMA pessoa num projeto: Σ dos trechos dela com fr=f (bruto, sem arredondar). Com `c`, trecho sem projeto
+// válido conta como PC_SEM_FR (a mesma regra do pcFrPrevistoAuto).
+function pcAlocDiaAuto(rec, f, d, c){ if(!rec||!Array.isArray(rec.regras)||!pcData(d)) return 0; const fid=pcFidDe(f); let h=0;
+  rec.regras.forEach(r=>{ if(!r) return; const fr=c?pcRegraFr(c,r):(r.fr||''); if(fr===fid) h+=pcHorasRegra(r,rec.a,d,d); }); return h; }
+function pcAlocExc(rec, f, d){ const D=rec&&rec.dias&&typeof rec.dias==='object'?rec.dias[pcFidDe(f)]:null; const v=D&&D[d];
+  return (v!=null&&isFinite(Number(v))&&Number(v)>=0)?Math.round(Number(v)*100)/100:null; }
+// Efetivo: a exceção digitada, senão o automático.
+function pcAlocDia(rec, f, d, c){ const m=pcAlocExc(rec,f,d); return m!=null?m:pcAlocDiaAuto(rec,f,d,c); }
+// Grava (h) ou apaga (null / vazio / inválido) a exceção. Valor IGUAL ao automático apaga a exceção. Devolve o valor guardado ou null.
+function pcAlocDiaSet(c, rec, f, d, h){ if(!rec||!pcData(d)) return null; const fid=pcFidDe(f); const n=pcPrevNum(h);
+  const auto=Math.round(pcAlocDiaAuto(rec,fid,d,c)*100)/100; const apaga=(n==null)||Math.abs(n-auto)<0.005;
+  if(apaga){ const D=rec.dias&&rec.dias[fid]; if(D){ delete D[d]; if(!Object.keys(D).length) delete rec.dias[fid]; if(!Object.keys(rec.dias).length) delete rec.dias; } return null; }
+  if(!rec.dias||typeof rec.dias!=='object') rec.dias={}; if(!rec.dias[fid]||typeof rec.dias[fid]!=='object') rec.dias[fid]={}; rec.dias[fid][d]=n; return n; }
+// Lote: de..ate com h (null apaga). `soUteis` (padrão true) pula fim de semana e feriado. Devolve quantos dias foram tocados.
+function pcAlocLote(c, rec, f, de, ate, h, opc){ if(!rec||!pcData(de)||!pcData(ate)||ate<de) return 0; const so=!(opc&&opc.soUteis===false); let d=de, g=0, k=0;
+  while(d<=ate&&g++<400){ if(!so||(ehUtil(d)&&!ehFeriado(d))){ pcAlocDiaSet(c,rec,f,d,h); k++; } d=proxDia(d); } return k; }
+// Σ (exceção − automático) das pessoas, nos dias com exceção dentro de [ini, fim] — a parcela NOVA do pcFrPrevisto.
+function pcAlocDeltaExc(c, fid, ini, fim){ let h=0; pcEquipeR(c).forEach(rec=>{ const D=rec.dias&&rec.dias[fid]; if(!D||typeof D!=='object') return;
+  Object.keys(D).forEach(d=>{ if(!pcData(d)||d<ini||d>fim) return; const m=pcAlocExc(rec,fid,d); if(m!=null) h+=m-pcAlocDiaAuto(rec,fid,d,c); }); }); return h; }
+// Primeiro e último dia com exceção por pessoa no projeto (null se não há) — o planejamento amplia o intervalo por eles.
+function pcAlocDiasRange(c, fid){ let de='', ate=''; pcEquipeR(c).forEach(rec=>{ const D=rec.dias&&rec.dias[fid]; if(!D||typeof D!=='object') return;
+  Object.keys(D).forEach(d=>{ if(!pcData(d)||pcAlocExc(rec,fid,d)==null) return; if(!de||d<de) de=d; if(!ate||d>ate) ate=d; }); }); return de?{ de, ate }:null; }
+// ＋ Alocar profissional DENTRO do projeto: acha (por accountId, ou por nome normalizado se for nome livre) ou cria o recurso e cria o
+// trecho {fr, de, ate, modo:'dia', v}. v:0 = alocado sem carga fixa. Devolve {rec, regra, novo}. NÃO chama salvaCfg().
+function pcAlocaNoProjeto(c, quem, fid, o){ o=o||{}; const eq=pcEquipe(c); const a=String((quem&&quem.a)||''), nome=String((quem&&quem.nome)||'').trim();
+  let rec=a?eq.find(p=>p&&p.a===a):eq.find(p=>p&&!p.a&&pcNomeNorm(p.nome)===pcNomeNorm(nome)); let novo=false;
+  if(!rec){ rec=pcNovoRec(nome,a); eq.push(rec); novo=true; }
+  const base=pcNovaRegra(c); const de=pcData(o.de)?o.de:base.de, ate=pcData(o.ate)?o.ate:base.ate;
+  const v=(o.h==null||o.h==='')?0:Math.max(0,Number(o.h)||0);
+  const regra={ id:pcId('rg'), de, ate:ate<de?de:ate, modo:'dia', v, fr:fid||'' }; pcRegras(rec).push(regra); return { rec, regra, novo }; }
+// As alocações da pessoa: {c, f, rec} por contrato COM projetos × projeto em que ela tem trecho (ou exceção de dia). Leitor.
+function pcMinhasAlocacoes(accountId){ const a=String(accountId||''); const out=[]; if(!a) return out;
+  pcListaR().forEach(c=>{ const frs=pcFrentes(c); if(!frs.length) return;
+    pcEquipeR(c).forEach(rec=>{ if(rec.a!==a) return; const ids=new Set();
+      (Array.isArray(rec.regras)?rec.regras:[]).forEach(r=>{ if(r) ids.add(pcRegraFr(c,r)); });
+      Object.keys(rec.dias&&typeof rec.dias==='object'?rec.dias:{}).forEach(k=>ids.add(k));
+      ids.forEach(fid=>{ const f=pcFrente(c,fid)||(fid===PC_SEM_FR?{ id:PC_SEM_FR, nome:'Sem projeto', tipo:'aloc' }:null); if(f) out.push({ c, f, rec }); }); }); });
+  return out; }
 
 // O planejamento: horas de cada recurso em cada período de faturamento + o valor previsto da nota.
 // Com projetos (frentes), cada período é a soma das frentes (pcPlanejamentoFrentes); sem, a conta de sempre.
@@ -375,91 +492,194 @@ function pcRegraRot(r){ const v=Number(r&&r.v)||0; const m=pcModo(r); const q=m=
   return `${q} · ${pcData(r.de)?dataBR(r.de):'—'} → ${pcData(r.ate)?dataBR(r.ate):'—'}`; }
 
 // ---- tela ----
+// 🤝 (2026-11-29) A tela agora conta a história na ordem do trabalho: PARCEIRO → CONTRATO → PROJETOS → PROFISSIONAIS.
+// Contratos primeiro (agrupados por parceiro); o contrato novo/editado é um formulário em 3 passos — ① parceiro e vigência,
+// ② faturamento e pagamento, ③ projetos e equipe (no cartão do contrato, depois do 1º salvar). Parceiro e conta bancária
+// são CADASTROS (cfg.parceiros / cfg.contasBanco): o contrato escolhe um deles e o cadastro novo só nasce no SALVAR do
+// contrato (como o ciclo do cliente em 16), na mesma salvaCfg().
+const PC_PEND_ROT={ parceiro:'parceiro', fim:'fim da vigência', conta:'conta bancária' };
+// Campos obrigatórios que ainda faltam (contrato antigo abre e salva o resto; a tela só avisa — não bloqueia o que já funciona).
+function pcPendencias(c){ const out=[]; if(!c) return out;
+  if(!String(c.consultoria||'').trim()&&!pcParceiroDe(c)) out.push(PC_PEND_ROT.parceiro);
+  if(!pcData(c.fim)&&!c.semFim) out.push(PC_PEND_ROT.fim);
+  if(!pcContaDe(c)&&!String(c.conta||'').trim()) out.push(PC_PEND_ROT.conta);
+  return out; }
+function pcPendHTML(c){ const p=pcPendencias(c); return p.length?`<span class="pc-pend" data-tip="Cadastro incompleto — abra ✏️ editar e preencha">⚠ complete: ${esc(p.join(', '))}</span>`:''; }
+// Rascunho de contrato NOVO: fechamento, nota e prazo nascem vazios — são obrigatórios e a pessoa decide (nada de 25/30 escondido).
+function pcNovoRasc(){ const c=pcNovo(); c.fatFecha=''; c.fatDia=''; c.prazoReceb=''; return c; }
+function pcContaRot(b){ if(!b) return ''; const x=[b.banco, b.ag?'ag '+b.ag:'', b.cc?'cc '+b.cc:''].filter(Boolean).join(' '); return [b.apelido, x].filter(Boolean).join(' · '); }
+function pcGrupos(ordenada){ const g=new Map();
+  ordenada.forEach(c=>{ let p=null; try{ p=pcParceiroDe(c); }catch(e){} const nome=(p&&p.nome)||String(c.consultoria||'').trim()||'(sem parceiro)'; const k=p?p.id:'n:'+pcNomeNorm(nome);
+    if(!g.has(k)) g.set(k,{ k, nome, p, itens:[] }); g.get(k).itens.push(c); });
+  return [...g.values()].sort((a,b)=>a.nome.localeCompare(b.nome,'pt')); }
+// 📋 A lista dos contratos, agrupada por PARCEIRO: situação, projetos, profissionais, o que falta preencher e as ações
+// (🗂 abrir projetos e equipe · 🗓 abrir a grade · 👁 · ✏️ · ⧉ · 🗑).
+function pcListaHTML(ordenada, gestor){
+  const grupos=pcGrupos(ordenada); const frio=(n,s)=>`${n} ${n===1?s[0]:s[1]}`;
+  const linha=(c)=>{ const id=escA(c.id||'');
+    const acoes=`<button class="btn rt-step" data-pc-abre="${id}" data-tip="Abre o cartão do contrato já em ③ Projetos e equipe">🗂 Projetos e equipe</button><button class="btn rt-step" data-pc-grade="${id}" data-tip="Abre a 🗓 grade do contrato: previsto × realizado, dia a dia, profissional a profissional">🗓 Abrir a grade</button><button class="btn rt-step" data-ctv="pc|${id}" data-tip="Ver todos os dados deste contrato">👁</button>${gestor&&id?`<button class="btn rt-step" data-pc-edit="${id}" data-tip="Editar o contrato">✏️</button><button class="btn rt-step" data-pc-dup="${id}" data-tip="Abre um contrato novo já preenchido com a configuração deste">⧉</button><button class="btn rt-step" data-pc-del="${id}" data-tip="Remover o contrato">🗑</button>`:''}`;
+    try{ const M=PC_MODAL[pcModal(c)]; const s=pcStatus(c); const vh=Number(c.valorHora)||0; const frs=pcFrentes(c); const eq=pcEquipeR(c);
+      const vig=`${c.inicio?dataBR(c.inicio):'—'} → ${c.fim?dataBR(c.fim):(c.semFim?'prazo indeterminado':'—')}`;
+      return `<tr data-ct-linha="${id}" data-pc-linha="${id}"><td><span class="badge ct-cod">${esc(pcCod(c))}</span> <b>${M[0]} ${esc(M[1])}</b></td>
+        <td><span class="badge pc-st-${s.k}">${esc(s.rot)}</span> <span class="muted small">${esc(vig)}</span></td>
+        <td class="num">${vh?fmtBRL(vh):'—'}</td>
+        <td data-pc-l-proj>${frs.length?`<b>${frs.length}</b> <span class="muted small">${esc(frs.slice(0,3).map(f=>pcFrCurto(f)).join(', '))}${frs.length>3?'…':''}</span>`:'<span class="muted small">nenhum</span>'}</td>
+        <td data-pc-l-prof>${eq.length?`<b>${eq.length}</b>`:'<span class="muted small">ninguém</span>'}</td>
+        <td>${pcPendHTML(c)}</td><td class="ct-l-acoes pc-l-acoes">${acoes}</td></tr>`; }
+    catch(e){ try{ console.error('[parcerias] linha', c&&c.id, e); }catch(_){}
+      return `<tr data-ct-linha="${id}" class="ct-l-falha"><td><span class="badge ct-cod">${esc(String(c.cod||'—'))}</span></td><td colspan="5"><b>${esc(String(c.consultoria||'(sem nome)'))}</b> <span class="rp-neg small">⚠ dado inesperado: ${esc(String(e&&e.message||e))}</span></td><td class="ct-l-acoes pc-l-acoes">${acoes}</td></tr>`; } };
+  const corpo=grupos.map(G=>`<tr class="pc-l-grp"><td colspan="7"><span class="pc-l-pa">🏢 <b>${esc(G.nome)}</b>${G.p&&G.p.cod?` <span class="badge ct-cod">${esc(G.p.cod)}</span>`:''} <span class="muted small">${frio(G.itens.length,['contrato','contratos'])}</span></span>${gestor&&G.p?` <button class="btn rt-step" data-pc-novo-parc="${escA(G.p.id)}" data-tip="Cadastra outro contrato deste parceiro">＋ contrato deste parceiro</button>`:''}</td></tr>${G.itens.map(linha).join('')}`).join('');
+  return `<div class="card full pc-lista"><h2>📋 Contratos <span>${ordenada.length} contrato(s) · ${frio(grupos.length,['parceiro','parceiros'])}</span></h2>
+    ${ordenada.length?`<div class="scroll-x"><table class="mp-tab-mini ct-l-tab pc-l-tab"><thead><tr><th>Contrato</th><th>Situação</th><th class="num">Valor-hora</th><th>Projetos</th><th>Profissionais</th><th>Cadastro</th><th></th></tr></thead><tbody>${corpo}</tbody></table></div>`
+      :`<div class="estado">Nenhum contrato de parceria ainda.${gestor?' Clique em <b>＋ Novo contrato</b> para cadastrar o primeiro.':''}</div>`}</div>`;
+}
+// 🏢 Parceiros e contas bancárias (cadastros): ＋ novo · ✏️ · 🗑 (recusa se há contrato). A ficha de edição abre na própria tabela.
+const PC_CONTA_USO_ROT={ receber:'recebimento', pagar:'pagamento', ambos:'recebimento e pagamento' };
+function pcEntidadesHTML(gestor){
+  const st=estado.parcerias||{}; const E=st.ent||null; const aberto=!!st.entAberto||!!E;
+  const PA=pcParceiros().slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt')); const CB=pcContasBanco().slice().sort((a,b)=>String(a.apelido).localeCompare(String(b.apelido),'pt'));
+  const nPa=(p)=>pcListaR().filter(c=>{ const x=pcParceiroDe(c); return x&&x.id===p.id; }).length; const nCb=(b)=>pcListaR().filter(c=>{ const x=pcContaDe(c); return x&&x.id===b.id; }).length;
+  const campo=(id,rot,val,o)=>{ o=o||{}; return `<div class="campo"><label for="${id}">${rot}${o.req?' <span class="pc-req" title="obrigatório">*</span>':''}</label><input type="${o.tipo||'text'}" id="${id}" value="${escA(val==null?'':String(val))}" ${o.ph?`placeholder="${escA(o.ph)}"`:''} ${o.req?'aria-required="true"':''} style="min-width:${o.w||150}px"></div>`; };
+  const EC=(E&&E.campos)||{}; const gv=(id,fb)=>Object.prototype.hasOwnProperty.call(EC,id)?EC[id]:fb;
+  let ficha='';
+  if(gestor&&E&&E.tipo==='pa'){ const p=PA.find(x=>x.id===E.id)||{};
+    ficha=`<div class="pc-ent-ficha" data-pc-ent-ficha="pa"><div class="mp-h3">${E.id?'✏️ Editar parceiro':'＋ Novo parceiro'}</div><div class="pc-f-grid">
+      ${campo('pc-e-nome','Nome do parceiro',gv('pc-e-nome',p.nome||''),{req:1,w:220,ph:'ex.: Cast Consultoria'})}${campo('pc-e-doc','CNPJ / documento',gv('pc-e-doc',p.doc||''))}${campo('pc-e-contato','Contato',gv('pc-e-contato',p.contato||''))}${campo('pc-e-email','E-mail',gv('pc-e-email',p.email||''),{tipo:'email'})}</div>
+      <div class="campo"><label for="pc-e-obs">Observações</label><input type="text" id="pc-e-obs" value="${escA(gv('pc-e-obs',p.obs||''))}" placeholder="opcional"></div>
+      <div class="pc-ent-btns"><button class="btn primario" id="pc-e-salvar">${E.id?'Salvar parceiro':'Cadastrar parceiro'}</button><button class="btn" id="pc-e-cancelar">Cancelar</button></div><div class="ap-fb" id="pc-e-fb" hidden></div></div>`; }
+  if(gestor&&E&&E.tipo==='cb'){ const b=CB.find(x=>x.id===E.id)||{}; const uso=gv('pc-e-uso',b.uso||'receber');
+    ficha=`<div class="pc-ent-ficha" data-pc-ent-ficha="cb"><div class="mp-h3">${E.id?'✏️ Editar conta bancária':'＋ Nova conta bancária'} <span class="mp-dim">contas DA Dexterity</span></div><div class="pc-f-grid">
+      ${campo('pc-e-apelido','Apelido da conta',gv('pc-e-apelido',b.apelido||''),{req:1,w:200,ph:'ex.: Itaú PJ'})}${campo('pc-e-banco','Banco',gv('pc-e-banco',b.banco||''))}${campo('pc-e-ag','Agência',gv('pc-e-ag',b.ag||''),{w:90})}${campo('pc-e-cc','Conta',gv('pc-e-cc',b.cc||''),{w:120})}${campo('pc-e-pix','Chave Pix',gv('pc-e-pix',b.pix||''))}${campo('pc-e-titular','Titular',gv('pc-e-titular',b.titular||''))}
+      <div class="campo"><label for="pc-e-uso">Uso</label><select id="pc-e-uso">${PC_CONTA_USOS.map(u=>`<option value="${u}" ${uso===u?'selected':''}>${esc(PC_CONTA_USO_ROT[u])}</option>`).join('')}</select></div></div>
+      <div class="pc-ent-btns"><button class="btn primario" id="pc-e-salvar">${E.id?'Salvar conta':'Cadastrar conta'}</button><button class="btn" id="pc-e-cancelar">Cancelar</button></div><div class="ap-fb" id="pc-e-fb" hidden></div></div>`; }
+  const tPa=`<div class="pc-ent-col"><div class="mp-h3">🏢 Parceiros <span class="mp-dim">${PA.length}</span>${gestor?` <button class="btn rt-step" data-pc-pa-novo="1">＋ Novo parceiro</button>`:''}</div>
+    ${PA.length?`<div class="scroll-x"><table class="mp-tab-mini pc-ent-tab" data-pc-ent-tab="pa"><thead><tr><th>ID</th><th>Parceiro</th><th>Documento</th><th>Contato</th><th class="num">Contratos</th><th></th></tr></thead><tbody>${PA.map(p=>`<tr data-pc-pa="${escA(p.id)}"><td><span class="badge ct-cod">${esc(p.cod||'—')}</span></td><td><b>${esc(p.nome)}</b></td><td>${esc(p.doc||'—')}</td><td class="small">${esc([p.contato,p.email].filter(Boolean).join(' · ')||'—')}</td><td class="num">${nPa(p)}</td><td class="pc-ent-acoes">${gestor?`<button class="btn rt-step" data-pc-pa-edit="${escA(p.id)}" data-tip="Editar (renomear atualiza o nome nos contratos)">✏️</button><button class="btn rt-step" data-pc-pa-del="${escA(p.id)}" data-tip="Excluir (só sem contratos)">🗑</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="estado">Nenhum parceiro cadastrado — ele nasce no primeiro contrato (ou em ＋ Novo parceiro).</div>'}</div>`;
+  const tCb=`<div class="pc-ent-col"><div class="mp-h3">🏦 Contas bancárias <span class="mp-dim">${CB.length}</span>${gestor?` <button class="btn rt-step" data-pc-cb-novo="1">＋ Nova conta</button>`:''}</div>
+    ${CB.length?`<div class="scroll-x"><table class="mp-tab-mini pc-ent-tab" data-pc-ent-tab="cb"><thead><tr><th>Conta</th><th>Banco · ag · cc</th><th>Pix</th><th>Uso</th><th class="num">Contratos</th><th></th></tr></thead><tbody>${CB.map(b=>`<tr data-pc-cb="${escA(b.id)}"><td><b>${esc(b.apelido)}</b>${b.titular?`<div class="muted small">${esc(b.titular)}</div>`:''}</td><td class="small">${esc([b.banco,b.ag?'ag '+b.ag:'',b.cc?'cc '+b.cc:''].filter(Boolean).join(' · ')||'— (completar)')}</td><td class="small">${esc(b.pix||'—')}</td><td class="small">${esc(PC_CONTA_USO_ROT[b.uso]||'recebimento')}</td><td class="num">${nCb(b)}</td><td class="pc-ent-acoes">${gestor?`<button class="btn rt-step" data-pc-cb-edit="${escA(b.id)}" data-tip="Editar (renomear atualiza a conta nos contratos)">✏️</button><button class="btn rt-step" data-pc-cb-del="${escA(b.id)}" data-tip="Excluir (só sem contratos)">🗑</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<div class="estado">Nenhuma conta cadastrada — ela nasce no primeiro contrato (ou em ＋ Nova conta).</div>'}</div>`;
+  return `<details class="card full pc-ent" data-pc-det="ent" ${aberto?'open':''}><summary><h2>🏢 Parceiros e contas bancárias <span>${PA.length} parceiro(s) · ${CB.length} conta(s)</span></h2></summary>
+    <div class="muted small">Quem contrata a Dexterity e em que conta a Dexterity recebe. O contrato <b>escolhe</b> um parceiro e uma conta daqui (ou cadastra na hora); renomear atualiza todos os contratos.</div>
+    <div class="pc-ent-grid">${tPa}${tCb}</div>${ficha}</details>`;
+}
+// 🧾 Próximas notas e 💰 Fluxo de caixa descem para gavetas recolhidas, com o resumo à vista.
+function pcGavetaHTML(id, titulo, resumo, html){ if(!html) return ''; const st=estado.parcerias||{}; const aberto=!!(st.det&&st.det[id]);
+  return `<details class="card full pc-det" data-pc-det="${id}" ${aberto?'open':''}><summary><b>${titulo}</b> <span class="muted small">${resumo}</span></summary>${html}</details>`; }
 function renderParcerias(){
   const cont=document.getElementById('conteudo'); const st=estado.parcerias=estado.parcerias||{}; const gestor=pcPodeEditar();
   // 📋 (2026-11-02) registro que não é contrato (null, texto…) fica fora — antes um só derrubava a tela inteira.
   const listaTodos=pcLista(); const lista=listaTodos.filter(ctItemValido); const nInval=listaTodos.length-lista.length;
-  if(gestor&&cfgShared&&ctGaranteCodigos(lista,'PC','pcSeq')) salvaCfg();   // contratos antigos ganham o ID (uma gravação só)
+  // contratos antigos ganham o ID e o parceiro/conta CADASTRADOS (migração determinística) — uma gravação só
+  if(gestor&&cfgShared){ let mudou=false; try{ mudou=pcMigraEntidades(); }catch(e){ try{ console.error('[parcerias] migração', e); }catch(_){} } if(ctGaranteCodigos(lista,'PC','pcSeq')) mudou=true; if(mudou) salvaCfg(); }
   const edit=st.editId?pcDe(st.editId):null; if(st.editId&&!edit) st.editId=null;
   const hoje=hojeSP();
-  const intro=`<div class="card full"><h2>🤝 Contratos de parceria <span>as consultorias que contratam a Dexterity: modalidade, valor-hora, validade e o calendário de faturamento</span></h2>
-    <div class="muted small">Cadastre cada contrato com a <b>modalidade</b> (horas abertas, atendimento AMS ou demanda com horas fechadas), o <b>período de validade</b>, o <b>valor da hora negociada</b>, o <b>período de aviso</b> (dias de aviso prévio), o <b>período de faturamento</b> (o dia em que o período fecha — "até o dia 25") e o <b>dia da nota</b>, além da <b>conta bancária</b> em que você recebe. As datas de fechamento e de nota podem ser <b>ajustadas mês a mês</b> no 📅 calendário de cada contrato. <b>🗂 Projetos</b>: um contrato (ex.: a Cast) tem os projetos em que o parceiro aloca a equipe — <b>⏱ alocação</b>, faturada pelas horas alocadas mesmo que a equipe repasse tarefas ou use um acelerador — e os de <b>🛠️ AMS sob demanda</b>, faturados pelas horas atendidas. No fechamento, <b>📥 importe a planilha de apontamentos aprovados</b> do parceiro: ela vira a <b>✔ apuração</b> de cada projeto, que vai para a nota e para o Odoo (um item por projeto e período). O <b>💰 fluxo de caixa</b> mostra quando cada nota entra no caixa. Na 💹 Rentabilidade, o plano liga-se ao contrato: o cliente, o valor-hora, os <b>períodos de faturamento</b> e as horas faturadas vêm daqui. ${gestor?'':(PC_SO_GESTORES?'<b>Somente gestores editam</b>; você está vendo em modo leitura.':'🔐 <b>Para editar, identifique-se</b> em ⏱ Apontar (e-mail + token do Jira): a gravação da config compartilhada exige a identidade. <button class="btn" data-goto="apontar">⏱ Apontar</button>')}</div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">${gestor&&!st.novo&&!edit?'<button class="btn primario" data-pc-novo="1">＋ Novo contrato</button>':''}<button class="btn" data-goto="rentab">💹 Rentabilidade</button><button class="btn" data-goto="admin">⚙️ Contratos (Admin)</button></div></div>`;
+  const intro=`<div class="card full pc-intro"><h2>🤝 Contratos de parceria <span>parceiro → contrato → projetos → profissionais alocados</span></h2>
+    <div class="muted small">Quem contrata a Dexterity, o que foi combinado e quem trabalha em cada projeto. ${gestor?'':(PC_SO_GESTORES?'<b>Somente gestores editam</b>; você está vendo em modo leitura.':'🔐 <b>Para editar, identifique-se</b> em ⏱ Apontar (e-mail + token do Jira). <button class="btn" data-goto="apontar">⏱ Apontar</button>')}</div>
+    <details class="pc-saiba"><summary>saiba mais</summary><div class="muted small">Cada contrato guarda o <b>parceiro</b> (cadastro), a <b>modalidade</b> (horas abertas, atendimento AMS ou demanda com horas fechadas), a <b>vigência</b> (início e fim), o <b>valor da hora</b>, o <b>fechamento mensal</b> e o <b>dia da nota</b> (ajustáveis mês a mês no 📅), o <b>prazo de pagamento</b> e a <b>conta bancária</b> em que a Dexterity recebe. Dentro do contrato ficam os <b>🗂 projetos</b> — <b>⏱ alocação</b> (faturada pelas horas alocadas, mesmo que a equipe repasse tarefas ou use um acelerador) e <b>🛠️ AMS sob demanda</b> (faturada pelas horas atendidas) — e, dentro de cada projeto, os <b>👥 profissionais alocados</b>. O dia a dia (previsto × realizado) fica na <b>🗓 grade</b>. No fechamento, <b>📥 importe a planilha de apontamentos aprovados</b> do parceiro: ela vira a <b>✔ apuração</b> que vai para a nota e para o Odoo. O <b>💰 fluxo de caixa</b> mostra quando cada nota entra no caixa e a 💹 Rentabilidade usa o contrato como base do plano.</div></details>
+    <div class="pc-intro-btns">${gestor&&!st.novo&&!edit?'<button class="btn primario" data-pc-novo="1">＋ Novo contrato</button>':''}<button class="btn" data-goto="rentab">💹 Rentabilidade</button><button class="btn" data-goto="admin">⚙️ Contratos (Admin)</button></div></div>`;
   // O formulário nasce do RASCUNHO (st.rasc): no contrato novo ele já existe; na edição é a cópia do contrato.
-  // O rascunho acompanha o que a pessoa digita (pcGuardaRasc), então um render() vindo de fora — o catálogo de
-  // projetos que chega, um conflito da config compartilhada, a troca de tema — ou sair da tela e voltar não apaga
-  // nada. (Era exatamente isso que fazia parecer que o contrato "não editava": o formulário renascia vazio.)
-  if(gestor&&(st.novo||edit)&&!st.rasc) st.rasc=edit?JSON.parse(JSON.stringify(edit)):pcNovo();
+  // O rascunho acompanha o que a pessoa digita (pcGuardaRasc → rasc._form, um mapa id → valor), então um render() vindo de fora —
+  // o catálogo de projetos que chega, um conflito da config compartilhada, a troca de tema — ou sair da tela e voltar não apaga nada.
+  if(gestor&&(st.novo||edit)&&!st.rasc) st.rasc=edit?JSON.parse(JSON.stringify(edit)):pcNovoRasc();
   const chaveForm=gestor&&(st.novo||edit)?(edit?edit.id:'novo'):'';
   const form=chaveForm?pcFormHTML(st.rasc, !edit, chaveForm):'';
   const ordem={avencer:0,vigente:1,futuro:2,encerrado:3};
   // Cada cartão é montado à parte: um contrato com dado inesperado vira um cartão simples COM O MOTIVO (ctCardFalhaHTML,
-  // 16), em vez de sumir com a lista inteira — e a 📋 tabela do topo mostra todos, com 👁 ver / ✏️ editar / 🗑 remover.
+  // 16), em vez de sumir com a lista inteira — e a 📋 lista do topo mostra todos, com 👁 ver / ✏️ editar / 🗑 remover.
   const stK=(c)=>{ try{ return ordem[pcStatus(c).k]; }catch(e){ return 9; } };
   const ordenada=lista.slice().sort((a,b)=>(stK(a)-stK(b))||String(a.consultoria||'').localeCompare(String(b.consultoria||''),'pt'));
   const cards=ordenada.map(c=>{ try{ return pcCardHTML(c, gestor, (st.aba&&st.aba.id===c.id)?st.aba.qual:'', hoje); }catch(e){ return ctCardFalhaHTML(c, e, 'pc', gestor); } }).join('');
-  const tabela=ctListaHTML(ordenada, 'pc', gestor, (c)=>{ const M=PC_MODAL[pcModal(c)]; const s=pcStatus(c); const vh=Number(c.valorHora)||0; const frs=pcFrentes(c); const eq=Array.isArray(c.equipe)?c.equipe:[];   // leitor: não cria c.equipe no render
-    return { cod:pcCod(c), nome:c.consultoria||'(sem nome)', tipo:`${M[0]} ${esc(M[1])}`, sit:`<span class="badge pc-st-${s.k}">${esc(s.rot)}</span> <span class="muted small">${c.inicio?dataBR(c.inicio):'—'} → ${c.fim?dataBR(c.fim):'sem fim'}</span>`,
-      vh:vh?fmtBRL(vh):'—', horas:eq.length?`${eq.length} recurso(s)`:'<span class="muted small">sem equipe</span>', proj:frs.length?`${frs.length} · <span class="muted small">${esc(frs.slice(0,3).map(f=>pcFrCurto(f)).join(', '))}${frs.length>3?'…':''}</span>`:'<span class="muted small">nenhum</span>' }; }, '📋 Contratos de parceria');
   const bloco=(nome, fn)=>{ try{ return fn(); }catch(e){ try{ console.error('[parcerias] '+nome, e); }catch(_){} return `<div class="aviso">⚠ Não consegui montar <b>${esc(nome)}</b> (<code>${esc(String(e&&e.message||e))}</code>). O resto da tela segue normal.</div>`; } };
+  const tabela=bloco('📋 Contratos', ()=>pcListaHTML(ordenada, gestor));
   const aVencer=lista.filter(c=>{ try{ return pcStatus(c).k==='avencer'; }catch(e){ return false; } });
   const aviso=aVencer.length?`<div class="aviso">⏰ <b>${aVencer.length} contrato(s) dentro do período de aviso</b>: ${aVencer.map(c=>{ const s=pcStatus(c); return `<b>${esc(c.consultoria||'')}</b> vence em ${dataBR(c.fim)} (aviso prévio ${s.avisoPassou?'<span class="rp-neg">deveria ter sido dado até':'até'} ${dataBR(s.avisoAte)}${s.avisoPassou?'</span>':''})`; }).join(' · ')}.</div>`:'';
-  const notas=(typeof pcProximasNotasHTML==='function')?bloco('🧾 Próximas notas', ()=>pcProximasNotasHTML(lista, hoje)):'';
-  const caixa=(typeof pcCaixaHTML==='function')?bloco('💰 Fluxo de caixa', ()=>pcCaixaHTML(lista, hoje)):'';   // 💰 16f
+  const notas=(typeof pcProximasNotasHTML==='function')?bloco('🧾 Próximas notas', ()=>{ const h=pcProximasNotasHTML(lista, hoje); if(!h) return ''; let r='';
+    try{ const n=(typeof pcNotasPendentes==='function')?pcNotasPendentes(hoje,31,45):[]; const at=n.filter(x=>x.atrasada).length; r=n.length?`${n.length} nota(s)${at?` · <b class="rp-neg">${at} atrasada(s)</b>`:''}`:'nada pendente'; }catch(e){ r=''; }
+    return pcGavetaHTML('notas','🧾 Próximas notas',r,h); }):'';
+  const caixa=(typeof pcCaixaHTML==='function')?bloco('💰 Fluxo de caixa', ()=>pcGavetaHTML('caixa','💰 Fluxo de caixa','recebimentos previstos mês a mês',pcCaixaHTML(lista, hoje))):'';   // 💰 16f
+  const ent=bloco('🏢 Parceiros e contas', ()=>pcEntidadesHTML(gestor));
   // O formulário já aberto é REAPROVEITADO (mesmo nó, com o que está digitado e o cursor onde estava) quando o
   // redesenho é do mesmo contrato — só o resto da tela é reconstruído.
-  const formVelho=cont.querySelector('.pc-form'); const ativo=document.activeElement;
-  const arvore=el(`<div class="pc-tela">${intro}${ctInvalidosHTML(nInval,'pc',gestor)}${lista.length?tabela:''}${aviso}${notas}${caixa}${form}
-    <div class="card full"><h2>Contratos cadastrados <span>${lista.length}</span></h2>
-      ${lista.length?`<div class="ad-grid pc-grid">${cards}</div>`:`<div class="estado">Nenhum contrato de parceria ainda.${gestor?' Clique em <b>＋ Novo contrato</b> para cadastrar o primeiro.':''}</div>`}</div></div>`);
+  const formVelho=cont.querySelector('.pc-form'); const ativo=document.activeElement; const foco=ctFocoGuarda(/^pc-(e|al)-/);
+  const arvore=el(`<div class="pc-tela">${intro}${form}${ctInvalidosHTML(nInval,'pc',gestor)}${tabela}${aviso}
+    <div class="card full pc-cartoes"><h2>Contratos cadastrados <span>${lista.length}</span></h2>
+      ${lista.length?`<div class="ad-grid pc-grid">${cards}</div>`:`<div class="estado">Nenhum contrato de parceria ainda.${gestor?' Clique em <b>＋ Novo contrato</b> para cadastrar o primeiro.':''}</div>`}</div>${ent}${notas}${caixa}</div>`);
   const reusa=!!(formVelho&&chaveForm&&formVelho.getAttribute('data-pc-form')===chaveForm);
   if(reusa){ const novo=arvore.querySelector('.pc-form'); if(novo) novo.replaceWith(formVelho); }
   cont.replaceChildren(arvore);
   if(reusa&&ativo&&formVelho.contains(ativo)){ try{ ativo.focus({preventScroll:true}); }catch(e){} }
+  ctFocoRestaura(foco);
   pcPreview();
   if(typeof pcOdooAoAbrir==='function') try{ pcOdooAoAbrir(lista); }catch(e){}   // 16c: lê o Odoo dos contratos com ordem (a cada 10 min)
   // 🦴 vindo da espinha do projeto: o contrato da consultoria em destaque e à vista
-  if(st.destaque){ const card=cont.querySelector(`[data-pc-card="${st.destaque}"]`); if(card) setTimeout(()=>{ try{ card.scrollIntoView({behavior:'smooth',block:'center'}); }catch(e){} },60); }
+  if(st.destaque){ const card=cont.querySelector(`[data-pc-card="${st.destaque}"]`); if(card) setTimeout(()=>{ try{ card.scrollIntoView({behavior:'smooth',block:'start'}); }catch(e){} },60); }
   ['pc-f-inicio','pc-f-fim'].forEach(id=>{ const d=document.getElementById(id); if(d&&!d.hasAttribute('data-picker')){ d.setAttribute('data-picker','1'); d.addEventListener('click',()=>{ try{ if(d.showPicker) d.showPicker(); }catch(e){} }); } });
 }
-// O rascunho do formulário (st.rasc) acompanha cada tecla: é dele que o formulário renasce em qualquer redesenho.
-const PC_FORM_CAMPOS=[['consultoria','pc-f-consultoria'],['modalidade','pc-f-modal'],['inicio','pc-f-inicio'],['fim','pc-f-fim'],['valorHora','pc-f-vh'],['avisoDias','pc-f-aviso'],['fatFecha','pc-f-fecha'],['fatDia','pc-f-nota'],['prazoReceb','pc-f-prazo'],['retPct','pc-f-ret'],['conta','pc-f-conta'],['contato','pc-f-contato'],['obs','pc-f-obs'],['pasta','pc-f-pasta']];
+// O rascunho do formulário acompanha cada tecla: `rasc._form` = mapa id → valor de TODO campo do formulário (contrato, parceiro novo,
+// conta nova). É dele que o formulário renasce em qualquer redesenho (campo novo no formulário = nada a registrar, o mapa pega o id).
 function pcGuardaRasc(){ const st=estado.parcerias; if(!st||!(st.novo||st.editId)) return;
-  if(!st.rasc) st.rasc=st.editId?JSON.parse(JSON.stringify(pcDe(st.editId)||pcNovo())):pcNovo();
-  PC_FORM_CAMPOS.forEach(([k,id])=>{ const e=document.getElementById(id); if(e) st.rasc[k]=String(e.value); }); }
+  if(!st.rasc) st.rasc=st.editId?JSON.parse(JSON.stringify(pcDe(st.editId)||pcNovoRasc())):pcNovoRasc();
+  const F=st.rasc._form=st.rasc._form||{};
+  document.querySelectorAll('.pc-form [id^="pc-f-"]').forEach(e=>{ if(!/^(INPUT|SELECT|TEXTAREA)$/.test(e.tagName)) return; if(e.type==='button') return; F[e.id]=e.type==='checkbox'?(e.checked?'1':''):String(e.value); }); }
+function pcOptsParceiros(sel){ const L=pcParceiros().slice().sort((a,b)=>String(a.nome).localeCompare(String(b.nome),'pt'));
+  return `<option value="">— escolha o parceiro —</option>${L.map(p=>`<option value="${escA(p.id)}" ${p.id===sel?'selected':''}>${esc(p.nome)}${p.cod?' · '+esc(p.cod):''}</option>`).join('')}<option value="__novo" ${sel==='__novo'?'selected':''}>＋ Novo parceiro…</option>`; }
+function pcOptsContas(sel){ const L=pcContasBanco().filter(b=>b.uso!=='pagar'||b.id===sel).sort((a,b)=>String(a.apelido).localeCompare(String(b.apelido),'pt'));
+  return `<option value="">— escolha a conta —</option>${L.map(b=>`<option value="${escA(b.id)}" ${b.id===sel?'selected':''}>${esc(pcContaRot(b))}</option>`).join('')}<option value="__nova" ${sel==='__nova'?'selected':''}>＋ Nova conta…</option>`; }
 function pcFormHTML(c, novo, chave){
-  const contas=pcContas();
-  const dupDe=novo&&c._dupDe;
+  const F=c._form||{}; const gv=(id,fb)=>Object.prototype.hasOwnProperty.call(F,id)?F[id]:fb; const nz=(x)=>x==null?'':String(x);
+  const dupDe=novo&&c._dupDe; const pa=pcParceiroDe(c); const cb=pcContaDe(c);
+  const parcSel=gv('pc-f-parceiro', pa?pa.id:''); const contaSel=gv('pc-f-conta-id', cb?cb.id:''); const semFim=gv('pc-f-semfim', c.semFim?'1':'')==='1';
+  const req=' <span class="pc-req" title="obrigatório">*</span>'; const pend=novo?[]:pcPendencias(c);
+  const campo=(id,rot,html,o)=>{ o=o||{}; return `<div class="campo${o.cls?' '+o.cls:''}"><label for="${id}">${rot}${o.req?req:''}</label>${html}${o.dica?`<div class="muted small" ${o.dicaId?`id="${o.dicaId}"`:''}>${o.dica}</div>`:''}</div>`; };
+  const inp=(id,tipo,val,extra)=>`<input type="${tipo}" id="${id}" value="${escA(nz(gv(id,val)))}" ${extra||''}>`;
   return `<div class="card full pc-form" data-pc-form="${escA(chave||(novo?'novo':c.id))}"><h2>${dupDe?`⧉ Novo contrato — cópia de ${esc(dupDe.cod||'')} ${esc(dupDe.nome||'')}`:(novo?'＋ Novo contrato de parceria':`✏️ Editar contrato <span class="badge ct-cod" data-tip="ID do contrato">${esc(pcCod(c))}</span>`)}${dupDe?'':` <span>${esc(c.consultoria||'')}</span>`}</h2>
-    ${dupDe?'<div class="aviso">⧉ Cópia pronta para ajustar: confira o nome e as datas e clique em <b>Cadastrar contrato</b>. Vieram a modalidade, os valores, o faturamento, a conta, os documentos, a equipe e o rateio; a ordem de venda no Odoo, as horas extras, a previsão digitada e o histórico ficam só no original.</div>':''}
-    <div class="pl-grid">
-      <div class="campo"><label>Consultoria parceira</label><input type="text" id="pc-f-consultoria" value="${escA(c.consultoria||'')}" placeholder="nome da consultoria (cliente)" style="min-width:240px"></div>
-      <div class="campo"><label>Modalidade de contratação</label><select id="pc-f-modal">${Object.entries(PC_MODAL).map(([k,t])=>`<option value="${k}" ${pcModal(c)===k?'selected':''}>${t[0]} ${t[1]}</option>`).join('')}</select><div class="muted small" id="pc-f-modal-dica">${esc(PC_MODAL[pcModal(c)][2])}</div></div>
-      <div class="campo"><label>Início da validade</label><input type="date" id="pc-f-inicio" value="${escA(c.inicio||'')}"></div>
-      <div class="campo"><label>Fim da validade</label><input type="date" id="pc-f-fim" value="${escA(c.fim||'')}" data-tip="Vazio = sem prazo definido (o aviso prévio só faz sentido com fim)"></div>
-      <div class="campo"><label>Valor da hora negociada (R$)</label><input type="number" id="pc-f-vh" min="0" step="0.01" value="${escA(String(c.valorHora||''))}" placeholder="ex.: 220" style="width:120px"></div>
-      <div class="campo"><label>Período de aviso (dias)</label><input type="number" id="pc-f-aviso" min="0" step="1" value="${escA(String(c.avisoDias!=null?c.avisoDias:30))}" style="width:90px" data-tip="Dias de aviso prévio para encerrar ou renovar; a tela avisa quando o contrato entra nesse período"></div>
-      <div class="campo"><label>Fechamento do ciclo (dia do mês, padrão)</label><input type="number" id="pc-f-fecha" min="1" max="31" step="1" value="${escA(String(c.fatFecha||25))}" style="width:90px" data-tip="Até que dia vai o ciclo de faturamento (ex.: 25 = de 26 do mês anterior a 25 deste; 31 = mês civil). É o padrão: cada ciclo pode ter início e fim próprios no 📅 do contrato"></div>
-      <div class="campo"><label>Dia da nota (faturamento)</label><input type="number" id="pc-f-nota" min="1" max="31" step="1" value="${escA(String(c.fatDia||''))}" placeholder="= fechamento" style="width:90px" data-tip="Dia em que a nota é emitida: no próprio mês se for igual/depois do fechamento, senão no mês seguinte"></div>
-      <div class="campo"><label>💰 Recebimento (dias após a nota)</label><input type="number" id="pc-f-prazo" min="0" max="365" step="1" value="${escA(String(c.prazoReceb!=null&&c.prazoReceb!==''?c.prazoReceb:30))}" style="width:90px" data-tip="Prazo de pagamento do parceiro, em dias corridos depois da nota (ex.: 30). É o que o 💰 fluxo de caixa usa para dizer em que mês o dinheiro entra; quando a fatura já existe no Odoo, vale o vencimento dela"></div>
-      <div class="campo"><label>Retenção na fonte (%)</label><input type="number" id="pc-f-ret" min="0" max="60" step="0.01" value="${escA(String(c.retPct||''))}" placeholder="0" style="width:90px" data-tip="Impostos que o parceiro retém ao pagar (IR, PIS/COFINS/CSLL, ISS…). Opcional: o 💰 fluxo de caixa mostra o líquido quando informado"></div>
-      <div class="campo"><label>Conta bancária de recebimento</label><input type="text" id="pc-f-conta" list="pc-contas" value="${escA(c.conta||'')}" placeholder="ex.: Itaú · ag 1234 · cc 56789-0" style="min-width:240px"><datalist id="pc-contas">${contas.map(x=>`<option value="${escA(x)}"></option>`).join('')}</datalist></div>
-      <div class="campo"><label>Contato na consultoria</label><input type="text" id="pc-f-contato" value="${escA(c.contato||'')}" placeholder="nome / e-mail"></div>
+    ${dupDe?'<div class="aviso">⧉ Cópia pronta para ajustar: confira o parceiro e as datas e clique em <b>Cadastrar contrato</b>. Vieram a modalidade, os valores, o faturamento, a conta, os documentos, a equipe e o rateio; a ordem de venda no Odoo, as horas extras, a previsão digitada e o histórico ficam só no original.</div>':''}
+    ${pend.length?`<div class="aviso" data-pc-f-pend>⚠ Este contrato é antigo e ainda não tem: <b>${esc(pend.join(', '))}</b>. Dá para salvar o resto agora; complete quando puder.</div>`:''}
+    <div class="muted small pc-f-leg"><span class="pc-req">*</span> obrigatório</div>
+    <section class="pc-passo" data-pc-passo="1"><h3><span class="pc-n">1</span> Parceiro e vigência</h3><div class="pc-f-grid">
+      ${campo('pc-f-parceiro','Parceiro',`<select id="pc-f-parceiro" aria-required="true">${pcOptsParceiros(parcSel)}</select>`,{req:1,dica:'Quem contrata a Dexterity. Escolha um já cadastrado ou crie na hora.'})}
+      <div class="pc-f-sub" id="pc-f-np" ${parcSel==='__novo'?'':'hidden'}><div class="muted small">O parceiro só é cadastrado quando você <b>salvar o contrato</b>.</div><div class="pc-f-grid">
+        ${campo('pc-f-np-nome','Nome do parceiro',inp('pc-f-np-nome','text','','placeholder="ex.: Cast Consultoria" aria-required="true"'),{req:1})}
+        ${campo('pc-f-np-doc','CNPJ / documento',inp('pc-f-np-doc','text',''))}
+        ${campo('pc-f-np-contato','Contato',inp('pc-f-np-contato','text',''))}
+        ${campo('pc-f-np-email','E-mail',inp('pc-f-np-email','email',''))}</div></div>
+      ${campo('pc-f-inicio','Início da vigência',inp('pc-f-inicio','date',c.inicio||'','aria-required="true"'),{req:1})}
+      ${campo('pc-f-fim','Fim da vigência',`${inp('pc-f-fim','date',c.fim||'',`aria-required="true" ${semFim?'disabled':''}`)}<label class="pc-f-semfim"><input type="checkbox" id="pc-f-semfim" ${semFim?'checked':''}> prazo indeterminado</label>`,{req:1})}
+      ${campo('pc-f-modal','Modalidade de contratação',`<select id="pc-f-modal">${Object.entries(PC_MODAL).map(([k,t])=>`<option value="${k}" ${gv('pc-f-modal',pcModal(c))===k?'selected':''}>${t[0]} ${t[1]}</option>`).join('')}</select>`,{dica:esc(PC_MODAL[pcModal(c)][2]),dicaId:'pc-f-modal-dica'})}
+      ${campo('pc-f-vh','Valor da hora negociada (R$)',inp('pc-f-vh','number',c.valorHora||'','min="0" step="0.01" placeholder="ex.: 220" style="width:120px"'))}
+      ${campo('pc-f-aviso','Período de aviso (dias)',inp('pc-f-aviso','number',c.avisoDias!=null?c.avisoDias:30,'min="0" step="1" style="width:90px" data-tip="Dias de aviso prévio para encerrar ou renovar; a tela avisa quando o contrato entra nesse período"'))}
+    </div></section>
+    <section class="pc-passo" data-pc-passo="2"><h3><span class="pc-n">2</span> Faturamento e pagamento</h3><div class="pc-f-grid">
+      ${campo('pc-f-fecha','Fechamento mensal (dia do mês)',inp('pc-f-fecha','number',nz(c.fatFecha)||(novo?'':31),'min="1" max="31" step="1" placeholder="ex.: 25" style="width:100px" aria-required="true" data-tip="Até que dia vai o ciclo de faturamento (ex.: 25 = de 26 do mês anterior a 25 deste; 31 = mês civil). É o padrão: cada ciclo pode ter início e fim próprios no 📅 do contrato"'),{req:1,dica:'25 = do dia 26 ao 25 · 31 = mês civil'})}
+      ${campo('pc-f-nota','Dia da nota (faturamento)',inp('pc-f-nota','number',c.fatDia||'','min="1" max="31" step="1" placeholder="= fechamento" style="width:110px" data-tip="Dia em que a nota é emitida: no próprio mês se for igual/depois do fechamento, senão no mês seguinte"'))}
+      ${campo('pc-f-prazo','Prazo de pagamento (dias após a nota)',inp('pc-f-prazo','number',(c.prazoReceb!=null&&c.prazoReceb!=='')?c.prazoReceb:(novo?'':30),'min="0" max="365" step="1" placeholder="ex.: 30" style="width:100px" aria-required="true" data-tip="Dias corridos depois da nota até o parceiro pagar. É o que o 💰 fluxo de caixa usa; quando a fatura já existe no Odoo, vale o vencimento dela"'),{req:1})}
+      ${campo('pc-f-conta-id','Conta bancária de recebimento',`<select id="pc-f-conta-id" aria-required="true">${pcOptsContas(contaSel)}</select>`,{req:1,dica:'A conta DA Dexterity em que este contrato recebe.'})}
+      <div class="pc-f-sub" id="pc-f-nc" ${contaSel==='__nova'?'':'hidden'}><div class="muted small">A conta só é cadastrada quando você <b>salvar o contrato</b>.</div><div class="pc-f-grid">
+        ${campo('pc-f-nc-apelido','Apelido da conta',inp('pc-f-nc-apelido','text','','placeholder="ex.: Itaú PJ" aria-required="true"'),{req:1})}
+        ${campo('pc-f-nc-banco','Banco',inp('pc-f-nc-banco','text',''))}
+        ${campo('pc-f-nc-ag','Agência',inp('pc-f-nc-ag','text','','style="width:90px"'))}
+        ${campo('pc-f-nc-cc','Conta',inp('pc-f-nc-cc','text','','style="width:120px"'))}
+        ${campo('pc-f-nc-pix','Chave Pix',inp('pc-f-nc-pix','text',''))}
+        ${campo('pc-f-nc-titular','Titular',inp('pc-f-nc-titular','text',''))}</div></div>
+      ${campo('pc-f-ret','Retenção na fonte (%)',inp('pc-f-ret','number',c.retPct||'','min="0" max="60" step="0.01" placeholder="0" style="width:90px" data-tip="Impostos que o parceiro retém ao pagar (IR, PIS/COFINS/CSLL, ISS…). Opcional: o 💰 fluxo de caixa mostra o líquido quando informado"'))}
     </div>
-    <div class="campo"><label>Observações</label><input type="text" id="pc-f-obs" value="${escA(c.obs||'')}" placeholder="opcional (ex.: reajuste anual pelo IPCA, NF até o dia 28)"></div>
-    <div class="campo"><label>📂 Pasta do contrato (SharePoint)</label>
-      <span style="display:flex;gap:6px;align-items:center"><input type="url" id="pc-f-pasta" value="${escA(c.pasta||'')}" placeholder="https://dexterity.sharepoint.com/..." style="min-width:280px" data-tip="Cole o link da pasta onde o contrato está guardado (no SharePoint: Abrir → ⋯ → Copiar link). O painel guarda só o endereço — o arquivo continua lá e abre com a sua conta."><button class="btn rt-step" id="pc-f-abrir-pasta" type="button" data-tip="Testar o link numa aba nova">abrir ↗</button></span>
-      <div class="muted small">Depois de salvar, os arquivos (contrato, aditivos, proposta) entram em <b>📄 Documentos</b>, no cartão do contrato.</div></div>
-    <div class="aviso pc-prev" id="pc-f-prev"></div>
+    <div class="aviso pc-prev" id="pc-f-prev"></div></section>
+    <details class="pc-f-mais" ${(c.contato||c.obs||c.pasta||F['pc-f-contato']||F['pc-f-obs']||F['pc-f-pasta'])?'open':''}><summary>Outros dados (contato, observações, pasta no SharePoint)</summary>
+      <div class="campo"><label for="pc-f-contato">Contato na consultoria</label>${inp('pc-f-contato','text',c.contato||'','placeholder="nome / e-mail"')}</div>
+      <div class="campo"><label for="pc-f-obs">Observações</label>${inp('pc-f-obs','text',c.obs||'','placeholder="opcional (ex.: reajuste anual pelo IPCA, NF até o dia 28)"')}</div>
+      <div class="campo"><label for="pc-f-pasta">📂 Pasta do contrato (SharePoint)</label>
+        <span style="display:flex;gap:6px;align-items:center">${inp('pc-f-pasta','url',c.pasta||'','placeholder="https://dexterity.sharepoint.com/..." style="min-width:280px" data-tip="Cole o link da pasta onde o contrato está guardado. O painel guarda só o endereço — o arquivo continua lá e abre com a sua conta."')}<button class="btn rt-step" id="pc-f-abrir-pasta" type="button" data-tip="Testar o link numa aba nova">abrir ↗</button></span>
+        <div class="muted small">Depois de salvar, os arquivos (contrato, aditivos, proposta) entram em <b>📄 Documentos</b>, no cartão do contrato.</div></div></details>
+    <section class="pc-passo pc-passo3" data-pc-passo="3"><h3><span class="pc-n">3</span> Projetos e equipe</h3>
+      <div class="muted small">${novo?'Depois de <b>cadastrar o contrato</b>, ele abre no próprio cartão em <b>③ Projetos e equipe</b>: vincule o projeto do Jira e aloque os profissionais dentro dele.':'Está no <b>cartão do contrato</b>, logo abaixo: 🗂 Projetos e equipe.'}</div></section>
     <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn primario" id="pc-f-salvar" data-pc-id="${escA(c.id)}">${novo?'Cadastrar contrato':'Salvar alterações'}</button><button class="btn" id="pc-f-cancelar">Cancelar</button></div>
-    <div class="ap-fb" id="pc-f-fb" hidden></div></div>`;
+    <div class="ap-fb" id="pc-f-fb" hidden role="alert"></div></div>`;
 }
 // Exemplo vivo do calendário com o que está digitado no formulário.
 function pcPreview(){
   const box=document.getElementById('pc-f-prev'); if(!box) return; const v=(id)=>{ const e=document.getElementById(id); return e?String(e.value).trim():''; };
   const c={ fatFecha:Number(v('pc-f-fecha'))||31, fatDia:Number(v('pc-f-nota'))||0, ajustes:{} }; const ym=hojeSP().slice(0,7); const P=pcPeriodo(c,ym), Q=pcPeriodo(c,pcYmSoma(ym,1));
   const fim=v('pc-f-fim'); const aviso=Number(v('pc-f-aviso'))||0; const avisoAte=pcData(fim)?voltaDias(fim,aviso):'';
-  box.innerHTML=`📅 <b>Como fica:</b> período de ${esc(labelMesAbbr(P.ym))} = ${dataBR(P.ini)} → ${dataBR(P.fim)}, nota em <b>${dataBR(P.nota)}</b>; ${esc(labelMesAbbr(Q.ym))} = ${dataBR(Q.ini)} → ${dataBR(Q.fim)}, nota em <b>${dataBR(Q.nota)}</b>.${avisoAte?` ⏰ Com fim em ${dataBR(fim)} e ${aviso} dia(s) de aviso, o aviso prévio vai até <b>${dataBR(avisoAte)}</b>.`:''} <span class="muted small">Datas de um mês específico se ajustam depois, no 📅 calendário do contrato.</span>`;
+  const prazo=v('pc-f-prazo')!==''?Math.max(0,Math.round(Number(v('pc-f-prazo'))||0)):null;
+  box.innerHTML=`📅 <b>Como fica:</b> período de ${esc(labelMesAbbr(P.ym))} = ${dataBR(P.ini)} → ${dataBR(P.fim)}, nota em <b>${dataBR(P.nota)}</b>${prazo!=null?`, pagamento em <b>${dataBR(pcMaisDias(P.nota,prazo))}</b>`:''}; ${esc(labelMesAbbr(Q.ym))} = ${dataBR(Q.ini)} → ${dataBR(Q.fim)}, nota em <b>${dataBR(Q.nota)}</b>.${avisoAte?` ⏰ Com fim em ${dataBR(fim)} e ${aviso} dia(s) de aviso, o aviso prévio vai até <b>${dataBR(avisoAte)}</b>.`:''} <span class="muted small">Datas de um mês específico se ajustam depois, no 📅 calendário do contrato.</span>`;
   const md=document.getElementById('pc-f-modal'), dica=document.getElementById('pc-f-modal-dica'); if(md&&dica) dica.textContent=PC_MODAL[PC_MODAL[md.value]?md.value:'horas'][2];
 }
 function pcCardHTML(c, gestor, aba, hoje){
@@ -470,17 +690,17 @@ function pcCardHTML(c, gestor, aba, hoje){
   const dest=(estado.parcerias&&estado.parcerias.destaque)===c.id;
   const docs=pcDocs(c).filter(d=>pcUrl(d.url)); const pasta=pcUrl(c.pasta); const plan=pcPlanejamento(c); const frs=pcFrentes(c);
   return `<div class="ad-card pc-card pc-${s.k}${aba?' pc-aberto':''}${dest?' pc-dest':''}" data-pc-card="${escA(c.id)}">
-    <div class="ad-top"><span class="badge ct-cod" data-tip="ID do contrato — use para citar e procurar">${esc(pcCod(c))}</span> <strong>${esc(c.consultoria||'(sem nome)')}</strong> <span class="badge rp-tipo" data-tip="${escA(M[2])}">${M[0]} ${M[1]}</span> <span class="badge pc-st-${s.k}">${esc(s.rot)}</span><span class="spacer"></span>
+    <div class="ad-top"><span class="badge ct-cod" data-tip="ID do contrato — use para citar e procurar">${esc(pcCod(c))}</span> <strong>${esc(c.consultoria||'(sem nome)')}</strong> <span class="badge rp-tipo" data-tip="${escA(M[2])}">${M[0]} ${M[1]}</span> <span class="badge pc-st-${s.k}">${esc(s.rot)}</span> ${pcPendHTML(c)}<span class="spacer"></span>
       ${gestor?`<button class="btn" data-pc-edit="${escA(c.id)}">editar</button><button class="btn" data-pc-dup="${escA(c.id)}" data-tip="Abre um contrato novo já preenchido com a configuração deste">⧉ duplicar</button><button class="btn" data-pc-del="${escA(c.id)}">remover</button>`:''}</div>
     <div class="ams-dgrid">
-      ${dl('Validade', `${c.inicio?dataBR(c.inicio):'—'} → ${c.fim?dataBR(c.fim):'sem fim'}`)}
+      ${dl('Validade', `${c.inicio?dataBR(c.inicio):'—'} → ${c.fim?dataBR(c.fim):(c.semFim?'prazo indeterminado':'sem fim')}`)}
       ${dl('Aviso prévio', c.fim?`${Number(c.avisoDias)||0} dia(s) · até ${dataBR(s.avisoAte)}${s.k==='avencer'?(s.avisoPassou?' <span class="rp-neg">(passou)</span>':' <span class="rp-neg">(agora)</span>'):''}`:`${Number(c.avisoDias)||0} dia(s)`)}
       ${dl('Valor-hora', vh?fmtBRL(vh):'—')}
       ${dl('Fechamento (padrão)', `dia ${c.fatFecha||31}${(c.fatFecha||31)>=31?' (mês civil)':''}`)}
       ${dl('Nota', c.fatDia?`dia ${c.fatDia}`:'no fechamento')}
       ${dl('Recebimento', `${pcPrazo(c)} dia(s) após a nota`)}
       ${dl('Período atual', `${dataBR(atual.ini)} → ${dataBR(atual.fim)} · nota ${dataBR(atual.nota)}${atual.ajustado?' ✎':''}`)}
-      ${dl('Conta de recebimento', c.conta?esc(c.conta):'—')}
+      ${dl('Conta de recebimento', (pcContaDe(c)||c.conta)?esc(pcContaDe(c)?pcContaRot(pcContaDe(c)):c.conta):'—')}
       ${dl('Contato', c.contato?esc(c.contato):'—')}
     </div>
     <div class="pc-docs-l">${pasta?`<a class="btn rt-step pc-doc" href="${escA(pasta)}" target="_blank" rel="noopener noreferrer" data-tip="${escA('Abrir a pasta do contrato no SharePoint — '+pcUrlCurta(pasta))}">📂 Pasta do contrato</a>`:''}${
@@ -488,13 +708,14 @@ function pcCardHTML(c, gestor, aba, hoje){
       docs.length>4?`<span class="muted small">+${docs.length-4} em 📄 Documentos</span>`:''}${
       !pasta&&!docs.length?`<span class="muted small">📂 Nenhum documento cadastrado${gestor?' — informe a <b>pasta do contrato</b> em ✏️ editar e os arquivos em 📄 Documentos':''}.</span>`:''}</div>
     <div class="ams-dprojs muted small">👥 Equipe: ${plan.eq.length?`<b>${plan.eq.length}</b> recurso(s)`:'ninguém alocado ainda'}${plan.periodos.length?` · <b>${fmtHd(plan.totalH)}</b> ${frs.length?'previstas/apuradas':'previstas'}${plan.vh||frs.length?` · <b>${fmtBRL(plan.totalV)}</b>`:''}${plan.de?` · ${dataBR(plan.de)} → ${dataBR(plan.ate)}`:''}`:''}</div>
-    <div class="ams-dprojs muted small pc-fr-l">🗂 Projetos: ${frs.length?frs.map(f=>`<span class="pc-fr-chip pc-fr-${pcFrTipo(f)}" data-tip="${escA(`${PC_FR_TIPOS[pcFrTipo(f)][1]}${f.ref?' · '+f.ref:''}${f.proj?' · Jira '+f.proj:''}`)}">${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrCurto(f))}</span>${f.proj?` ${projChipsFicha([f.proj])}`:''}`).join(' '):`<span class="muted">nenhum — ${gestor?'cadastre em <b>🗂 Projetos</b> ou <b>📥 importe os apontamentos</b> do parceiro':'o contrato fatura como um bloco só'}</span>`}${plan.nSemApur?` · <span class="rp-neg">⚠ ${plan.nSemApur} período(s) fechado(s) sem apuração</span>`:''}</div>
-    <div class="ams-dprojs muted small">💹 Planos na Rentabilidade: ${planos.length?planos.map(p=>`<span class="lnk" data-pc-plano="${escA(p.id)}">${esc(p.nome||p.projeto||p.id)}</span>${p.projeto?` ${projChipsFicha([p.projeto])}`:''}`).join(', '):'nenhum ainda'}${Object.keys(c.ajustes||{}).length?` · 📅 ${Object.keys(c.ajustes).length} ciclo(s) com datas próprias`:''}${(()=>{ const n=pcFrentes(c).reduce((s,f)=>s+Object.keys(pcDiario(c)[f.id]||{}).length,0); return n?` · 📆 ${n} dia(s) com previsão digitada`:''; })()}</div>
+    <div class="ams-dprojs muted small pc-fr-l">🗂 Projetos: ${frs.length?frs.map(f=>`<span class="pc-fr-chip pc-fr-${pcFrTipo(f)}" data-tip="${escA(`${PC_FR_TIPOS[pcFrTipo(f)][1]}${f.ref?' · '+f.ref:''}${f.proj?' · Jira '+f.proj:''}`)}">${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrCurto(f))}</span>${f.proj?` ${projChipsFicha([f.proj])}`:''}`).join(' '):`<span class="muted">nenhum — ${gestor?'abra <b>🗂 Projetos e equipe</b> e vincule o projeto do Jira, ou <b>📥 importe os apontamentos</b> do parceiro':'o contrato fatura como um bloco só'}</span>`}${plan.nSemApur?` · <span class="rp-neg">⚠ ${plan.nSemApur} período(s) fechado(s) sem apuração</span>`:''}</div>
+    <div class="ams-dprojs muted small">💹 Planos na Rentabilidade: ${planos.length?planos.map(p=>`<span class="lnk" data-pc-plano="${escA(p.id)}">${esc(p.nome||p.projeto||p.id)}</span>${p.projeto?` ${projChipsFicha([p.projeto])}`:''}`).join(', '):'nenhum ainda'}${Object.keys(c.ajustes||{}).length?` · 📅 ${Object.keys(c.ajustes).length} ciclo(s) com datas próprias`:''}${(()=>{ const n=pcFrentes(c).reduce((s,f)=>s+Object.keys(pcDiario(c)[f.id]||{}).length,0); return n?` · ✎ ${n} dia(s) de ajuste antigo por projeto (veja na 🗓 grade)`:''; })()}</div>
     ${typeof pcOdooResumo==='function'?`<div class="ams-dprojs muted small pc-odoo-l">${pcOdooResumo(c, plan)}</div>`:''}
     ${c.obs?`<div class="ams-dobs muted small"><strong>Obs.:</strong> ${esc(c.obs)}</div>`:''}
     <div class="ad-cons pc-gav">
-      <button class="btn rt-step${aba==='proj'?' on':''}" data-pc-proj="${escA(c.id)}">🗂 ${aba==='proj'?'Fechar projetos':`Projetos${frs.length?` (${frs.length})`:''}`}</button>
-      <button class="btn rt-step${aba==='equipe'?' on':''}" data-pc-eq="${escA(c.id)}">👥 ${aba==='equipe'?'Fechar equipe':`Equipe e alocação${plan.eq.length?` (${plan.eq.length})`:''}`}</button>
+      <button class="btn rt-step${aba==='proj'?' on':''}" data-pc-proj="${escA(c.id)}">🗂 ${aba==='proj'?'Fechar projetos e equipe':`Projetos e equipe${frs.length?` (${frs.length})`:''}`}</button>
+      <button class="btn rt-step" data-pc-grade="${escA(c.id)}" data-tip="Previsto × realizado, dia a dia, profissional a profissional">🗓 Abrir a grade</button>
+      <button class="btn rt-step${aba==='equipe'?' on':''}" data-pc-eq="${escA(c.id)}">👥 ${aba==='equipe'?'Fechar equipe':`Equipe por pessoa${plan.eq.length?` (${plan.eq.length})`:''}`}</button>
       <button class="btn rt-step${aba==='fat'?' on':''}" data-pc-fat="${escA(c.id)}">🧾 ${aba==='fat'?'Fechar faturamentos':`Faturamentos${(typeof pcOdoo==='function'&&pcOdoo(c))?' · '+esc(pcOdoo(c).name||'Odoo'):''}`}</button>
       <button class="btn rt-step${aba==='cal'?' on':''}" data-pc-cal="${escA(c.id)}">📅 ${aba==='cal'?'Fechar ciclos':'Ciclos de faturamento'}</button>
       <button class="btn rt-step${aba==='docs'?' on':''}" data-pc-docs="${escA(c.id)}">📄 ${aba==='docs'?'Fechar documentos':`Documentos${docs.length?` (${docs.length})`:''}`}</button>
@@ -514,7 +735,7 @@ function pcCalendarioHTML(c, gestor, hoje){
       <td>${gestor?`<input type="date" data-pc-aj="${escA(c.id)}|${P.ym}|fecha" value="${escA(P.fim)}" aria-label="Fim do ciclo ${escA(labelMesAbbr(P.ym))}" data-tip="O último dia do ciclo (o fechamento) — o ciclo seguinte começa no dia seguinte">`:dataBR(P.fim)}</td>
       <td>${gestor?`<input type="date" data-pc-aj="${escA(c.id)}|${P.ym}|nota" value="${escA(P.nota)}" aria-label="Nota do ciclo ${escA(labelMesAbbr(P.ym))}">`:dataBR(P.nota)}</td>
       <td class="num">${pcDiasUteis(P.ini,P.fim)}</td><td class="num">${pcDias(P.ini,P.fim)+1}</td>
-      <td>${fora?'<span class="muted small">fora da validade</span> ':''}${gestor&&P.ajustado?`<button class="btn rt-step" data-pc-aj-rm="${escA(c.id)}|${P.ym}" data-tip="Volta às datas padrão do contrato neste ciclo (fecha dia ${c.fatFecha||31})">↺ padrão</button> `:''}${pcTemFrentes(c)?`<button class="btn rt-step" data-pc-dia-ym="${escA(c.id)}|${P.ym}" data-tip="Abre a 📆 previsão diária deste ciclo em 🗂 Projetos">📆${nMan?` <span class="muted small">${nMan} dia(s) ✎</span>`:''}</button>`:''}</td></tr>`; });
+      <td>${fora?'<span class="muted small">fora da validade</span> ':''}${gestor&&P.ajustado?`<button class="btn rt-step" data-pc-aj-rm="${escA(c.id)}|${P.ym}" data-tip="Volta às datas padrão do contrato neste ciclo (fecha dia ${c.fatFecha||31})">↺ padrão</button> `:''}${pcTemFrentes(c)?`<button class="btn rt-step" data-pc-grade="${escA(c.id)}||${P.ym}" data-tip="Abre a 🗓 grade deste ciclo">🗓${nMan?` <span class="muted small">${nMan} dia(s) ✎</span>`:''}</button>`:''}</td></tr>`; });
   return `<div class="pc-cal"><div class="mp-h3">📅 Ciclos de faturamento <span class="mp-dim">início · fim (fechamento) · dia da nota · dias úteis (feriados descontados) · dias corridos</span></div>
     <div class="scroll-x"><table class="mp-tab-mini pc-cal-tab"><thead><tr><th>Ciclo</th><th>Início</th><th>Fim</th><th>Nota</th><th class="num">Dias úteis</th><th class="num">Dias</th><th></th></tr></thead><tbody>${rows.join('')}</tbody></table></div>
     <div class="muted small">${gestor?`O padrão vem do cadastro (fecha dia <b>${c.fatFecha||31}</b>${c.fatDia?`, nota dia <b>${c.fatDia}</b>`:''}); digite o <b>início</b> ou o <b>fim</b> de um ciclo para ele ter as suas próprias datas — ex.: 25/08 → 25/09, ou 20/10 → 21/11 —, sem se prender ao mês civil. Os ciclos são <b>contíguos</b>: mudar o início de um muda o fim do anterior, e o seguinte começa no dia seguinte ao fim. ↺ padrão desfaz.`:'Datas ajustáveis por quem está identificado.'}</div></div>`;
@@ -539,116 +760,118 @@ function pcDocsHTML(c, gestor){
 // 💰 Data prevista do recebimento de um período: dia da nota + prazo do contrato (dias corridos).
 function pcMaisDias(s, n){ const [y,m,d]=String(s).split('-').map(Number); return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10); }
 function pcRecebeEm(c, P){ return pcData(P&&P.nota)?pcMaisDias(P.nota,pcPrazo(c)):''; }
-const PC_FONTE_ROT={ apur:['✔','apurado — horas aprovadas no parceiro'], parcial:['◐','apurado em parte + previsto do resto do período'], prev:['','previsto pela alocação/estimativa'] };
-// 🗂 Projetos do contrato: o cadastro de cada frente + a grade período × projeto (previsto, apurado, valor, nota e
-// recebimento), com o ✔ apurar de cada período.
-function pcFrentesHTML(c, gestor, plan, hoje){
-  const P=plan||pcPlanejamento(c); const frs=pcFrentes(c); const vhC=Math.max(0,Number(c.valorHora)||0);
-  const cat=(typeof pcCat==='function')?pcCat():null; const anals=(cat&&cat.analiticas)||[];
-  const projs=(_projetosCache||[]).filter(p=>p&&p.key);
-  const prox=P.periodos.filter(x=>x.fimPlano>=hoje).slice(0,3);
-  // o cadastro fica aberto com poucos projetos, com algum sem nome ou quando a pessoa abriu (estado só da sessão)
-  const stP=estado.parcerias||{}; const cadEst=(stP.frCad||{})[c.id]; const cadAberto=cadEst!=null?cadEst:(frs.length<=2||frs.some(f=>!String(f.nome||'').trim()));
-  const boxes=frs.map(f=>{ const T=(P.totFr||{})[f.id]||{ h:0, v:0, apur:0, nApur:0 }; const tipo=pcFrTipo(f); const k=`${escA(c.id)}|${escA(f.id)}`;
-    const nTr=pcEquipe(c).reduce((s,p)=>s+pcRegras(p).filter(r=>pcRegraFr(c,r)===f.id).length,0);
-    const ultAp=Object.keys(pcApur(c)).filter(ym=>pcApurDe(c,ym,f.id)).sort().pop();
-    const fld=(rot, html, tip)=>`<div class="campo"${tip?` data-tip="${escA(tip)}"`:''}><label>${rot}</label>${html}</div>`;
-    const txt=(campo, val, ph, w)=>gestor?`<input type="text" data-pc-fr="${k}|${campo}" value="${escA(val==null?'':String(val))}" placeholder="${escA(ph||'')}" style="${w||''}">`:esc(val==null||val===''?'—':String(val));
-    const acSel=gestor?(anals.length?`<select data-pc-fr="${k}|ac"><option value="">= rateio padrão do contrato</option>${anals.map(a=>`<option value="${a.id}" ${Number(f.ac)===a.id?'selected':''}>${esc(a.nome)}${a.codigo?' ('+esc(a.codigo)+')':''}</option>`).join('')}${f.ac&&!anals.some(a=>a.id===Number(f.ac))?`<option value="${escA(String(f.ac))}" selected>${esc(f.acNome||('#'+f.ac))}</option>`:''}</select>`
-        :`<span class="small">${f.ac?esc(f.acNome||('#'+f.ac)):'= rateio padrão'}</span> <button class="btn rt-step" data-pc-cat="${escA(c.id)}" data-tip="Ler os objetos de resultado (contas analíticas) do Odoo">📥 Odoo</button>`)
-      :esc(f.ac?(f.acNome||('#'+f.ac)):'rateio padrão do contrato');
-    return `<div class="pc-fr pc-fr-${tipo}" data-pc-fr-box="${escA(f.id)}">
-      <div class="pc-eq-h">${gestor?`<input type="text" class="pc-fr-nome" data-pc-fr="${k}|nome" value="${escA(f.nome||'')}" placeholder="nome do projeto (ex.: Sumitomo — S/4HANA)" aria-label="Nome do projeto">`:`<b>${esc(pcFrNome(f))}</b>`}
-        ${gestor?`<select data-pc-fr="${k}|tipo" aria-label="Como o parceiro paga">${Object.entries(PC_FR_TIPOS).map(([t,T])=>`<option value="${t}" ${tipo===t?'selected':''}>${T[0]} ${T[1]}</option>`).join('')}</select>`:`<span class="badge" data-tip="${escA(PC_FR_TIPOS[tipo][2])}">${PC_FR_TIPOS[tipo][0]} ${PC_FR_TIPOS[tipo][1]}</span>`}
-        ${f.proj?projChipsFicha([f.proj]):''}<span class="spacer"></span>${gestor?`<button class="btn rt-step" data-pc-fr-rm="${k}" data-tip="Tirar o projeto do contrato">🗑</button>`:''}</div>
-      <div class="muted small">${esc(PC_FR_TIPOS[tipo][2])}.</div>
+const PC_FONTE_ROT={ apur:['✔','apurado — horas aprovadas no parceiro'], parcial:['◐','apurado em parte + previsto do resto do período'], prev:['','previsto pela alocação/estimativa'], timesheet:['🗓','apurado pelo timesheet — realizado lançado na grade'] };
+function pcPessoasOpts(){ const pessoas=(typeof pessoasUnidas==='function')?pessoasUnidas():{}; const ocultos=new Set((cfg.ocultos||[]).map(o=>o&&o.a).filter(Boolean));
+  return Object.entries(pessoas).filter(([a,p])=>!ocultos.has(a)&&!(typeof RE_EXCLUIR!=='undefined'&&RE_EXCLUIR.test((p&&p.nome)||''))).sort((x,y)=>((x[1]&&x[1].nome)||'').localeCompare((y[1]&&y[1].nome)||'','pt')); }
+// Os profissionais de UM projeto = as pessoas com trecho (ou exceção de dia) nele. Leitor: não cria nada.
+function pcRecsDoProjeto(c, fid){ return pcEquipeR(c).filter(rec=>(Array.isArray(rec.regras)&&rec.regras.some(r=>r&&pcRegraFr(c,r)===fid))||(rec.dias&&typeof rec.dias==='object'&&rec.dias[fid]&&Object.keys(rec.dias[fid]).length)); }
+// Horas previstas de uma pessoa num projeto, dentro da vigência: trechos + (exceção do dia − automático do dia).
+function pcAlTotal(c, rec, fid){ const ci=pcData(c.inicio)?c.inicio:'0000-01-01', cf=pcData(c.fim)?c.fim:'9999-12-31'; let h=0;
+  (rec.regras||[]).forEach(r=>{ if(r&&pcRegraFr(c,r)===fid) h+=pcHorasRegra(r,rec.a,ci,cf); });
+  const D=rec.dias&&rec.dias[fid]; if(D&&typeof D==='object') Object.keys(D).forEach(d=>{ if(!pcData(d)||d<ci||d>cf) return; const m=pcAlocExc(rec,fid,d); if(m!=null) h+=m-pcAlocDiaAuto(rec,fid,d,c); });
+  return Math.round(h*100)/100; }
+// 🗓 abre a grade (vista parctime, tela 16i): contrato, projeto e ciclo opcionais. Passa pelo MESMO estado que o link de fora
+// (`?v=parctime&ptc=…&ptf=…&ptd=…` → ptgSt(): cid · fid · ym) e a URL é regravada pelo vaiPara. `ptgAbre`, se existir, tem a palavra final.
+function pcAbreGrade(cid, fid, ym){
+  if(typeof ptgAbre==='function'){ ptgAbre(cid, fid||'', ym||''); return; }
+  if(typeof ptgSt==='function'){ const pt=ptgSt(); pt.cid=cid; pt.fid=fid||'todos'; pt.ym=ym||''; pt.eu=false; }
+  else { const q=new URLSearchParams(); q.set('v','parctime'); q.set('ptc',cid); if(fid) q.set('ptf',fid); if(ym) q.set('ptd',ym); try{ history.pushState(null,'','?'+q.toString()); }catch(e){} }
+  if(typeof vaiPara==='function') vaiPara('parctime'); }
+// 🗂 ③ Projetos e equipe — o cartão de cada projeto traz, DENTRO dele, quem está alocado (pessoa · de · até · h/dia · total).
+function pcProjCardHTML(c, f, P, gestor, hoje, opts){
+  const st=estado.parcerias||{}; const tipo=pcFrTipo(f); const k=`${escA(c.id)}|${escA(f.id)}`; const T=(P.totFr||{})[f.id]||{ h:0, v:0, apur:0, nApur:0 };
+  const cat=(typeof pcCat==='function')?pcCat():null; const anals=(cat&&cat.analiticas)||[]; const vhC=Math.max(0,Number(c.valorHora)||0);
+  const prox=P.periodos.filter(x=>x.fimPlano>=hoje).slice(0,3); const ultAp=Object.keys(pcApur(c)).filter(ym=>pcApurDe(c,ym,f.id)).sort().pop();
+  const recs=pcRecsDoProjeto(c,f.id); const nDiaAnt=Object.keys(pcDiario(c)[f.id]||{}).filter(d=>pcDiaMan(c,f.id,d)!=null).length;
+  const fld=(rot, html, tip)=>`<div class="campo"${tip?` data-tip="${escA(tip)}"`:''}><label>${rot}</label>${html}</div>`;
+  const txt=(campo, val, ph, w)=>gestor?`<input type="text" data-pc-fr="${k}|${campo}" value="${escA(val==null?'':String(val))}" placeholder="${escA(ph||'')}" style="${w||''}">`:esc(val==null||val===''?'—':String(val));
+  const acSel=gestor?(anals.length?`<select data-pc-fr="${k}|ac"><option value="">= rateio padrão do contrato</option>${anals.map(a=>`<option value="${a.id}" ${Number(f.ac)===a.id?'selected':''}>${esc(a.nome)}${a.codigo?' ('+esc(a.codigo)+')':''}</option>`).join('')}${f.ac&&!anals.some(a=>a.id===Number(f.ac))?`<option value="${escA(String(f.ac))}" selected>${esc(f.acNome||('#'+f.ac))}</option>`:''}</select>`
+      :`<span class="small">${f.ac?esc(f.acNome||('#'+f.ac)):'= rateio padrão'}</span> <button class="btn rt-step" data-pc-cat="${escA(c.id)}" data-tip="Ler os objetos de resultado (contas analíticas) do Odoo">📥 Odoo</button>`)
+    :esc(f.ac?(f.acNome||('#'+f.ac)):'rateio padrão do contrato');
+  // 👥 profissionais alocados — pessoa · de · até · h/dia · total previsto
+  const linhas=recs.map(rec=>{ const trs=(rec.regras||[]).filter(r=>r&&pcRegraFr(c,r)===f.id); const de=trs.map(r=>r.de).filter(pcData).sort()[0]||''; const ate=trs.map(r=>r.ate).filter(pcData).sort().pop()||'';
+    const simples=trs.length===1&&pcModo(trs[0])==='dia'; const kx=rec.id+'|'+f.id; const exp=!!(st.trExp&&st.trExp[kx]); const tot=pcAlTotal(c,rec,f.id);
+    const pid=escA(rec.id); const r0=trs[0];
+    const celDe=simples?(gestor?`<input type="date" data-pc-rg="${pid}|${escA(r0.id)}|de" value="${escA(r0.de||'')}" aria-label="De — ${escA(pcNomeRec(rec))}">`:dataBR(r0.de)):(de?dataBR(de):'—');
+    const celAte=simples?(gestor?`<input type="date" data-pc-rg="${pid}|${escA(r0.id)}|ate" value="${escA(r0.ate||'')}" aria-label="Até — ${escA(pcNomeRec(rec))}">`:dataBR(r0.ate)):(ate?dataBR(ate):'—');
+    const celH=simples?(gestor?`<input type="number" min="0" step="0.5" data-pc-rg="${pid}|${escA(r0.id)}|v" value="${escA(String(r0.v==null?'':r0.v))}" aria-label="Horas por dia — ${escA(pcNomeRec(rec))}" style="width:84px">`:`${esc(String(Number(r0.v)||0))}h/dia`):`<span class="muted small">${trs.length?`${trs.length} trecho(s) · ${esc(pcRegraRot(trs[0]).split(' · ')[0])}${trs.length>1?'…':''}`:'só ajustes de dia'}</span>`;
+    const sub=exp?`<tr class="pc-al-exp"><td colspan="6"><div class="muted small">Trechos de ${esc(pcNomeRec(rec))} neste projeto — um por dedicação (2h/dia até 25/05 e 4h/dia depois são <b>dois</b>); aceita também % do dia, h por mês e h no total.</div>
+        <div class="scroll-x"><table class="mp-tab-mini pc-eq-tab pc-tr-tab"><thead><tr><th>De</th><th>Até</th><th>Dedicação</th><th class="num">Dias úteis</th><th class="num">Horas</th><th></th></tr></thead><tbody>${trs.map(r=>{ const ci=pcData(c.inicio)?c.inicio:'0000-01-01', cf=pcData(c.fim)?c.fim:'9999-12-31'; const h=Math.round(pcHorasRegra(r,rec.a,ci,cf)*100)/100; const du=pcDiasUteis(r.de>ci?r.de:ci, r.ate<cf?r.ate:cf);
+          return `<tr><td>${gestor?`<input type="date" data-pc-rg="${pid}|${escA(r.id)}|de" value="${escA(r.de||'')}">`:dataBR(r.de)}</td><td>${gestor?`<input type="date" data-pc-rg="${pid}|${escA(r.id)}|ate" value="${escA(r.ate||'')}">`:dataBR(r.ate)}</td>
+            <td>${gestor?`<span class="pc-rg-ded"><input type="number" min="0" step="0.5" data-pc-rg="${pid}|${escA(r.id)}|v" value="${escA(String(r.v==null?'':r.v))}" style="width:84px"><select data-pc-rg="${pid}|${escA(r.id)}|modo">${Object.entries(PC_MODOS).map(([mk,M])=>`<option value="${mk}" ${pcModo(r)===mk?'selected':''} title="${escA(M[2])}">${M[0]}</option>`).join('')}</select></span>`:esc(pcRegraRot(r).split(' · ')[0])}</td>
+            <td class="num">${du}</td><td class="num"><b>${fmtHd(h)}</b></td><td>${gestor?`<button class="btn rt-step" data-pc-rg-rm="${pid}|${escA(r.id)}" data-tip="Remover este trecho">🗑</button>`:''}</td></tr>`; }).join('')}</tbody></table></div>
+        ${gestor?`<button class="btn rt-step" data-pc-rg-addfr="${escA(c.id)}|${pid}|${escA(f.id)}">＋ trecho</button>`:''}</td></tr>`:'';
+    return `<tr data-pc-al="${pid}"><td><b>${esc(pcNomeRec(rec))}</b> ${rec.a?'<span class="badge" data-tip="Pessoa do time">👤</span>':'<span class="badge" data-tip="Nome livre — sem conta no Jira">✎</span>'}</td><td>${celDe}</td><td>${celAte}</td><td>${celH}</td><td class="num"><b>${fmtHd(tot)}</b></td>
+      <td class="pc-al-acoes"><button class="btn rt-step" data-pc-tr-exp="${pid}|${escA(f.id)}" aria-expanded="${exp?'true':'false'}" data-tip="Trechos avançados: vários períodos, % do dia, h por mês, h no total">✎ trechos</button>${gestor?`<button class="btn rt-step" data-pc-al-rm="${escA(c.id)}|${pid}|${escA(f.id)}" data-tip="Tirar esta pessoa do projeto">🗑</button>`:''}</td></tr>${sub}`; }).join('');
+  const AF=st.alocForm&&st.alocForm.cid===c.id&&st.alocForm.fid===f.id?st.alocForm:null; const AC=(AF&&AF.campos)||{}; const gA=(id,fb)=>Object.prototype.hasOwnProperty.call(AC,id)?AC[id]:fb;
+  const alDe=pcData(c.inicio)?c.inicio:hoje; const alAte=pcData(c.fim)?c.fim:pcUltimoDia(pcYmSoma(alDe.slice(0,7),2));
+  const form=(gestor&&AF)?`<div class="pc-al-form" data-pc-al-form="${escA(f.id)}"><div class="mp-h3">＋ Alocar profissional em ${esc(pcFrNome(f))}</div><div class="pc-f-grid">
+      <div class="campo"><label for="pc-al-a">Pessoa do time</label><select id="pc-al-a"><option value="">— ou digite um nome ao lado —</option>${pcPessoasOpts().map(([a,p])=>`<option value="${escA(a)}" ${gA('pc-al-a','')===a?'selected':''}>${esc((p&&p.nome)||a)}</option>`).join('')}</select></div>
+      <div class="campo"><label for="pc-al-nome">Nome livre (a contratar)</label><input type="text" id="pc-al-nome" value="${escA(gA('pc-al-nome',''))}" placeholder="ex.: Consultor SAP MM" style="min-width:190px"></div>
+      <div class="campo"><label for="pc-al-de">De</label><input type="date" id="pc-al-de" value="${escA(gA('pc-al-de',alDe))}"></div>
+      <div class="campo"><label for="pc-al-ate">Até</label><input type="date" id="pc-al-ate" value="${escA(gA('pc-al-ate',alAte))}"></div>
+      <div class="campo"><label for="pc-al-h">Horas por dia útil</label><input type="number" id="pc-al-h" min="0" step="0.5" value="${escA(String(gA('pc-al-h','4')))}" style="width:90px" data-tip="Vazio ou 0 = alocado sem carga fixa (ajuste os dias na 🗓 grade)"></div></div>
+      <div class="muted small">Por padrão, a vigência do contrato. Trechos avançados (vários períodos, % do dia…) ficam no ✎ da linha depois de alocar.</div>
+      <div class="pc-ent-btns"><button class="btn primario" data-pc-al-ok="${k}" id="pc-al-ok">Alocar</button><button class="btn" data-pc-al-cancela="1" id="pc-al-cancela">Cancelar</button></div><div class="ap-fb" id="pc-al-fb" hidden role="alert"></div></div>`:'';
+  const dadosAberto=(st.frDados&&st.frDados[f.id]!=null)?st.frDados[f.id]:(tipo==='ams');
+  return `<div class="pc-fr pc-fr-${tipo}" data-pc-fr-box="${escA(f.id)}">
+    <div class="pc-eq-h">${gestor?`<input type="text" class="pc-fr-nome" data-pc-fr="${k}|nome" value="${escA(f.nome||'')}" placeholder="nome do projeto (ex.: Sumitomo — S/4HANA)" aria-label="Nome do projeto">`:`<b>${esc(pcFrNome(f))}</b>`}
+      ${gestor?`<select data-pc-fr="${k}|tipo" aria-label="Como o parceiro paga">${Object.entries(PC_FR_TIPOS).map(([t,Tp])=>`<option value="${t}" ${tipo===t?'selected':''}>${Tp[0]} ${Tp[1]}</option>`).join('')}</select>`:`<span class="badge" data-tip="${escA(PC_FR_TIPOS[tipo][2])}">${PC_FR_TIPOS[tipo][0]} ${PC_FR_TIPOS[tipo][1]}</span>`}
+      ${f.proj?`${projChipsFicha([f.proj])}${gestor?`<button class="btn rt-step" data-pc-fr-jira="${k}" data-tip="Trocar o projeto do Jira deste projeto">trocar</button>`:''}`:(gestor?`<button class="btn rt-step pc-fr-vinc" data-pc-fr-jira="${k}" data-tip="Escolha o projeto do Jira onde a equipe aponta o esforço">🔗 Vincular ao projeto do Jira</button>`:'<span class="muted small">sem projeto do Jira</span>')}
+      <span class="spacer"></span><button class="btn rt-step" data-pc-grade="${k}" data-tip="Abre a 🗓 grade deste projeto: previsto × realizado, dia a dia, pessoa a pessoa">🗓 Abrir a grade deste projeto</button>${gestor?`<button class="btn rt-step" data-pc-fr-rm="${k}" data-tip="Tirar o projeto do contrato">🗑</button>`:''}</div>
+    <div class="muted small">${esc(PC_FR_TIPOS[tipo][2])}.</div>
+    <div class="pc-al" data-pc-al-box="${escA(f.id)}"><div class="mp-h3">👥 Profissionais alocados <span class="mp-dim">${recs.length?`${recs.length} no projeto`:'ninguém ainda'}</span>${gestor?` <button class="btn rt-step primario" data-pc-al-novo="${k}">＋ Alocar profissional</button>`:''}</div>
+      ${recs.length?`<div class="scroll-x"><table class="mp-tab-mini pc-al-tab"><thead><tr><th>Pessoa</th><th>De</th><th>Até</th><th>h/dia</th><th class="num">Total previsto</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>`:`<div class="muted small">Nenhum profissional alocado neste projeto.${gestor?' Clique em <b>＋ Alocar profissional</b>.':''}</div>`}${form}</div>
+    ${nDiaAnt?`<div class="muted small pc-fr-ant">✎ Há <b>${nDiaAnt} dia(s)</b> de ajuste antigo do projeto (previsão digitada sem profissional) — veja e zere na 🗓 grade.</div>`:''}
+    <details class="rm-det pc-fr-dados" data-pc-fr-dados="${escA(f.id)}" ${dadosAberto?'open':''}><summary>⚙️ Dados do projeto <span class="muted small">— código no parceiro, planilha, valor-hora${tipo==='ams'?', estimativa':''}, objeto de resultado</span></summary>
       <div class="pl-grid pc-fr-grid">
-        ${fld('Projeto no Jira', gestor?`<input type="text" data-pc-fr="${k}|proj" list="pc-jira-projs" value="${escA(f.proj||'')}" placeholder="ex.: CS" style="width:110px">`:esc(f.proj||'—'), 'Onde a equipe aponta o esforço — a 💹 Rentabilidade compara as horas faturadas daqui com esse esforço')}
         ${fld('Código no parceiro', txt('ref', f.ref, 'ex.: PTC-29028', 'width:130px'), 'Código do projeto no sistema do parceiro (PTC, classe de valor…) — vai na descrição do item da nota')}
         ${fld('Reconhecer na planilha', txt('casar', f.casar, 'ex.: PTC-29028; SUMITOMO', 'min-width:170px'), 'Trechos de texto (separados por ;) que identificam as linhas deste projeto na planilha de apontamentos do parceiro — o 📥 importador usa')}
         ${fld('Valor-hora (R$)', gestor?`<input type="number" min="0" step="0.01" data-pc-fr="${k}|vh" value="${escA(f.vh?String(f.vh):'')}" placeholder="${escA(vhC?String(vhC):'do contrato')}" style="width:110px">`:(f.vh?fmtBRL(f.vh):`do contrato${vhC?' ('+fmtBRL(vhC)+')':''}`), 'Vazio = o valor-hora do contrato')}
         ${tipo==='ams'?fld('Desde', gestor?`<input type="date" data-pc-fr="${k}|de" value="${escA(f.de||'')}">`:(f.de?dataBR(f.de):'—'), 'A partir de quando a estimativa vale (o início do atendimento). Os períodos fechados depois disso sem apuração ficam com ⚠'):''}
-        ${tipo==='ams'?fld('Estimativa (h/mês)', gestor?`<input type="number" min="0" step="0.5" data-pc-fr="${k}|estMes" value="${escA(f.estMes?String(f.estMes):'')}" placeholder="ex.: 30" style="width:90px">`:fmtHd(Number(f.estMes)||0), 'Quanto deve vir de chamado por mês — a previsão dos períodos ainda não apurados (o 📥 importador sugere pela média)')
-          :fld('Alocação', `<span class="muted small">${nTr?`${nTr} trecho(s) em 👥 Equipe`:'nenhum trecho — aloque em 👥 Equipe e alocação'}</span>`)}
+        ${tipo==='ams'?fld('Estimativa (h/mês)', gestor?`<input type="number" min="0" step="0.5" data-pc-fr="${k}|estMes" value="${escA(f.estMes?String(f.estMes):'')}" placeholder="ex.: 30" style="width:90px">`:fmtHd(Number(f.estMes)||0), 'Quanto deve vir de chamado por mês — a previsão dos períodos ainda não apurados (o 📥 importador sugere pela média)'):''}
         ${fld('🎯 Objeto de resultado', acSel, 'Conta analítica do Odoo que recebe 100% do item deste projeto; vazio = o rateio padrão do contrato (🧾 Faturamentos)')}
-      </div>
-      <div class="muted small pc-fr-res">No contrato: <b>${fmtHd(T.h)}</b> · <b>${fmtBRL(T.v)}</b>${T.nApur?` · ✔ apurado em ${T.nApur} período(s) (${fmtHd(T.apur)})${ultAp?`, o último em ${esc(labelMesAbbr(ultAp))}`:''}`:' · nada apurado ainda'}${prox.length?` · próximos: ${prox.map(x=>{ const cel=x.porFr&&x.porFr[f.id]; return `${esc(labelMesAbbr(x.ym))} ${fmtHd(cel?cel.h:0)}`; }).join(' · ')}`:''}</div></div>`; }).join('');
-  const add=gestor?`<div class="pc-fr-acoes"><button class="btn primario" data-pc-fr-add="${escA(c.id)}|aloc">＋ Projeto com alocação</button><button class="btn" data-pc-fr-add="${escA(c.id)}|ams">＋ AMS sob demanda</button>${typeof pcImpAbre==='function'?`<button class="btn" data-pc-imp="${escA(c.id)}">📥 Importar apontamentos do parceiro</button>`:''}</div>`:'';
+      </div></details>
+    <div class="muted small pc-fr-res">No contrato: <b>${fmtHd(T.h)}</b> · <b>${fmtBRL(T.v)}</b>${T.nApur?` · ✔ apurado em ${T.nApur} período(s) (${fmtHd(T.apur)})${ultAp?`, o último em ${esc(labelMesAbbr(ultAp))}`:''}`:' · nada apurado ainda'}${prox.length?` · próximos: ${prox.map(x=>{ const cel=x.porFr&&x.porFr[f.id]; return `${esc(labelMesAbbr(x.ym))} ${fmtHd(cel?cel.h:0)}`; }).join(' · ')}`:''}</div></div>`;
+}
+// 🗂 ③ Projetos e equipe: os projetos do contrato (cada um com os seus profissionais dentro) + a grade período × projeto.
+function pcFrentesHTML(c, gestor, plan, hoje){
+  const P=plan||pcPlanejamento(c); const frs=pcFrentes(c);
   const semFr=(P.frentes||[]).some(f=>f.id===PC_SEM_FR);
   const legado=(P.legado||[]).length?`<div class="aviso">✎ Há ajuste manual antigo do <b>total</b> em ${P.legado.map(ym=>`<b>${esc(labelMesAbbr(ym))}</b>`).join(' · ')}. Com projetos, quem manda em cada período é a <b>apuração por projeto</b> (✔ apurar, abaixo) — o ajuste antigo não entra na conta.${gestor?` <button class="btn rt-step" data-pc-prev-legado="${escA(c.id)}">🗑 descartar</button>`:''}</div>`:'';
-  return `<div class="pc-cal pc-frs"><div class="mp-h3">🗂 Projetos do contrato <span class="mp-dim">cada projeto em que o parceiro aloca a equipe (ou abre chamados de AMS), com a previsão e a apuração de cada período</span></div>
-    <div class="muted small" style="margin-bottom:8px">Projeto com <b>⏱ alocação</b>: o parceiro paga as horas <b>alocadas</b> (h/dia nos trechos de 👥 Equipe) — mesmo que a equipe repasse tarefas ou use um acelerador; o esforço real fica no Jira e aparece na 💹 Rentabilidade. <b>🛠️ AMS sob demanda</b>: paga as horas atendidas no mês; a previsão usa a estimativa mensal. Em todo fechamento, a <b>✔ apuração</b> (as horas aprovadas no sistema do parceiro — 📥 importadas da planilha ou digitadas) substitui a previsão e é ela que vai para a nota e para o Odoo.</div>
-    ${add}${legado}${semFr?`<div class="aviso">⚠ Há trecho(s) da equipe <b>sem projeto</b> — eles aparecem como "Sem projeto". Escolha o projeto de cada trecho em <b>👥 Equipe e alocação</b>.</div>`:''}
-    ${frs.length?pcGradeFrentesHTML(c, gestor, P, hoje):''}
-    ${frs.length?pcDiarioHTML(c, gestor, P, hoje):''}
-    ${frs.length?`<details class="rm-det pc-fr-cad" data-pc-fr-cad="${escA(c.id)}" ${cadAberto?'open':''}><summary>⚙️ Cadastro dos projetos (${frs.length}) <span class="muted small">— nome, tipo, projeto do Jira, código no parceiro, reconhecer na planilha, valor-hora, estimativa e objeto de resultado</span></summary>${boxes}</details>`
-      :`<div class="estado">Nenhum projeto neste contrato — ele fatura como um bloco só (👥 Equipe e alocação).${gestor?' Cadastre os projetos em que o parceiro aloca a equipe (ex.: Sumitomo, Hi-Mix) e os de AMS — ou <b>📥 importe a planilha de apontamentos</b> do parceiro, que cria tudo de uma vez.':''}</div>`}
-    <datalist id="pc-jira-projs">${projs.map(p=>`<option value="${escA(p.key)}">${esc(p.nome||'')}</option>`).join('')}</datalist></div>`;
+  const add=gestor?`<div class="pc-fr-acoes"><button class="btn primario" data-pc-fr-vinc="${escA(c.id)}" data-tip="Escolhe o projeto do Jira em uma lista (com busca) e cria o projeto do contrato já vinculado">＋ Vincular projeto do Jira</button><button class="btn" data-pc-fr-add="${escA(c.id)}|ams">＋ AMS sob demanda</button><button class="btn" data-pc-fr-add="${escA(c.id)}|aloc" data-tip="Projeto do parceiro sem projeto no Jira (vincule depois)">＋ Projeto sem vínculo</button>${typeof pcImpAbre==='function'?`<button class="btn" data-pc-imp="${escA(c.id)}">📥 Importar apontamentos do parceiro</button>`:''}<button class="btn" data-pc-grade="${escA(c.id)}">🗓 Abrir a grade do contrato</button></div>`:`<div class="pc-fr-acoes"><button class="btn" data-pc-grade="${escA(c.id)}">🗓 Abrir a grade do contrato</button></div>`;
+  // trechos que ficaram sem projeto (contrato com projetos): a pessoa escolhe a qual projeto cada um pertence
+  const soltos=[]; if(frs.length) pcEquipeR(c).forEach(rec=>(rec.regras||[]).forEach(r=>{ if(r&&pcRegraFr(c,r)===PC_SEM_FR&&Number(r.v)>0) soltos.push({ rec, r }); }));
+  const semBox=soltos.length?`<div class="aviso pc-sem-box">⚠ Há trecho(s) de profissionais <b>sem projeto</b> — escolha o projeto de cada um:<div class="pc-sem-l">${soltos.map(({rec,r})=>`<div><b>${esc(pcNomeRec(rec))}</b> <span class="muted small">${esc(pcRegraRot(r))}</span> ${gestor?`<select data-pc-rg="${escA(rec.id)}|${escA(r.id)}|fr" aria-label="Projeto do trecho de ${escA(pcNomeRec(rec))}" class="pc-sem-fr"><option value="">— sem projeto —</option>${frs.map(x=>`<option value="${escA(x.id)}">${PC_FR_TIPOS[pcFrTipo(x)][0]} ${esc(pcFrNome(x))}</option>`).join('')}</select>`:''}</div>`).join('')}</div></div>`:'';
+  return `<div class="pc-cal pc-frs" data-pc-frs="${escA(c.id)}"><div class="mp-h3"><span class="pc-n">3</span> Projetos e equipe <span class="mp-dim">cada projeto do contrato, com os profissionais alocados dentro dele</span></div>
+    <div class="muted small" style="margin-bottom:8px">Projeto com <b>⏱ alocação</b>: o parceiro paga as horas <b>alocadas</b> — mesmo que a equipe repasse tarefas ou use um acelerador; o esforço real fica no Jira. <b>🛠️ AMS sob demanda</b>: paga as horas atendidas no mês. A <b>✔ apuração</b> (horas aprovadas no parceiro) substitui a previsão e é ela que vai para a nota e para o Odoo. O dia a dia (previsto × realizado) está na <b>🗓 grade</b>.</div>
+    ${add}${legado}${semFr&&!soltos.length?`<div class="aviso">⚠ Há trecho(s) da equipe <b>sem projeto</b> — eles aparecem como "Sem projeto".</div>`:''}${semBox}
+    ${frs.length?frs.map(f=>pcProjCardHTML(c,f,P,gestor,hoje)).join(''):`<div class="estado">Nenhum projeto neste contrato — ele fatura como um bloco só (👥 Equipe por pessoa).${gestor?' Clique em <b>＋ Vincular projeto do Jira</b> para criar o primeiro projeto e alocar os profissionais dentro dele — ou <b>📥 importe a planilha de apontamentos</b> do parceiro, que cria tudo de uma vez.':''}</div>`}
+    ${frs.length?pcGradeFrentesHTML(c, gestor, P, hoje):''}</div>`;
 }
 // A grade período × projeto: horas efetivas de cada projeto (✔ apurado · ◐ parcial · previsto), total, valor, nota
 // e recebimento previsto — e o ✔ apurar do período.
 function pcGradeFrentesHTML(c, gestor, P, hoje){
   const frs=P.frentes||[]; if(!P.periodos.length) return `<div class="estado" style="margin-top:10px">Ainda não há previsão: aloque a equipe nos projetos de alocação (👥), informe a estimativa dos de AMS ou 📥 importe os apontamentos.</div>`;
   const cel=(x,f)=>{ const z=x.porFr&&x.porFr[f.id]; if(!z||!(z.h>0||z.ap)) return '<span class="muted">—</span>'; const F=PC_FONTE_ROT[z.fonte]||PC_FONTE_ROT.prev;
-    const tip=`${F[1]} · previsto ${fmtHd(z.prev)}${z.ap?` · apurado ${fmtHd(Number(z.ap.h)||0)}${z.ap.parcial&&z.ap.ate?' até '+dataBR(z.ap.ate):''}${z.ap.fonte==='planilha'?' (planilha'+(z.ap.arq?' '+z.ap.arq:'')+')':z.ap.fonte==='manual'?' (digitado)':''}${z.ap.por?' por '+z.ap.por:''}`:''} · ${fmtBRL(z.v)}`;
+    const tip=`${F[1]} · previsto ${fmtHd(z.prev)}${z.ap?` · apurado ${fmtHd(Number(z.ap.h)||0)}${z.ap.parcial&&z.ap.ate?' até '+dataBR(z.ap.ate):''}${z.ap.fonte==='planilha'?' (planilha'+(z.ap.arq?' '+z.ap.arq:'')+')':z.ap.fonte==='manual'?' (digitado)':z.ap.fonte==='timesheet'?' (timesheet)':''}${z.ap.por?' por '+z.ap.por:''}`:''} · ${fmtBRL(z.v)}`;
     return `<span class="pc-fr-cel pc-fc-${z.fonte}" data-tip="${escA(tip)}">${F[0]?F[0]+' ':''}${fmtHd(z.h)}</span>`; };
   const rows=P.periodos.map(x=>{ const atual=x.ini<=hoje&&hoje<=x.fim; const rec=pcRecebeEm(c,x);
     return `<tr class="${atual?'rm-destaque':''}${x.semApur?' pc-sem-apur':''}"><td><b>${esc(labelMesAbbr(x.ym))}</b>${x.semApur?' <span class="rp-neg" data-tip="O período já fechou e ainda há projeto sem apuração — importe a planilha de apontamentos aprovados ou digite em ✔ apurar">⚠</span>':''}</td>
       <td class="small">${dataBR(x.iniPlano)} → ${dataBR(x.fimPlano)}</td>${frs.map(f=>`<td class="num">${cel(x,f)}</td>`).join('')}
       <td class="num"><b>${fmtHd(x.horas)}</b></td><td class="num">${fmtBRL(x.valor)}</td><td class="muted small">${dataBR(x.nota)}</td><td class="muted small">${rec?dataBR(rec):'—'}</td>
-      <td class="pc-fr-acs">${gestor?`<button class="btn rt-step" data-pc-apur="${escA(c.id)}|${escA(x.ym)}" data-tip="Lançar ou corrigir as horas aprovadas de cada projeto neste período">✔ apurar</button> `:''}<button class="btn rt-step" data-pc-dia-ym="${escA(c.id)}|${escA(x.ym)}" data-tip="Abre a 📆 previsão diária deste ciclo (horas por dia, projeto a projeto)">📆</button></td></tr>`; }).join('');
+      <td class="pc-fr-acs">${gestor?`<button class="btn rt-step" data-pc-apur="${escA(c.id)}|${escA(x.ym)}" data-tip="Lançar ou corrigir as horas aprovadas de cada projeto neste período">✔ apurar</button> `:''}<button class="btn rt-step" data-pc-grade="${escA(c.id)}||${escA(x.ym)}" data-tip="Abre a 🗓 grade deste ciclo (previsto × realizado, dia a dia, pessoa a pessoa)">🗓</button></td></tr>`; }).join('');
   const T=P.totFr||{};
-  return `<div class="mp-h3" style="margin-top:14px">🧾 Previsão e apuração por ciclo <span class="mp-dim">✔ apurado · ◐ apurado em parte + previsto do resto · sem marca = previsto · ⚠ ciclo fechado sem apuração · 📆 previsão diária</span></div>
+  return `<div class="mp-h3" style="margin-top:14px">🧾 Previsão e apuração por ciclo <span class="mp-dim">✔ apurado · ◐ apurado em parte + previsto do resto · sem marca = previsto · ⚠ ciclo fechado sem apuração · 🗓 grade (previsto × realizado dia a dia)</span></div>
     <div class="scroll-x"><table class="mp-tab-mini pc-fr-tab"><thead><tr><th>Ciclo</th><th>Período</th>${frs.map(f=>`<th class="num" data-tip="${escA(pcFrNome(f)+(f.ref?' · '+f.ref:''))}">${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrCurto(f))}</th>`).join('')}<th class="num">Horas</th><th class="num">Valor</th><th>Nota</th><th data-tip="Nota + ${pcPrazo(c)} dia(s) (prazo de recebimento do contrato)">Recebimento</th><th></th></tr></thead>
     <tbody>${rows}</tbody><tfoot><tr><td colspan="2"><b>Total</b></td>${frs.map(f=>`<td class="num"><b>${fmtHd((T[f.id]||{}).h||0)}</b></td>`).join('')}<td class="num"><b>${fmtHd(P.totalH)}</b></td><td class="num"><b>${fmtBRL(P.totalV)}</b></td><td colspan="3"></td></tr></tfoot></table></div>
     ${P.nSemApur?`<div class="aviso" style="margin-top:6px">⚠ <b>${P.nSemApur} período(s) já fechado(s) sem apuração</b> de algum projeto: a nota sairia pela previsão. ${gestor?'Importe a planilha de apontamentos aprovados do parceiro (📥) ou digite em ✔ apurar.':''}</div>`:''}`;
 }
-// ---- 📆 PREVISÃO DIÁRIA: a grade dia × projeto de UM ciclo ----
-// Linhas = os dias do ciclo (dias úteis; fins de semana e feriados ao pedir), colunas = os projetos, mais o total do dia.
-// Cada célula mostra o automático como placeholder e aceita o número digitado (0 também); o rodapé traz o total do
-// projeto no ciclo (= soma dos dias), o "calc." quando difere e a ✔ apuração, para a diferença previsão × apurado
-// ficar à vista — a apuração nunca é tocada aqui.
+// ---- 🗓 (2026-11-29) a grade diária por projeto saiu desta tela: o dia a dia (previsto × realizado, pessoa a pessoa) mora na vista 🗓 parctime.
+// Ficam só os auxiliares de rótulo de dia (a grade e outros módulos reusam).
 const PC_DIA_SEM=['dom','seg','ter','qua','qui','sex','sáb'];
 function pcDiaRot(dia){ const d=new Date(dia+'T12:00:00Z'); return `${PC_DIA_SEM[d.getUTCDay()]} ${dia.slice(8,10)}/${dia.slice(5,7)}`; }
 function pcDiaYm(c, hoje){ const st=estado.parcerias||{}; const ym=(st.diaYm||{})[c.id]; return /^\d{4}-\d{2}$/.test(ym||'')?ym:pcYmDaData(c,hoje); }
-function pcDiarioHTML(c, gestor, P, hoje){
-  const frs=(P.frentes&&P.frentes.length?P.frentes:pcFrentesEf(c)).filter(f=>f.id!==PC_SEM_FR); if(!frs.length) return '';
-  const ym=pcDiaYm(c,hoje); const per=pcPeriodo(c,ym); const yms=pcCiclosLista(c,hoje); if(!yms.includes(ym)) yms.push(ym); yms.sort();
-  const st=estado.parcerias||{}; const fds=!!((st.diaFds||{})[c.id]);
-  const dias=[]; let d=per.ini, g=0; while(d<=per.fim&&g++<400){ const util=ehUtil(d)&&!ehFeriado(d); if(util||fds||frs.some(f=>pcDiaMan(c,f.id,d)!=null)) dias.push({ d, util }); d=proxDia(d); }
-  const du=pcDiasUteis(per.ini,per.fim); const nu=(v)=>String(Math.round((Number(v)||0)*100)/100).replace('.',',');
-  const cel=(f, x)=>{ const man=pcDiaMan(c,f.id,x.d); const auto=Math.round(pcFrDiaAuto(c,f,x.d)*100)/100;
-    if(!gestor) return `<td class="num">${man!=null?`<b>${nu(man)}</b> <span class="pc-man-selo" data-tip="digitado — o automático dava ${escA(nu(auto))}h">✎</span>`:(auto?nu(auto):'<span class="muted">—</span>')}</td>`;
-    return `<td class="num"><input type="number" min="0" step="0.25" class="pc-dia-i${man!=null?' pc-man':''}" data-pc-dia="${escA(c.id)}|${escA(f.id)}|${x.d}" value="${man!=null?escA(nu(man).replace(',','.')):''}" placeholder="${escA(nu(auto))}" aria-label="${escA(pcFrNome(f)+' em '+dataBR(x.d))}" data-tip="${man!=null?'Digitado — apague para voltar ao automático ('+escA(nu(auto))+'h)':'Automático pelos trechos/estimativa: digite para prever outro número neste dia'}"></td>`; };
-  const rows=dias.map(x=>`<tr class="${x.util?'':'pc-dia-fds'}${x.d===hoje?' rm-destaque':''}"><td>${esc(pcDiaRot(x.d))}${x.util?'':' <span class="muted small" data-tip="fim de semana ou feriado — sem hora automática">○</span>'}</td>${frs.map(f=>cel(f,x)).join('')}<td class="num" data-pc-dia-rtot="${x.d}">${fmtHd(frs.reduce((s,f)=>s+pcFrDia(c,f,x.d),0))}</td></tr>`).join('');
-  const tot=(f)=>{ const h=pcFrPrevisto(c,f,per.ini,per.fim), a=pcFrPrevistoAuto(c,f,per.ini,per.fim); const n=pcDiasMan(c,f.id,per.ini,per.fim).length;
-    return `<td class="num" data-pc-dia-tot="${escA(f.id)}"><b>${fmtHd(h)}</b>${Math.abs(h-a)>0.004?`<span class="pc-prev-calc" data-tip="o automático dos trechos/estimativa">calc. ${fmtHd(a)}</span>`:''}${n?`<span class="muted small pc-dia-n"> ✎ ${n} dia(s)</span>`:''}</td>`; };
-  const apur=(f)=>{ const ap=pcApurDe(c,ym,f.id); if(!ap) return '<td class="num muted small">—</td>'; return `<td class="num small pc-fc-${ap.parcial?'parcial':'apur'}" data-tip="${escA((ap.fonte==='planilha'?'📥 planilha'+(ap.arq?' '+ap.arq:''):'✎ digitado')+(ap.parcial?' · parcial':'')+(ap.por?' · '+ap.por:''))}">${ap.parcial?'◐':'✔'} ${fmtHd(Number(ap.h)||0)}</td>`; };
-  const fill=(f)=>gestor?`<td class="num pc-dia-fill"><input type="number" min="0" step="0.25" data-pc-dia-fill-v="${escA(c.id)}|${escA(f.id)}" placeholder="h/dia" aria-label="Horas por dia útil para preencher ${escA(pcFrNome(f))}"><button class="btn rt-step" data-pc-dia-fill="${escA(c.id)}|${escA(f.id)}|${escA(ym)}" data-tip="Grava esse número em TODOS os dias úteis do ciclo para este projeto (depois ajuste os dias que fogem)">✎ dias úteis</button>${pcDiasMan(c,f.id,per.ini,per.fim).length?`<button class="btn rt-step" data-pc-dia-limpa="${escA(c.id)}|${escA(f.id)}|${escA(ym)}" data-tip="Apaga o que foi digitado neste ciclo — volta ao automático dos trechos">↺</button>`:''}</td>`:'<td></td>';
-  const temAp=frs.some(f=>pcApurDe(c,ym,f.id));
-  const idx=yms.indexOf(ym);
-  return `<div class="pc-dia" data-pc-dia-box="${escA(c.id)}"><div class="mp-h3" style="margin-top:14px">📆 Previsão diária por projeto <span class="mp-dim">as horas previstas em cada dia do ciclo, projeto a projeto — o total do projeto no ciclo é a soma dos dias</span></div>
-    <div class="pc-dia-h"><button class="btn rt-step" data-pc-dia-nav="${escA(c.id)}|${escA(yms[Math.max(0,idx-1)])}" ${idx<=0?'disabled':''} data-tip="Ciclo anterior">◀</button>
-      <select data-pc-dia-sel="${escA(c.id)}" aria-label="Ciclo de faturamento">${yms.map(y=>{ const Q=pcPeriodo(c,y); return `<option value="${y}" ${y===ym?'selected':''}>${esc(labelMesAbbr(y))} · ${dataBR(Q.ini)} → ${dataBR(Q.fim)}</option>`; }).join('')}</select>
-      <button class="btn rt-step" data-pc-dia-nav="${escA(c.id)}|${escA(yms[Math.min(yms.length-1,idx+1)])}" ${idx>=yms.length-1?'disabled':''} data-tip="Ciclo seguinte">▶</button>
-      <span class="muted small">${dataBR(per.ini)} → ${dataBR(per.fim)} · <b>${du}</b> dia(s) útil(eis) · nota ${dataBR(per.nota)}${per.ajustado?' ✎':''} · faturado a <b>🤝 ${esc(c.consultoria||'')}</b></span>
-      <label class="muted small pc-dia-fds-l"><input type="checkbox" data-pc-dia-fds="${escA(c.id)}" ${fds?'checked':''}> fins de semana e feriados</label></div>
-    <div class="scroll-x"><table class="mp-tab-mini pc-dia-tab"><thead><tr><th>Dia</th>${frs.map(f=>`<th class="num" data-tip="${escA(pcFrNome(f)+(f.ref?' · '+f.ref:'')+' · '+PC_FR_TIPOS[pcFrTipo(f)][1])}">${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrCurto(f))}</th>`).join('')}<th class="num">Total do dia</th></tr></thead>
-      <tbody>${rows}</tbody>
-      <tfoot><tr><td><b>Ciclo</b> <span class="muted small">(previsto)</span></td>${frs.map(tot).join('')}<td class="num" data-pc-dia-gtot="1"><b>${fmtHd(frs.reduce((s,f)=>s+pcFrPrevisto(c,f,per.ini,per.fim),0))}</b></td></tr>
-        <tr class="pc-dia-ap"><td>✔ Apurado <span class="muted small">(parceiro)</span></td>${frs.map(apur).join('')}<td></td></tr>
-        ${gestor?`<tr class="pc-dia-fr"><td class="muted small">preencher</td>${frs.map(fill).join('')}<td></td></tr>`:''}</tfoot></table></div>
-    <div class="muted small" style="margin-top:6px">Dia vazio = o automático dos trechos de 👥 Equipe (ou da estimativa do AMS), mostrado em cinza. ${gestor?'Digite por cima nos dias que fogem (4h num dia, 6h noutro; 0 também vale) ou use <b>✎ dias úteis</b> para preencher o ciclo inteiro e depois ajustar; apague o campo para voltar ao automático. ':''}É <b>previsão</b>: a <b>✔ apuração</b> (horas aprovadas no parceiro) fica na linha de baixo e ${temAp?'<b>é ela que vai para a nota neste ciclo</b>':'é ela que vai para a nota quando existe'}. O 📅 calendário define o início e o fim de cada ciclo.</div></div>`;
-}
-// Depois de digitar um dia: recalcula só os totais da grade (coluna do projeto, linha do dia e o geral) sem redesenhar
-// a tela — o redesenho completo espera o foco sair da tabela (pcAdiaRender, 16c), para o Tab de um dia ao outro não perder nada.
-function pcDiaAtualiza(c, ym){ const box=document.querySelector(`[data-pc-dia-box="${c.id}"]`); if(!box) return; const per=pcPeriodo(c,ym);
-  const frs=pcFrentes(c); let g=0;
-  frs.forEach(f=>{ const td=box.querySelector(`[data-pc-dia-tot="${f.id}"]`); if(!td) return; const h=pcFrPrevisto(c,f,per.ini,per.fim), a=pcFrPrevistoAuto(c,f,per.ini,per.fim); const n=pcDiasMan(c,f.id,per.ini,per.fim).length; g+=h;
-    td.innerHTML=`<b>${fmtHd(h)}</b>${Math.abs(h-a)>0.004?`<span class="pc-prev-calc">calc. ${fmtHd(a)}</span>`:''}${n?`<span class="muted small pc-dia-n"> ✎ ${n} dia(s)</span>`:''}`; });
-  const gt=box.querySelector('[data-pc-dia-gtot]'); if(gt) gt.innerHTML=`<b>${fmtHd(g)}</b>`;
-  box.querySelectorAll('[data-pc-dia-rtot]').forEach(td=>{ const d=td.getAttribute('data-pc-dia-rtot'); td.textContent=fmtHd(frs.reduce((s,f)=>s+pcFrDia(c,f,d),0)); });
-  box.querySelectorAll('input[data-pc-dia]').forEach(i=>{ const [,fid,d]=i.getAttribute('data-pc-dia').split('|'); i.classList.toggle('pc-man',pcDiaMan(c,fid,d)!=null); }); }
 // Modal ✔ apurar: as horas aprovadas de cada projeto num período (vazio = volta à previsão).
 function pcAbreApurar(c, ym){ const st=estado.parcerias=estado.parcerias||{}; st.apModal={ id:c.id, ym }; const P=pcPlanejamento(c); const x=P.periodos.find(q=>q.ym===ym)||{ ...pcPeriodo(c,ym), porFr:{} };
   const per=pcPeriodo(c,ym); const frs=(P.frentes&&P.frentes.length)?P.frentes:pcFrentesEf(c);
@@ -657,7 +880,7 @@ function pcAbreApurar(c, ym){ const st=estado.parcerias=estado.parcerias||{}; st
     <div class="scroll-x"><table class="mp-tab-mini pc-ap-tab"><thead><tr><th>Projeto</th><th class="num">Previsto</th><th>Apurado (h)</th><th>Origem</th></tr></thead><tbody>${frs.map(f=>{ const z=(x.porFr||{})[f.id]||pcFrPeriodo(c,f,x); const ap=pcApurDe(c,ym,f.id);
       return `<tr><td>${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrNome(f))}${f.ref?` <span class="muted small">${esc(f.ref)}</span>`:''}</td><td class="num">${fmtHd(z.prev)}</td>
         <td><input type="number" min="0" step="0.25" data-pc-apm="${escA(f.id)}" value="${ap&&!ap.parcial?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" data-ini="${ap&&!ap.parcial?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" placeholder="${escA(String(Math.round(z.h*100)/100))}" style="width:96px" aria-label="Horas apuradas de ${escA(pcFrNome(f))}"></td>
-        <td class="muted small">${ap?`${ap.fonte==='planilha'?'📥 planilha'+(ap.arq?' '+esc(ap.arq):''):'✎ digitado'}${ap.parcial?` · parcial${ap.desde?' desde '+dataBR(ap.desde):''}${ap.ate?' até '+dataBR(ap.ate):''} (${fmtHd(Number(ap.h)||0)})`:''}${ap.por?' · '+esc(ap.por):''}${ap.em?' · '+dataBR(ap.em):''} <button class="btn rt-step" type="button" data-pc-apm-limpa="${escA(f.id)}" data-tip="Apaga a apuração deste projeto no período — volta à previsão">↺ previsão</button>`:'—'}</td></tr>`; }).join('')}</tbody></table></div>
+        <td class="muted small">${ap?`${ap.fonte==='planilha'?'📥 planilha'+(ap.arq?' '+esc(ap.arq):''):ap.fonte==='timesheet'?'🗓 timesheet':'✎ digitado'}${ap.parcial?` · parcial${ap.desde?' desde '+dataBR(ap.desde):''}${ap.ate?' até '+dataBR(ap.ate):''} (${fmtHd(Number(ap.h)||0)})`:''}${ap.por?' · '+esc(ap.por):''}${ap.em?' · '+dataBR(ap.em):''} <button class="btn rt-step" type="button" data-pc-apm-limpa="${escA(f.id)}" data-tip="Apaga a apuração deste projeto no período — volta à previsão">↺ previsão</button>`:'—'}</td></tr>`; }).join('')}</tbody></table></div>
     <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn primario" data-pc-apm-ok="1">Salvar apuração</button><button class="btn" data-pc-apm-fechar="1">Cancelar</button></div>`); }
 // 👥 Equipe e alocação: os recursos do contrato, cada um com os seus trechos, e as horas por período de faturamento.
 function pcEquipeHTML(c, gestor, plan){
@@ -739,20 +962,96 @@ function pcEquipeHTML(c, gestor, plan){
     ${add}${caixas}${eq.length?'':`<div class="estado">Nenhum recurso no contrato ainda.${gestor?' Escolha alguém do time (ou digite o nome de um recurso a contratar) e clique em <b>＋ Adicionar recurso</b>.':''}</div>`}
     <div class="mp-h3" style="margin-top:14px">🧾 Previsão por período de faturamento</div>${grade}</div>`;
 }
-function pcLeForm(c){
-  const v=(id)=>{ const e=document.getElementById(id); return e?String(e.value).trim():''; };
-  c.consultoria=v('pc-f-consultoria').slice(0,120); c.modalidade=PC_MODAL[v('pc-f-modal')]?v('pc-f-modal'):'horas'; c.inicio=v('pc-f-inicio'); c.fim=v('pc-f-fim');
+// Lê o formulário do contrato para `c` e DIZ o que falta: devolve { erro:{msg,id}|null, parceiro, conta }. Nada é criado aqui — o parceiro
+// e a conta NOVOS só nascem em pcAplicaEntidades, depois de todas as validações, na mesma salvaCfg() do contrato.
+// `antes` = o contrato como estava (edição): campo obrigatório que o contrato antigo nunca teve não bloqueia o salvar (a tela só avisa).
+function pcLeForm(c, antes, novo){
+  const el=(id)=>document.getElementById(id); const v=(id)=>{ const e=el(id); return e?String(e.value).trim():''; };
+  const R={ erro:null, parceiro:null, conta:null }; const falha=(msg,id)=>{ R.erro={ msg, id }; return R; }; const A=antes||{};
+  // ① parceiro e vigência
+  const ps=v('pc-f-parceiro');
+  if(!ps) return falha('Escolha o parceiro — ou cadastre um novo em "＋ Novo parceiro…".','pc-f-parceiro');
+  if(ps==='__novo'){ const nome=pcTxt(v('pc-f-np-nome'),120); if(!nome) return falha('Informe o nome do novo parceiro.','pc-f-np-nome');
+    const ja=pcParceiros().find(p=>pcNomeNorm(p.nome)===pcNomeNorm(nome));
+    R.parceiro=ja?{ id:ja.id, nome:ja.nome }:{ novo:true, nome, doc:v('pc-f-np-doc'), contato:v('pc-f-np-contato'), email:v('pc-f-np-email') }; }
+  else { const pa=pcParceiros().find(p=>p.id===ps); if(!pa) return falha('Esse parceiro não existe mais — escolha outro.','pc-f-parceiro'); R.parceiro={ id:pa.id, nome:pa.nome }; }
+  c.modalidade=PC_MODAL[v('pc-f-modal')]?v('pc-f-modal'):'horas'; c.inicio=v('pc-f-inicio');
+  if(!pcData(c.inicio)) return falha('Informe o início da vigência.','pc-f-inicio');
+  const sf=!!(el('pc-f-semfim')&&el('pc-f-semfim').checked); c.semFim=sf; c.fim=sf?'':v('pc-f-fim');
+  if(!sf){ const antigoSemFim=!novo&&!pcData(A.fim)&&!A.semFim;
+    if(!c.fim&&!antigoSemFim) return falha('Informe o fim da vigência — ou marque "prazo indeterminado".','pc-f-fim');
+    if(c.fim&&!pcData(c.fim)) return falha('Data de fim inválida.','pc-f-fim');
+    if(c.fim&&c.fim<c.inicio) return falha('O fim da vigência precisa ser depois do início.','pc-f-fim'); }
   c.valorHora=Math.max(0,Number(v('pc-f-vh'))||0); c.avisoDias=Math.max(0,Math.round(Number(v('pc-f-aviso'))||0));
-  c.fatFecha=Math.max(1,Math.min(31,Math.round(Number(v('pc-f-fecha'))||31))); c.fatDia=Math.max(0,Math.min(31,Math.round(Number(v('pc-f-nota'))||0)));
-  const pz=v('pc-f-prazo'); c.prazoReceb=pz===''?30:Math.max(0,Math.min(365,Math.round(Number(pz)||0)));
+  // ② faturamento e pagamento
+  const fe=v('pc-f-fecha'); const fn=Math.round(Number(fe));
+  if(fe===''||!isFinite(fn)||fn<1||fn>31) return falha('Informe o fechamento mensal: o dia do mês em que o período fecha (1 a 31; 31 = mês civil).','pc-f-fecha');
+  c.fatFecha=fn; const nt=v('pc-f-nota'); const nn=nt===''?0:Math.round(Number(nt));
+  if(!isFinite(nn)||nn<0||nn>31) return falha('O dia da nota vai de 1 a 31 (vazio = no fechamento).','pc-f-nota'); c.fatDia=nn;
+  const pz=v('pc-f-prazo'); const pn=Math.round(Number(pz));
+  if(pz===''||!isFinite(pn)||pn<0||pn>365) return falha('Informe o prazo de pagamento: dias corridos depois da nota (0 a 365).','pc-f-prazo'); c.prazoReceb=pn;
+  const cs=v('pc-f-conta-id'); const antigoSemConta=!novo&&!pcContaDe(A)&&!String(A.conta||'').trim();
+  if(!cs){ if(!antigoSemConta) return falha('Escolha a conta bancária de recebimento — ou cadastre uma em "＋ Nova conta…".','pc-f-conta-id'); }
+  else if(cs==='__nova'){ const ap=pcTxt(v('pc-f-nc-apelido'),80); if(!ap) return falha('Dê um apelido à nova conta (ex.: Itaú PJ).','pc-f-nc-apelido');
+    const ja=pcContasBanco().find(b=>pcNomeNorm(b.apelido)===pcNomeNorm(ap));
+    R.conta=ja?{ id:ja.id, apelido:ja.apelido }:{ novo:true, apelido:ap, banco:v('pc-f-nc-banco'), ag:v('pc-f-nc-ag'), cc:v('pc-f-nc-cc'), pix:v('pc-f-nc-pix'), titular:v('pc-f-nc-titular'), uso:'receber' }; }
+  else { const b=pcContasBanco().find(x=>x.id===cs); if(!b) return falha('Essa conta não existe mais — escolha outra.','pc-f-conta-id'); R.conta={ id:b.id, apelido:b.apelido }; }
   c.retPct=Math.max(0,Math.min(60,Math.round((Number(v('pc-f-ret').replace(',','.'))||0)*100)/100));
-  c.conta=v('pc-f-conta').slice(0,120); c.contato=v('pc-f-contato').slice(0,120); c.obs=v('pc-f-obs').slice(0,300);
-  const pasta=v('pc-f-pasta'); if(pasta&&!pcUrl(pasta)) return 'A pasta do contrato precisa ser um endereço http(s) — copie o link da pasta no SharePoint.';
+  c.contato=v('pc-f-contato').slice(0,120); c.obs=v('pc-f-obs').slice(0,300);
+  const pasta=v('pc-f-pasta'); if(pasta&&!pcUrl(pasta)) return falha('A pasta do contrato precisa ser um endereço http(s) — copie o link da pasta no SharePoint.','pc-f-pasta');
   c.pasta=pcUrl(pasta); if(!c.ajustes||typeof c.ajustes!=='object') c.ajustes={};
-  if(!c.consultoria) return 'Informe o nome da consultoria parceira.'; if(!pcData(c.inicio)) return 'Informe o início da validade.';
-  if(c.fim&&!pcData(c.fim)) return 'Data de fim inválida.'; if(c.fim&&c.fim<c.inicio) return 'O fim da validade precisa ser depois do início.';
-  return '';
+  return R;
 }
+// Depois de TODAS as validações: cria o parceiro/conta novos (id determinístico pelo nome — duas sessões que cadastram o mesmo nome ao
+// mesmo tempo chegam ao MESMO id e a mescla da config não duplica) e liga o contrato a eles (c.consultoria/c.conta seguem como espelho).
+function pcAplicaEntidades(c, R){ const info=[];
+  if(R.parceiro){ let p=null;
+    if(R.parceiro.novo){ p=pcParceiroSalva({ id:'pa_'+pcHash8(pcNomeNorm(R.parceiro.nome)), nome:R.parceiro.nome, doc:R.parceiro.doc, contato:R.parceiro.contato, email:R.parceiro.email }); if(p) info.push(`parceiro novo ${p.cod} ${p.nome}`); }
+    else p=pcParceiros().find(x=>x.id===R.parceiro.id);
+    if(p){ c.parceiroId=p.id; c.consultoria=p.nome; } }
+  if(R.conta){ let b=null;
+    if(R.conta.novo){ b=pcContaSalva({ id:'cb_'+pcHash8(pcNomeNorm(R.conta.apelido)), apelido:R.conta.apelido, banco:R.conta.banco, ag:R.conta.ag, cc:R.conta.cc, pix:R.conta.pix, titular:R.conta.titular, uso:R.conta.uso }); if(b) info.push(`conta nova ${b.apelido}`); }
+    else b=pcContasBanco().find(x=>x.id===R.conta.id);
+    if(b){ c.contaId=b.id; c.conta=b.apelido; } }
+  return info; }
+// A mensagem do campo no #pc-f-fb + o campo marcado (aria-invalid) e com o foco — dentro do <details> fechado, ele abre.
+function pcFormErro(e){ const fb=document.getElementById('pc-f-fb'); document.querySelectorAll('.pc-form .pc-f-err').forEach(x=>{ x.classList.remove('pc-f-err'); x.removeAttribute('aria-invalid'); });
+  if(fb){ fb.hidden=false; fb.className='ap-fb err'; fb.textContent=e.msg; }
+  const f=document.getElementById(e.id); if(!f) return; f.classList.add('pc-f-err'); f.setAttribute('aria-invalid','true');
+  const d=f.closest('details'); if(d) d.open=true; try{ f.focus({preventScroll:true}); f.scrollIntoView({block:'center',behavior:'smooth'}); }catch(x){} }
+
+// Abre uma gaveta do cartão (uma por vez). 'proj' (③ Projetos e equipe) lê o catálogo de projetos e, para quem edita, o do Odoo.
+function pcAbreGaveta(st, id, qual, alterna){
+  if(qual==='proj'){ if(typeof garanteProjetos==='function') garanteProjetos().then(()=>{ if(estado.vista==='parcerias') renderParcerias(); }).catch(()=>{}); if(pcPodeEditar()&&typeof pcCat==='function'&&!pcCat()&&typeof pcCatCarrega==='function') pcCatCarrega(false); }
+  st.aba=(alterna&&st.aba&&st.aba.id===id&&st.aba.qual===qual)?null:{ id, qual }; }
+// O que está digitado nas fichas de parceiro/conta e no formulário de alocação fica em estado (volta depois de qualquer redesenho).
+function pcEspelha(t){ if(!t||!t.id) return; const st=estado.parcerias; if(!st) return;
+  if(/^pc-e-/.test(t.id)&&st.ent){ st.ent.campos=st.ent.campos||{}; st.ent.campos[t.id]=String(t.value); }
+  else if(/^pc-al-/.test(t.id)&&st.alocForm){ st.alocForm.campos=st.alocForm.campos||{}; st.alocForm.campos[t.id]=String(t.value); } }
+// ＋ Alocar → valida, aloca (recurso + trecho com fr) e fecha o formulário.
+function pcAlocaOk(st, kk){ const [id,fid]=String(kk).split('|'); const c=pcDe(id); const f=c&&pcFrente(c,fid); if(!f) return;
+  const v=(i)=>{ const e=document.getElementById(i); return e?String(e.value).trim():''; };
+  const fb=(m,campo)=>{ const b=document.getElementById('pc-al-fb'); if(b){ b.hidden=false; b.className='ap-fb err'; b.textContent=m; } const x=document.getElementById(campo); if(x) try{ x.focus(); }catch(e){} };
+  const a=v('pc-al-a'), nome=v('pc-al-nome'); const pessoas=(typeof pessoasUnidas==='function')?pessoasUnidas():{};
+  if(!a&&!nome) return fb('Escolha a pessoa do time — ou digite o nome do recurso.','pc-al-a');
+  const de=v('pc-al-de'), ate=v('pc-al-ate'); if(!pcData(de)) return fb('Informe o início da alocação.','pc-al-de'); if(!pcData(ate)||ate<de) return fb('O fim da alocação precisa ser depois do início.','pc-al-ate');
+  const hRaw=v('pc-al-h').replace(',','.'); const h=hRaw===''?0:Number(hRaw); if(!isFinite(h)||h<0||h>24) return fb('Horas por dia: um número de 0 a 24.','pc-al-h');
+  const quem={ a, nome:a?(((pessoas[a]||{}).nome)||a):nome };
+  const ja=pcEquipeR(c).find(p=>a?p.a===a:(!p.a&&pcNomeNorm(p.nome)===pcNomeNorm(nome)));
+  if(ja&&(ja.regras||[]).some(r=>r&&pcRegraFr(c,r)===fid)) return fb(`${quem.nome} já está alocado(a) neste projeto — ajuste as datas e as horas na linha dele(a).`,'pc-al-a');
+  const x=pcAlocaNoProjeto(c,quem,fid,{ de, ate, h }); pcLog(c,'equipe',`${quem.nome} alocado(a) em ${pcFrNome(f)} · ${pcRegraRot(x.regra)}`);
+  st.alocForm=null; salvaCfg(); toast(`${quem.nome} alocado(a) em ${pcFrNome(f)}.`,'ok'); renderParcerias(); }
+// Ficha de parceiro/conta (🏢): valida, grava pelos setters do modelo (renomear regrava o espelho dos contratos) e UMA salvaCfg().
+function pcEntSalva(st){ const E=st.ent; if(!E) return; const v=(id)=>{ const e=document.getElementById(id); return e?String(e.value).trim():''; };
+  const fb=(m,id)=>{ const b=document.getElementById('pc-e-fb'); if(b){ b.hidden=false; b.className='ap-fb err'; b.textContent=m; } const x=document.getElementById(id); if(x) try{ x.focus(); }catch(e){} };
+  if(E.tipo==='pa'){ const nome=pcTxt(v('pc-e-nome'),120); if(!nome) return fb('Informe o nome do parceiro.','pc-e-nome');
+    const dup=pcParceiros().find(p=>p.id!==E.id&&pcNomeNorm(p.nome)===pcNomeNorm(nome)); if(dup) return fb(`Já existe o parceiro "${dup.nome}" (${dup.cod}).`,'pc-e-nome');
+    const novo=!E.id; const p=pcParceiroSalva({ id:E.id||('pa_'+pcHash8(pcNomeNorm(nome))), nome, doc:v('pc-e-doc'), contato:v('pc-e-contato'), email:v('pc-e-email'), obs:v('pc-e-obs') });
+    st.ent=null; salvaCfg(); toast(novo?`Parceiro ${p.cod} cadastrado.`:'Parceiro atualizado.','ok'); renderParcerias(); return; }
+  const ap=pcTxt(v('pc-e-apelido'),80); if(!ap) return fb('Dê um apelido à conta.','pc-e-apelido');
+  const dup=pcContasBanco().find(b=>b.id!==E.id&&pcNomeNorm(b.apelido)===pcNomeNorm(ap)); if(dup) return fb(`Já existe a conta "${dup.apelido}".`,'pc-e-apelido');
+  const novo=!E.id; pcContaSalva({ id:E.id||('cb_'+pcHash8(pcNomeNorm(ap))), apelido:ap, banco:v('pc-e-banco'), ag:v('pc-e-ag'), cc:v('pc-e-cc'), pix:v('pc-e-pix'), titular:v('pc-e-titular'), uso:v('pc-e-uso') });
+  st.ent=null; salvaCfg(); toast(novo?'Conta cadastrada.':'Conta atualizada.','ok'); renderParcerias(); }
 
 // ---- listeners delegados desta tela ----
 document.getElementById('conteudo').addEventListener('click',(e)=>{
@@ -762,26 +1061,51 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   // 🗂 gavetas do cartão (uma por vez): 👥 equipe · 🧾 faturamentos (16c) · 📅 calendário · 📄 documentos
   const gav=['data-pc-proj','data-pc-eq','data-pc-fat','data-pc-cal','data-pc-docs'].find(k=>t.hasAttribute(k));
   if(gav){ const id=t.getAttribute(gav); const qual=gav==='data-pc-proj'?'proj':gav==='data-pc-eq'?'equipe':gav==='data-pc-fat'?'fat':gav==='data-pc-cal'?'cal':'docs';
-    if(qual==='proj'){ if(typeof garanteProjetos==='function') garanteProjetos().then(()=>{ if(estado.vista==='parcerias') renderParcerias(); }).catch(()=>{}); if(pcPodeEditar()&&typeof pcCat==='function'&&!pcCat()&&typeof pcCatCarrega==='function') pcCatCarrega(false); }
-    st.aba=(st.aba&&st.aba.id===id&&st.aba.qual===qual)?null:{ id, qual }; renderParcerias(); return; }
-  // 📆 previsão diária: escolher o ciclo (◀ ▶, o 📆 da grade por ciclo ou do 📅) — abre a gaveta 🗂 nesse ciclo (todo mundo vê)
-  if(t.hasAttribute('data-pc-dia-nav')||t.hasAttribute('data-pc-dia-ym')){ const [id,ym]=(t.getAttribute('data-pc-dia-nav')||t.getAttribute('data-pc-dia-ym')).split('|'); const c=pcDe(id); if(!c||!/^\d{4}-\d{2}$/.test(ym)) return;
-    st.diaYm=st.diaYm||{}; st.diaYm[c.id]=ym; st.aba={ id:c.id, qual:'proj' }; renderParcerias();
-    const box=document.querySelector(`[data-pc-dia-box="${c.id}"]`); if(box&&t.hasAttribute('data-pc-dia-ym')) setTimeout(()=>{ try{ box.scrollIntoView({behavior:'smooth',block:'start'}); }catch(e){} },40); return; }
+    pcAbreGaveta(st,id,qual,true); renderParcerias(); return; }
+  // 🗓 abrir a grade (contrato · projeto · ciclo) e 🗂 abrir o cartão do contrato já em ③ Projetos e equipe — todo mundo
+  if(t.hasAttribute('data-pc-grade')){ const [cid,fid,ym]=t.getAttribute('data-pc-grade').split('|'); if(cid) pcAbreGrade(cid,fid||'',ym||''); return; }
+  if(t.hasAttribute('data-pc-abre')){ const id=t.getAttribute('data-pc-abre'); pcAbreGaveta(st,id,'proj',false); st.destaque=id; renderParcerias(); return; }
+  if(t.hasAttribute('data-pc-tr-exp')){ const k=t.getAttribute('data-pc-tr-exp'); st.trExp=st.trExp||{}; st.trExp[k]=!st.trExp[k]; renderParcerias(); return; }
   if(!gestor) return;
-  // 📆 preencher os dias úteis do ciclo com um número · ↺ apagar o digitado do ciclo (um projeto)
-  if(t.hasAttribute('data-pc-dia-fill')){ const [id,fid,ym]=t.getAttribute('data-pc-dia-fill').split('|'); const c=pcDe(id); const f=c&&pcFrente(c,fid); if(!f) return;
-    const inp=document.querySelector(`input[data-pc-dia-fill-v="${c.id}|${fid}"]`); const bruto=String((inp&&inp.value)||'').trim();
-    if(!bruto||pcPrevNum(bruto)==null){ toast('Digite as horas por dia útil (ex.: 4) ao lado do botão.','warn'); if(inp) try{ inp.focus(); }catch(e){} return; }
-    const per=pcPeriodo(c,ym); const n=pcDiaPreenche(c,fid,per.ini,per.fim,bruto); if(!n) return;
-    pcLog(c,'previsão diária',`${pcFrNome(f)} · ${labelMesAbbr(ym)}: ${fmtHd(pcPrevNum(bruto))} em ${n} dia(s) útil(eis)`); salvaCfg(); renderParcerias(); return; }
-  if(t.hasAttribute('data-pc-dia-limpa')){ const [id,fid,ym]=t.getAttribute('data-pc-dia-limpa').split('|'); const c=pcDe(id); const f=c&&pcFrente(c,fid); if(!f) return;
-    const per=pcPeriodo(c,ym); const n=pcDiaLimpa(c,fid,per.ini,per.fim); if(!n) return;
-    pcLog(c,'previsão diária',`${pcFrNome(f)} · ${labelMesAbbr(ym)}: ${n} dia(s) de volta ao automático`); salvaCfg(); renderParcerias(); return; }
+  // 🔗 vincular / trocar o projeto do Jira (o seletor de projetos do app, com busca)
+  if(t.hasAttribute('data-pc-fr-vinc')){ const id=t.getAttribute('data-pc-fr-vinc'); const c0=pcDe(id); if(!c0) return;
+    abreEscolheProjeto({ titulo:'🔗 Vincular projeto do Jira', sub:'ao contrato '+pcCod(c0), aoEscolher:(key)=>{ const c=pcDe(id); if(!c) return;
+      const cat=(typeof tkbProjetos==='function')?tkbProjetos().find(p=>p.k===key):null; const f=pcNovaFrente(cat?cat.nome:key,'aloc'); f.proj=key; pcFrentesW(c).push(f);
+      pcLog(c,'projeto',`projeto do Jira vinculado: ${key}${cat?' · '+cat.nome:''}`); salvaCfg(); st.aba={ id:c.id, qual:'proj' }; st.destaque=c.id; renderParcerias();
+      setTimeout(()=>{ const b=document.querySelector(`[data-pc-fr-box="${f.id}"]`); if(b) try{ b.scrollIntoView({block:'center',behavior:'smooth'}); }catch(e){} },90); } }); return; }
+  if(t.hasAttribute('data-pc-fr-jira')){ const [id,fid]=t.getAttribute('data-pc-fr-jira').split('|'); const c0=pcDe(id); const f0=c0&&pcFrente(c0,fid); if(!f0) return;
+    abreEscolheProjeto({ titulo:'🔗 Projeto do Jira de '+pcFrNome(f0), sub:'contrato '+pcCod(c0), aoEscolher:(key)=>{ const c=pcDe(id); const f=c&&pcFrente(c,fid); if(!f) return;
+      const cat=(typeof tkbProjetos==='function')?tkbProjetos().find(p=>p.k===key):null; f.proj=key; if(!String(f.nome||'').trim()) f.nome=String(cat?cat.nome:key).slice(0,90);
+      pcLog(c,'projeto',`${pcFrNome(f)}: projeto do Jira → ${key}`); salvaCfg(); renderParcerias(); } }); return; }
+  // 👥 ＋ Alocar profissional DENTRO do projeto (o recurso e o trecho {fr} nascem juntos — pcAlocaNoProjeto)
+  if(t.hasAttribute('data-pc-al-novo')){ const [id,fid]=t.getAttribute('data-pc-al-novo').split('|'); st.alocForm={ cid:id, fid, campos:{} }; st.aba={ id, qual:'proj' }; renderParcerias(); setTimeout(()=>{ const x=document.getElementById('pc-al-a'); if(x) try{ x.focus({preventScroll:true}); }catch(e){} },30); return; }
+  if(t.hasAttribute('data-pc-al-cancela')){ st.alocForm=null; renderParcerias(); return; }
+  if(t.hasAttribute('data-pc-al-ok')){ pcAlocaOk(st, t.getAttribute('data-pc-al-ok')); return; }
+  if(t.hasAttribute('data-pc-al-rm')){ const [id,pid,fid]=t.getAttribute('data-pc-al-rm').split('|'); const c=pcDe(id); const f=c&&pcFrente(c,fid); const p=c&&pcEquipe(c).find(x=>x.id===pid); if(!p||!f) return;
+    if(!confirm(`Tirar ${pcNomeRec(p)} do projeto "${pcFrNome(f)}"? Os trechos dele(a) neste projeto serão apagados.`)) return;
+    p.regras=pcRegras(p).filter(r=>pcRegraFr(c,r)!==fid); if(p.dias&&p.dias[fid]){ delete p.dias[fid]; if(!Object.keys(p.dias).length) delete p.dias; }
+    if(!pcRegras(p).length&&!(p.dias&&Object.keys(p.dias).length)) c.equipe=pcEquipe(c).filter(x=>x.id!==pid);
+    pcLog(c,'equipe',`${pcNomeRec(p)} saiu do projeto ${pcFrNome(f)}`); salvaCfg(); renderParcerias(); return; }
+  if(t.hasAttribute('data-pc-rg-addfr')){ const [id,pid,fid]=t.getAttribute('data-pc-rg-addfr').split('|'); const c=pcDe(id); const p=c&&pcEquipe(c).find(x=>x.id===pid); if(!p) return;
+    const r=pcNovaRegra(c); r.fr=fid; const trs=pcRegras(p).filter(x=>pcRegraFr(c,x)===fid); const ult=trs[trs.length-1];
+    if(ult&&pcData(ult.ate)){ r.de=proxDia(ult.ate); if(r.ate<r.de) r.ate=pcData(c.fim)?c.fim:pcUltimoDia(pcYmSoma(r.de.slice(0,7),2)); } if(r.ate<r.de) r.ate=r.de;
+    pcRegras(p).push(r); pcLog(c,'equipe',`${pcNomeRec(p)} · trecho novo ${pcRegraRot(r)}`); salvaCfg(); st.trExp=st.trExp||{}; st.trExp[pid+'|'+fid]=true; renderParcerias(); return; }
+  // 🏢 parceiros e contas bancárias (cadastros)
+  if(t.hasAttribute('data-pc-pa-novo')||t.hasAttribute('data-pc-pa-edit')){ st.ent={ tipo:'pa', id:t.getAttribute('data-pc-pa-edit')||'', campos:{} }; st.entAberto=true; renderParcerias(); setTimeout(()=>{ const x=document.getElementById('pc-e-nome'); if(x) try{ x.focus({preventScroll:true}); }catch(e){} },30); return; }
+  if(t.hasAttribute('data-pc-cb-novo')||t.hasAttribute('data-pc-cb-edit')){ st.ent={ tipo:'cb', id:t.getAttribute('data-pc-cb-edit')||'', campos:{} }; st.entAberto=true; renderParcerias(); setTimeout(()=>{ const x=document.getElementById('pc-e-apelido'); if(x) try{ x.focus({preventScroll:true}); }catch(e){} },30); return; }
+  if(t.id==='pc-e-cancelar'){ st.ent=null; renderParcerias(); return; }
+  if(t.id==='pc-e-salvar'){ pcEntSalva(st); return; }
+  if(t.hasAttribute('data-pc-pa-del')){ const id=t.getAttribute('data-pc-pa-del'); const p=pcParceiros().find(x=>x.id===id); if(!p) return;
+    const usos=pcListaR().filter(c=>{ const x=pcParceiroDe(c); return x&&x.id===id; }).length;
+    if(usos){ const r=pcParceiroRemove(id); toast(`Não dá para excluir "${p.nome}": ${r.motivo}. Mude ou remova esses contratos primeiro.`,'warn'); return; }
+    if(!confirm(`Excluir o parceiro "${p.nome}"?`)) return; const r=pcParceiroRemove(id); if(!r.ok){ toast(r.motivo,'warn'); return; } salvaCfg(); toast('Parceiro excluído.','ok'); renderParcerias(); return; }
+  if(t.hasAttribute('data-pc-cb-del')){ const id=t.getAttribute('data-pc-cb-del'); const b=pcContasBanco().find(x=>x.id===id); if(!b) return;
+    const usos=pcListaR().filter(c=>{ const x=pcContaDe(c); return x&&x.id===id; }).length;
+    if(usos){ const r=pcContaRemove(id); toast(`Não dá para excluir "${b.apelido}": ${r.motivo}. Mude ou remova esses contratos primeiro.`,'warn'); return; }
+    if(!confirm(`Excluir a conta "${b.apelido}"?`)) return; const r=pcContaRemove(id); if(!r.ok){ toast(r.motivo,'warn'); return; } salvaCfg(); toast('Conta excluída.','ok'); renderParcerias(); return; }
   // 🗂 projetos do contrato (frentes)
   if(t.hasAttribute('data-pc-fr-add')){ const [id,tipo]=t.getAttribute('data-pc-fr-add').split('|'); const c=pcDe(id); if(!c) return;
     const f=pcNovaFrente('', tipo); if(tipo==='ams'){ f.nome='Atendimento AMS'; f.de=pcInicioPeriodoAtual(c); } pcFrentesW(c).push(f); pcLog(c,'projeto',`projeto novo (${PC_FR_TIPOS[f.tipo][1]})`); salvaCfg();
-    st.frCad=st.frCad||{}; st.frCad[c.id]=true;
     st.aba={ id:c.id, qual:'proj' }; renderParcerias(); const inp=document.querySelector(`[data-pc-fr="${c.id}|${f.id}|nome"]`); if(inp){ try{ inp.focus(); inp.select(); }catch(e2){} } return; }
   if(t.hasAttribute('data-pc-fr-rm')){ const [id,fid]=t.getAttribute('data-pc-fr-rm').split('|'); const c=pcDe(id); if(!c) return; const f=pcFrente(c,fid); if(!f) return;
     const nTr=pcEquipe(c).reduce((s,p)=>s+pcRegras(p).filter(r=>r.fr===fid).length,0); const nAp=Object.keys(pcApur(c)).filter(ym=>pcApurDe(c,ym,fid)).length;
@@ -826,20 +1150,24 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   // O formulário nasce acima da lista: rola até ELE (subir para o topo deixava o formulário abaixo da dobra — parecia
   // que o "editar" não fazia nada).
   const vaiProForm=()=>{ const f=document.querySelector('.pc-form'); if(f) try{ f.scrollIntoView({behavior:'smooth',block:'start'}); }catch(e){} };
-  if(t.hasAttribute('data-pc-novo')){ st.novo=true; st.editId=null; st.rasc=pcNovo(); st.destaque=''; renderParcerias(); vaiProForm(); return; }
+  if(t.hasAttribute('data-pc-novo')){ st.novo=true; st.editId=null; st.rasc=pcNovoRasc(); st.destaque=''; renderParcerias(); vaiProForm(); return; }
+  if(t.hasAttribute('data-pc-novo-parc')){ st.novo=true; st.editId=null; st.destaque=''; st.rasc=pcNovoRasc(); st.rasc._form={ 'pc-f-parceiro':t.getAttribute('data-pc-novo-parc') }; renderParcerias(); vaiProForm(); return; }
   if(t.hasAttribute('data-pc-edit')){ st.editId=t.getAttribute('data-pc-edit'); st.novo=false; st.rasc=null; st.destaque=''; renderParcerias(); vaiProForm(); return; }
   if(t.hasAttribute('data-pc-dup')){ const c=pcDe(t.getAttribute('data-pc-dup')); if(!c) return;
     st.novo=true; st.editId=null; st.destaque=''; st.rasc=pcCopia(c); renderParcerias(); vaiProForm();
-    try{ const i=document.getElementById('pc-f-consultoria'); if(i){ i.focus({preventScroll:true}); i.select(); } }catch(x){} return; }
+    try{ const i=document.getElementById('pc-f-parceiro'); if(i) i.focus({preventScroll:true}); }catch(x){} return; }
   if(t.id==='pc-f-cancelar'){ st.novo=false; st.editId=null; st.rasc=null; renderParcerias(); return; }
-  if(t.id==='pc-f-salvar'){ const fb=document.getElementById('pc-f-fb'); const diz=(m)=>{ if(fb){ fb.hidden=false; fb.className='ap-fb err'; fb.textContent=m; } };
-    if(st.editId){ const c=pcDe(st.editId); if(!c) return; const antes=JSON.parse(JSON.stringify(c)); const erro=pcLeForm(c); if(erro){ Object.assign(c,antes); diz(erro); return; }
-      const dif=pcDiff(antes,c); pcLog(c,'editou',dif.length?dif.join('; '):'salvo sem mudanças'); st.editId=null; st.rasc=null; salvaCfg(); toast('Contrato atualizado.','ok'); renderParcerias(); return; }
-    const c=st.rasc||pcNovo(); const erro=pcLeForm(c); if(erro){ diz(erro); return; }
-    const dup=c._dupDe; delete c._dupDe; if(dup) c.copiaDe=dup.cod||dup.id;
+  if(t.id==='pc-f-salvar'){
+    if(st.editId){ const c=pcDe(st.editId); if(!c) return; const antes=JSON.parse(JSON.stringify(c)); const R=pcLeForm(c,antes,false);
+      if(R.erro){ Object.keys(c).forEach(k=>{ delete c[k]; }); Object.assign(c,antes); pcFormErro(R.erro); return; }
+      const info=pcAplicaEntidades(c,R); const dif=pcDiff(antes,c); pcLog(c,'editou',(dif.length?dif.join('; '):'salvo sem mudanças')+(info.length?' · '+info.join(' · '):'')); st.editId=null; st.rasc=null; salvaCfg(); toast('Contrato atualizado.','ok'); renderParcerias(); return; }
+    const c=st.rasc||pcNovoRasc(); const R=pcLeForm(c,null,true); if(R.erro){ pcFormErro(R.erro); return; }
+    const dup=c._dupDe; delete c._dupDe; delete c._form; if(dup) c.copiaDe=dup.cod||dup.id;
+    const info=pcAplicaEntidades(c,R);
     c.cod=ctProxCod(pcLista(),'PC','pcSeq'); c.criadoEm=hojeSP(); c.criadoPor=pcQuem().nome;
-    pcLog(c,'criou',`${dup?`duplicado de ${dup.cod||dup.nome} · `:''}${PC_MODAL[pcModal(c)][1]} · ${dataBR(c.inicio)} → ${c.fim?dataBR(c.fim):'sem fim'} · ${fmtBRL(c.valorHora)}/h · fecha dia ${c.fatFecha}`);
-    pcLista().push(c); st.novo=false; st.rasc=null; salvaCfg(); toast(`Contrato ${c.cod} cadastrado. Ligue os planos de horas abertas a ele na 💹 Rentabilidade.`,'ok'); renderParcerias(); return; }
+    pcLog(c,'criou',`${dup?`duplicado de ${dup.cod||dup.nome} · `:''}${PC_MODAL[pcModal(c)][1]} · ${dataBR(c.inicio)} → ${c.fim?dataBR(c.fim):'prazo indeterminado'} · ${fmtBRL(c.valorHora)}/h · fecha dia ${c.fatFecha}${info.length?' · '+info.join(' · '):''}`);
+    pcLista().push(c); st.novo=false; st.rasc=null; st.aba={ id:c.id, qual:'proj' }; st.destaque=c.id; salvaCfg();
+    toast(`Contrato ${c.cod} cadastrado. Agora vincule os projetos e aloque os profissionais (③ Projetos e equipe).`,'ok'); renderParcerias(); return; }
   if(t.hasAttribute('data-pc-del')){ const c=pcDe(t.getAttribute('data-pc-del')); if(!c) return;
     if(typeof pcRemoveContrato==='function'){ pcRemoveContrato(c); return; }   // 16c: cancela a ordem no Odoo antes
     const n=pcPlanosDe(c.id).length; if(!confirm(`Remover o contrato "${c.consultoria}"?${n?` ${n} plano(s) da Rentabilidade apontam para ele e perderão o vínculo.`:''}`)) return;
@@ -863,15 +1191,6 @@ document.getElementById('conteudo').addEventListener('change',(e)=>{
     const antes=JSON.stringify(c.ajustes||{}); const erro=pcCicloAjusta(c,ym,campo,val);
     if(erro){ toast(erro,'warn'); renderParcerias(); return; } if(JSON.stringify(c.ajustes||{})===antes){ renderParcerias(); return; }
     pcLog(c,'ciclo',`${labelMesAbbr(ym)}: ${campo==='ini'?`início → ${dataBR(val)} (fim de ${labelMesAbbr(pcYmSoma(ym,-1))} → ${dataBR(pcMaisDias(val,-1))})`:campo==='fecha'?'fim → '+dataBR(val):'nota → '+dataBR(val)}`); salvaCfg(); renderParcerias(); return; }
-  // 📆 previsão diária: um dia de um projeto (vazio = volta ao automático); o ciclo escolhido; fins de semana à vista
-  if(t.hasAttribute('data-pc-dia')){ if(!pcPodeEditar()) return; const [id,fid,dia]=t.getAttribute('data-pc-dia').split('|'); const c=pcDe(id); const f=c&&pcFrente(c,fid); if(!f||!pcData(dia)) return;
-    const bruto=String(t.value||'').trim();
-    if(bruto&&pcPrevNum(bruto)==null){ toast('Digite um número igual ou maior que zero — ou deixe em branco para voltar ao automático.','warn'); t.value=''; return; }
-    const tinha=pcDiaMan(c,fid,dia); const n=pcDiaSet(c,fid,dia,bruto); if(n===tinha||(n==null&&tinha==null)) return;
-    pcLog(c,'previsão diária',`${pcFrNome(f)} · ${dataBR(dia)}: ${n==null?'de volta ao automático':fmtHd(n)}`); salvaCfg();
-    pcDiaAtualiza(c,pcYmDaData(c,dia)); if(typeof pcAdiaRender==='function') pcAdiaRender(); else renderParcerias(); return; }
-  if(t.hasAttribute('data-pc-dia-sel')){ const c=pcDe(t.getAttribute('data-pc-dia-sel')); if(!c) return; const st=estado.parcerias=estado.parcerias||{}; st.diaYm=st.diaYm||{}; st.diaYm[c.id]=String(t.value||''); renderParcerias(); return; }
-  if(t.hasAttribute('data-pc-dia-fds')){ const c=pcDe(t.getAttribute('data-pc-dia-fds')); if(!c) return; const st=estado.parcerias=estado.parcerias||{}; st.diaFds=st.diaFds||{}; st.diaFds[c.id]=!!t.checked; renderParcerias(); return; }
   // 📄 documento: tipo, nome e link (só http(s) — um endereço inválido é recusado e o campo volta ao que estava)
   if(t.hasAttribute('data-pc-doc')){ if(!pcPodeEditar()) return; const [id,did,campo]=t.getAttribute('data-pc-doc').split('|'); const c=pcDe(id); if(!c) return;
     const d=pcDocs(c).find(x=>x.id===did); if(!d) return; const val=String(t.value||'').trim();
@@ -899,7 +1218,8 @@ document.getElementById('conteudo').addEventListener('change',(e)=>{
     else if(campo==='modo') r.modo=PC_MODO_IDS.includes(val)?val:'dia';
     else if(campo==='fr') r.fr=pcFrente(c,val)?val:'';
     else r.v=Math.max(0,Number(val)||0);
-    pcLog(c,'equipe',`${pcNomeRec(p)} · ${pcRegraRot(r)}${campo==='fr'?' → projeto '+(r.fr?pcFrNome(pcFrente(c,r.fr)):'nenhum'):''}`); salvaCfg(); renderParcerias(); return; }
+    pcLog(c,'equipe',`${pcNomeRec(p)} · ${pcRegraRot(r)}${campo==='fr'?' → projeto '+(r.fr?pcFrNome(pcFrente(c,r.fr)):'nenhum'):''}`); salvaCfg();
+    if(campo!=='fr'&&t.closest&&t.closest('.pc-fr')&&typeof pcAdiaRender==='function') pcAdiaRender(); else renderParcerias(); return; }
   // 🗂 campos do projeto (frente)
   if(t.hasAttribute('data-pc-fr')){ if(!pcPodeEditar()) return; const [id,fid,campo]=t.getAttribute('data-pc-fr').split('|'); const c=pcDe(id); if(!c) return;
     const f=pcFrente(c,fid); if(!f) return; const val=String(t.value||'').trim(); const antes=JSON.stringify(f);
@@ -918,13 +1238,20 @@ document.getElementById('conteudo').addEventListener('change',(e)=>{
     salvaCfg();
     // texto digitado: o redesenho espera o foco sair do cartão do projeto (o Tab de um campo ao outro não perde nada)
     if((campo==='tipo'||campo==='ac')||typeof pcAdiaRender!=='function') renderParcerias(); else pcAdiaRender(); return; }
-  if(/^pc-f-/.test(t.id||'')){ pcGuardaRasc(); pcPreview(); }
+  // formulário do contrato: o parceiro/conta NOVOS abrem seus campos (nada é criado antes do salvar); prazo indeterminado trava o fim
+  if(t.id==='pc-f-parceiro'){ const b=document.getElementById('pc-f-np'); if(b) b.hidden=t.value!=='__novo'; }
+  if(t.id==='pc-f-conta-id'){ const b=document.getElementById('pc-f-nc'); if(b) b.hidden=t.value!=='__nova'; }
+  if(t.id==='pc-f-semfim'){ const f=document.getElementById('pc-f-fim'); if(f){ f.disabled=t.checked; if(t.checked){ f.classList.remove('pc-f-err'); f.removeAttribute('aria-invalid'); } } }
+  if(/^pc-f-/.test(t.id||'')){ if(t.classList) t.classList.remove('pc-f-err'); if(t.removeAttribute) t.removeAttribute('aria-invalid'); pcGuardaRasc(); pcPreview(); }
+  pcEspelha(t);
 });
-document.getElementById('conteudo').addEventListener('input',(e)=>{ if(estado.vista!=='parcerias') return; const t=e.target; if(!t||!/^pc-f-/.test(t.id||'')) return;
-  pcGuardaRasc(); if(/^pc-f-(fecha|nota|fim|aviso)$/.test(t.id)) pcPreview(); });
-// ⚙️ cadastro dos projetos aberto/fechado: o <details> se abre sozinho; o listener só anota (o redesenho não fecha de novo).
-document.getElementById('conteudo').addEventListener('toggle',(e)=>{ const d=e.target; if(estado.vista!=='parcerias'||!d||!d.hasAttribute||!d.hasAttribute('data-pc-fr-cad')) return;
-  const st=estado.parcerias=estado.parcerias||{}; st.frCad=st.frCad||{}; st.frCad[d.getAttribute('data-pc-fr-cad')]=d.open; }, true);
+document.getElementById('conteudo').addEventListener('input',(e)=>{ if(estado.vista!=='parcerias') return; const t=e.target; if(!t||!t.id) return;
+  if(/^pc-f-/.test(t.id)){ if(t.classList&&t.classList.contains('pc-f-err')){ t.classList.remove('pc-f-err'); t.removeAttribute('aria-invalid'); } pcGuardaRasc(); if(/^pc-f-(fecha|nota|fim|aviso|prazo)$/.test(t.id)) pcPreview(); return; }
+  pcEspelha(t); });
+// gavetas (<details>) abertas/fechadas: o <details> se abre sozinho; o listener só anota (o redesenho não fecha de novo).
+document.getElementById('conteudo').addEventListener('toggle',(e)=>{ const d=e.target; if(estado.vista!=='parcerias'||!d||!d.hasAttribute) return; const st=estado.parcerias=estado.parcerias||{};
+  if(d.hasAttribute('data-pc-det')){ const id=d.getAttribute('data-pc-det'); if(id==='ent') st.entAberto=d.open; else { st.det=st.det||{}; st.det[id]=d.open; } }
+  else if(d.hasAttribute('data-pc-fr-dados')){ st.frDados=st.frDados||{}; st.frDados[d.getAttribute('data-pc-fr-dados')]=d.open; } }, true);
 // Modal ✔ apurar período: grava a apuração de cada projeto (vazio = de volta à previsão).
 document.getElementById('modal-body').addEventListener('click',(e)=>{
   if(estado.vista!=='parcerias') return; const st=estado.parcerias||{}; const m=st.apModal; if(!m) return; const t=e.target.closest&&e.target.closest('button'); if(!t) return;

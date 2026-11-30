@@ -79,6 +79,7 @@ export const AJUDA_FONTES = [
   F('027', '411c69371e1781969b04c38185acfaae', 'insights', 'Dashboard de KPIs em Insights'),
   F('028', '413c69371e17815a88f7fb381e20dfe8', 'app', 'Dexterity Hub de classe iPad'),
   F('029', '41ec69371e1781d99a45ccdb2eb602bf', 'dia', 'Pendências e bloqueios'),
+  F('030', '428c69371e1781f48c36f68a0d75a5d9', 'negocio', 'Parceiros: contrato, projetos, alocação e timesheet'),
 ];
 const fontesSync = () => AJUDA_FONTES.filter((f) => !f.soLink && f.publicar !== false);
 const fonteDe = (arq) => fontesSync().find((f) => f.arq === arq) || null;

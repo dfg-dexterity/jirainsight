@@ -1,7 +1,7 @@
 // Jira Insights · 29 · 🔗 ESTADO NA URL (links compartilháveis), PERIODOS/VISTAS, recarrega(), gaveta e menus do topo.
 // ---- Estado na URL (links compartilháveis) ----
 const PERIODOS=['hoje','ontem','estaSemana','semanaPassada','7d','esteMes','mesPassado','30d','esteAno','anoPassado'];
-const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','controladoria','admin','parcerias','config','uso','semanal','gp','statusrep','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
+const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','controladoria','admin','parcerias','parctime','config','uso','semanal','gp','statusrep','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
 // 🔗 Links antigos nunca quebram: slug aposentado → tela que o substitui (+ aviso na tela). Vale para ?v=,
 // favoritos salvos e links do Teams/Notion. Cada fusão futura entra aqui ANTES de a tela antiga sumir.
 const VISTA_ALIAS={
@@ -50,6 +50,9 @@ function leURL(){
   if(/^rp[a-z0-9]+$/.test(p.get('rpid')||'')) estado.rentab.sel=p.get('rpid');   // 💹 Rentabilidade: plano aberto
   if(/^[A-Z][A-Z0-9_]*$/.test(p.get('cproj')||'')) estado.cronograma.proj=p.get('cproj');   // 📅 Cronograma: projeto
   if(/^[A-Z][A-Z0-9_]*$/.test((p.get('srproj')||'').toUpperCase())&&estado.sr) estado.sr.proj=p.get('srproj').toUpperCase();   // 📋 Status report: projeto
+  if(typeof ptgSt==='function'&&(vURL==='parctime'||p.get('pte')==='1')){ const pt=ptgSt();   // 🗓 grade do parceiro: ptc contrato · ptf projeto · ptd AAAA-MM · pte=1 minha alocação
+    if(/^[A-Za-z0-9_-]{1,80}$/.test(p.get('ptc')||'')) pt.cid=p.get('ptc'); if(/^[A-Za-z0-9_-]{1,40}$/.test(p.get('ptf')||'')) pt.fid=p.get('ptf');
+    if(/^\d{4}-\d{2}$/.test(p.get('ptd')||'')) pt.ym=p.get('ptd'); pt.eu=p.get('pte')==='1'; }
   if(vURL==='statusrep'&&estado.sr&&typeof srhEstado==='function'){ const h=srhEstado();   // ⏱ Horas da semana: srh=1 abre, srhw = a semana (segunda)
     if(p.get('srh')==='1') h.aberto=true;
     if(p.get('srhm')==='t') h.modo='tend';
@@ -117,6 +120,8 @@ function estadoParaURL(){
   if(estado.vista==='metricas'){ const mt=estado.metricas; if(mt.sigla) p.set('rsig',mt.sigla); if(mt.proj) p.set('mproj',mt.proj); }
   if(estado.vista==='rentab' && estado.rentab.sel) p.set('rpid',estado.rentab.sel);
   if(estado.vista==='cronograma' && estado.cronograma.proj) p.set('cproj',estado.cronograma.proj);
+  if(estado.vista==='parctime'&&typeof ptgSt==='function'){ const pt=ptgSt();   // 🗓 grade do parceiro
+    if(pt.eu) p.set('pte','1'); else if(pt.cid) p.set('ptc',pt.cid); if(!pt.eu&&pt.fid&&pt.fid!=='todos') p.set('ptf',pt.fid); if(pt.ym&&/^\d{4}-\d{2}$/.test(pt.ym)&&!pt.ymAuto) p.set('ptd',pt.ym); }
   if(estado.vista==='statusrep' && estado.sr && estado.sr.proj) p.set('srproj',estado.sr.proj);   // 📋 Status report: projeto
   if(estado.vista==='statusrep' && estado.sr && estado.sr.horas && estado.sr.horas.aberto){ p.set('srh','1');   // ⏱ Horas da semana (srhw só quando ≠ semana padrão)
     if(estado.sr.horas.w&&typeof srhJanela==='function'&&estado.sr.horas.w!==srhJanela(hojeSP(),'').w) p.set('srhw',estado.sr.horas.w);

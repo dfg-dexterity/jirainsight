@@ -37,6 +37,14 @@
 //                                           tabela (nunca na config compartilhada). Leitura pública (sem R$ nem dado pessoal);
 //                                           gravação com identidade (planAuth) e trava otimista pelo updated_at.
 //
+// GET  /api/config?parc=real&contrato=<id>&de=AAAA-MM-DD&ate=AAAA-MM-DD -> 🤝 REALIZADO DO TIMESHEET DO PARCEIRO (2026-11-29): as células dia × profissional × projeto
+//                                           do contrato (linhas `pcr_<contrato>_<AAAA-MM>`, formato em api/_lib/parcerias.js; nunca na config). Até 124 dias.
+//                                           { ok, cel:{ "<frente>|<pid>|<dia>":{h,o,por,em,obs?} }, rev:{ "AAAA-MM": updated_at } }. Nenhum R$. Sempre no-store.
+// POST /api/config?parc=1 {acao:'lancar', contrato, cels:[{f,p,d,h|null,o,obs?}]} (≤ 400) -> grava as válidas, devolve { ok, cel (null = apagada), recusadas:[{f,p,d,motivo,codigo}], avisos, rev };
+//                                           403 quando TODAS as células foram negadas por permissão (sem permissão / ciclo apurado); 409 se 3 tentativas conflitaram.
+//                                           {acao:'meus', de, ate} -> { ok, cel:{ "<contrato>|<frente>|<pid>|<dia>":… }, contratos } só do próprio accountId.
+//                                           Identidade (token do Jira OU sessão do Hub, sem exigeToken: nada vai ao Jira) — 401 sem; cfg ilegível → 502.
+//
 // GET  /api/config?semanal=1[&semana=AAAA-MM-DD][&n=8] -> 📊 fotos do relatório semanal
 //                                           (as n mais recentes até a semana), recortadas
 //                                           pelo PAPEL da pessoa — identidade conferida no
@@ -89,6 +97,7 @@ import {
 import { ajudaLeIndice, ajudaLeProc, ajudaLeBusca, ajudaRecorteIndice, ajudaSincroniza, RE_ARQ_AJUDA } from './_lib/ajuda.js';
 import { leFotos, papeisDe, recorteParaPapel, segundaDe, dataValida, meusProjetos } from './_lib/semanal.js';
 import { identidade, loginEntra, entraLimiteExcedido } from './_lib/sessao.js';
+import { parcGrava, parcLe, parcMeus, parcPapel, parcContratoDe, parcIdValido, parcDataValida, parcDiasEntre, PARC_MAX_CELS, PARC_MAX_DIAS } from './_lib/parcerias.js';
 import { entraCfg } from './_lib/entra.js';
 import { sincronizaCustos } from './_lib/custosOdoo.js';
 import { notificaPessoas } from './_lib/notifica.js';
@@ -1819,6 +1828,64 @@ async function authRota(req, res) {
   return json(res, 400, { ok: false, erro: 'Ação desconhecida.' });
 }
 
+// ============================================================================
+// 🤝 Realizado do timesheet do parceiro (GET/POST /api/config?parc=…, 2026-11-29) — regras e formato em api/_lib/parcerias.js.
+// ============================================================================
+async function parcRota(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use GET ou POST' });
+  const b = req.method === 'POST' ? await lerBody(req) : {};
+  const id = await identidade(req, b);
+  if (!id.ok) return json(res, id.status === 502 ? 502 : 401, { ok: false, erro: id.semCredencial ? 'Identifique-se (Microsoft ou e-mail + token do Jira).' : id.erro });
+  const acc = String(id.accountId || '');
+  if (!acc) return json(res, 401, { ok: false, erro: 'Sem accountId no Jira.' });
+  let cfg;
+  try {
+    const rc = await fetch(`${base}/rest/v1/${TABELA}?id=eq.${ID}&select=data`, { headers });
+    if (!rc.ok) throw new Error(`Supabase ${rc.status}`);
+    const rows = await rc.json();
+    cfg = (Array.isArray(rows) && rows[0] && rows[0].data) || {};
+  } catch (e) { cfg = null; }
+  if (!cfg) return json(res, 502, { ok: false, erro: 'Não consegui ler a configuração — tente de novo.' });
+  const ctx = { base, headers };
+  const intervalo = (de, ate) => parcDataValida(de) && parcDataValida(ate) && ate >= de && parcDiasEntre(de, ate) <= PARC_MAX_DIAS;
+  try {
+    if (req.method === 'GET') {
+      if (String(req.query.parc) !== 'real') return json(res, 400, { ok: false, erro: 'Use parc=real.' });
+      const cid = String(req.query.contrato || ''); const de = String(req.query.de || ''); const ate = String(req.query.ate || '');
+      if (!parcIdValido(cid)) return json(res, 400, { ok: false, erro: 'Contrato inválido.' });
+      if (!intervalo(de, ate)) return json(res, 400, { ok: false, erro: 'Intervalo inválido (AAAA-MM-DD, até 124 dias).' });
+      if (!parcContratoDe(cfg, cid)) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
+      const r = await parcLe(ctx, cid, de, ate);
+      return json(res, 200, { ok: true, cel: r.cel, rev: r.rev });
+    }
+    const acao = String((b && b.acao) || '');
+    if (acao === 'meus') {
+      const de = String(b.de || ''); const ate = String(b.ate || '');
+      if (!intervalo(de, ate)) return json(res, 400, { ok: false, erro: 'Intervalo inválido (AAAA-MM-DD, até 124 dias).' });
+      const r = await parcMeus(ctx, cfg, acc, de, ate);
+      return json(res, 200, { ok: true, cel: r.cel, contratos: r.contratos });
+    }
+    if (acao === 'lancar') {
+      const cid = String(b.contrato || '');
+      if (!parcIdValido(cid)) return json(res, 400, { ok: false, erro: 'Contrato inválido.' });
+      if (!Array.isArray(b.cels) || !b.cels.length) return json(res, 400, { ok: false, erro: 'Nenhuma célula para lançar.' });
+      if (b.cels.length > PARC_MAX_CELS) return json(res, 400, { ok: false, erro: `Máximo de ${PARC_MAX_CELS} células por pedido.` });
+      if (!parcContratoDe(cfg, cid)) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
+      const papel = parcPapel(papeisDe(cfg, id));
+      const r = await parcGrava(ctx, cfg, cid, { accountId: acc, ...papel }, b.cels, spHoje());
+      if (r.naoAchou) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
+      if (r.conflito) return json(res, 409, { ok: false, conflito: true, erro: 'Outra pessoa gravou ao mesmo tempo — tente de novo.' });
+      const negadas = r.recusadas.filter((x) => x.codigo === 'permissao' || x.codigo === 'apurado');
+      if (!Object.keys(r.cel).length && negadas.length && negadas.length === r.recusadas.length) {
+        return json(res, 403, { ok: false, erro: negadas[0].motivo, cel: {}, recusadas: r.recusadas, avisos: r.avisos });
+      }
+      return json(res, 200, { ok: true, cel: r.cel, recusadas: r.recusadas, avisos: r.avisos, rev: r.rev });
+    }
+    return json(res, 400, { ok: false, erro: 'Ação desconhecida.' });
+  } catch (e) { return json(res, 502, { ok: false, erro: `Não consegui acessar o banco: ${String(e && e.message ? e.message : e).slice(0, 200)}` }); }
+}
+
 export default async function handler(req, res) {
   if (hostEhPortal(req) && !(req.query && (req.query.pcli || req.query.portal))) {
     res.setHeader('Cache-Control', 'no-store');
@@ -1868,6 +1935,9 @@ export default async function handler(req, res) {
       if (req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use POST' });
       return await planejamentoDia(req, res, base, headers);
     }
+
+    // 🤝 Realizado do timesheet do parceiro (GET público de leitura com identidade / POST lançar|meus).
+    if (req.query && req.query.parc) return await parcRota(req, res, base, headers);
 
     // 📋 Status report: a situação do projeto (GET público / POST com identidade do Jira).
     if (req.query && req.query.sr) return await statusReportRow(req, res, base, headers);
