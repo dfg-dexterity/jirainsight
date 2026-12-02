@@ -26,6 +26,17 @@
 //   historias = [{ key, id:'R###', status:'new|indeterminate|done', statusNome, labels, resumo, prop:{h,r}|null, temRegua }]   (rjLeHistorias)
 //   acoes     = [{ tipo, id, key?, ... }] com tipo ∈ criar | transicao | rotulo | resumo | desc | adotar | entregue | cancelar | reabrir
 //   avisos    = [{ tipo:'foraDoArray'|'semRebaixar'|'semRegua'|'repetida', id, key, aviso }]
+//
+// AVISO (R243): quando uma chamada que ESCREVE cancela, reabre ou fecha como entregue uma História, é bloqueada pelo freio (409) ou cria
+// RJ_AVISO_CRIAR_MIN (10) ou mais Histórias, o dono do roadmap (RJ_DONO = ROADMAP_JIRA_RESPONSAVEL) recebe UMA mensagem direta no Teams
+// (avisaTeamsDM; env ROADMAP_AVISO_EMAIL opcional dispensa a busca do e-mail no Jira). A mensagem leva SÓ ids R###, chaves JI-n, contagens e o
+// link de uma JQL — nunca título, descrição ou segredo. dry=1 não envia, não lê nem grava estado: só devolve `aviso.previa`. O aviso NUNCA lança e
+// nunca muda o status HTTP da rota; a resposta ganha `aviso:{enviado, motivo, n[, previa]}`.
+//   Estado em `teams_estado.roadmapJiraAviso` = { pend: {cancelar:[R###], reabrir:[…], entregue:[…], chaves:{R###:JI-n}} | null,
+//                                                  freio: {assin, dia:'AAAA-MM-DD'} | null }
+//   · pend  = ids cujo aviso não saiu (Teams fora, sem webhook, sem tempo); somados ao aviso da próxima chamada que escreve (teto 100 por grupo);
+//   · freio = assinatura (motivo + ids) e dia do último aviso de freio — o 409 repete enquanto o corpo repetir, o aviso sai 1× por assinatura e dia.
+//   funções: rjEventosDe(r) · rjEventosSoma(a, pend) · rjAvisoTem(ev) · rjAvisoMsg(ev,{base}) · rjFreioAssin(freio) · rjAvisa(r, deps).
 // Dependências trocáveis (RJ_DEPS, como DISC_DEPS): { busca(jql, fields, props) → {issues, truncado}, req(metodo, caminho, corpo) → {status, json},
 // pausa(ms) }. Os testes usam um Jira falso por HTTP (JIRA_BASE_URL) e só trocam a pausa.
 import crypto from 'node:crypto';
@@ -49,6 +60,12 @@ export const RJ_TIMEOUT_MS = 8000;               // por chamada ao Jira (a açã
 const RJ_PIOR_CHAMADAS = { criar: 3, transicao: 1, rotulo: 1, resumo: 2, desc: 3, adotar: 1, entregue: 6, cancelar: 5, reabrir: 4 };
 export const RJ_PROP = 'dexhub.roadmap';
 const RJ_RESPONSAVEL = process.env.ROADMAP_JIRA_RESPONSAVEL || '712020:3a98a142-a5ce-443c-b3f2-32cd080d2583';
+export const RJ_DONO = RJ_RESPONSAVEL;           // R243: quem recebe o aviso no Teams = o responsável das Histórias (o dono do roadmap)
+export const RJ_AVISO_CRIAR_MIN = 10;            // criação em massa: a partir de quantas Histórias novas o aviso sai
+export const RJ_AVISO_IDS_MAX = 30;              // ids listados por grupo no texto; o resto vira "+N"
+export const RJ_AVISO_PEND_MAX = 100;            // ids guardados por grupo em `pend`
+export const RJ_AVISO_TETO_MS = 4500;            // teto do envio ao Teams
+export const RJ_FUNCAO_MS = 58500;               // a função tem 60 s (contados desde o início da requisição)
 const ESTAGIOS = new Set(['fazendo', 'planejado', 'avaliacao']);
 const RE_ID = /^R\d{3,4}$/;
 const RE_ROT_ID = /^roadmap-(R\d{3,4})$/;
@@ -410,15 +427,129 @@ export async function rjSincroniza(itens, { saidas = [], criadas = {}, dry = fal
   // `criadas` {R###: JI-n} = o que a rodada anterior da CI acabou de criar (a busca pode ainda não mostrar): não cria de novo
   const acoes = plano.acoes.filter((a) => !(a.tipo === 'criar' && criadas && criadas[a.id]));
   const recentes = plano.acoes.length - acoes.length;
+  const chaves = {};   // R243: {R###: JI-n} das ações que o aviso do Teams cita (só id e chave, nunca texto)
+  for (const a of acoes) if (a.key && (a.tipo === 'entregue' || a.tipo === 'cancelar' || a.tipo === 'reabrir')) chaves[a.id] = a.key;
   const nAvisos = {}; const idsAvisos = {};
   for (const a of avisos) { nAvisos[a.tipo] = (nAvisos[a.tipo] || 0) + 1; (idsAvisos[a.tipo] = idsAvisos[a.tipo] || []).push(a.id); }
   const sai = acoes.filter((a) => a.tipo === 'entregue' || a.tipo === 'cancelar').length;
   const edic = acoes.filter((a) => a.tipo === 'desc' || a.tipo === 'resumo').length;
   if (!forcar) {
     const motivo = (sai > RJ_SAIDAS_LIMITE || sai > historias.length * 0.2) ? 'saidas' : (edic > RJ_EDICOES_LIMITE ? 'edicoes' : '');
-    if (motivo) return { ok: false, bloqueado: motivo, historias: historias.length, contagens: rjContagens(acoes, 0), ids: { ...rjIdsDe(acoes), ...idsAvisos }, avisos: nAvisos };
+    if (motivo) return { ok: false, bloqueado: motivo, historias: historias.length, contagens: rjContagens(acoes, 0), ids: { ...rjIdsDe(acoes), ...idsAvisos }, avisos: nAvisos, chaves };
   }
   const r = await rjAplica(acoes, deps, { dry, t0 });
   const ids = { ...r.ids, ...idsAvisos };
-  return { ok: !r.contagens.erros, dry, historias: historias.length, itens: itens.length, contagens: r.contagens, ids, avisos: { ...r.avisos, ...nAvisos, ...(recentes ? { criadaRecente: recentes } : {}) }, criadas: { ...(criadas || {}), ...(r.criadas || {}) } };
+  return { ok: !r.contagens.erros, dry, historias: historias.length, itens: itens.length, contagens: r.contagens, ids, avisos: { ...r.avisos, ...nAvisos, ...(recentes ? { criadaRecente: recentes } : {}) }, criadas: { ...(criadas || {}), ...(r.criadas || {}) }, chaves };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 🔔 AVISO no Teams (R243) — ver "AVISO (R243)" no cabeçalho. Tudo aqui é PURO, menos rjAvisa (que recebe ler/gravar/enviar por parâmetro).
+// ---------------------------------------------------------------------------------------------------------------------------------
+const RE_ID_AVISO = /^R\d{3,4}$/;
+const numId = (a, b) => parseInt(String(a).slice(1), 10) - parseInt(String(b).slice(1), 10);
+const idsLimpos = (l) => [...new Set((Array.isArray(l) ? l : []).filter((x) => typeof x === 'string' && RE_ID_AVISO.test(x)))].sort(numId);
+
+// O que aconteceu nesta chamada, a partir do resultado do rjSincroniza.
+export function rjEventosDe(r) {
+  const x = r && typeof r === 'object' ? r : {};
+  const c = x.contagens || {}; const ids = x.ids || {};
+  const chaves = {};
+  if (x.chaves && typeof x.chaves === 'object') for (const [k, v] of Object.entries(x.chaves)) if (RE_ID_AVISO.test(k) && typeof v === 'string' && /^JI-\d{1,7}$/.test(v)) chaves[k] = v;
+  if (x.bloqueado) {
+    const motivo = String(x.bloqueado);
+    const lista = motivo === 'saidas' ? [...(ids.entregue || []), ...(ids.cancelar || [])] : [...(ids.desc || []), ...(ids.resumo || [])];
+    return { cancelar: [], reabrir: [], entregue: [], criar: 0, erros: 0, chaves,
+      freio: { motivo, sai: (c.entregue || 0) + (c.cancelar || 0), edic: (c.desc || 0) + (c.resumo || 0), historias: x.historias || 0, ids: idsLimpos(lista) } };
+  }
+  return { cancelar: idsLimpos(ids.cancelar), reabrir: idsLimpos(ids.reabrir), entregue: idsLimpos(ids.entregue),
+    criar: Number(c.criar) || 0, erros: Number(c.erros) || 0, chaves, freio: null };
+}
+
+// Soma os ids pendentes de uma chamada anterior (sem repetir, no teto); freio/criar/erros são só desta chamada.
+export function rjEventosSoma(a, pend) {
+  const p = pend && typeof pend === 'object' ? pend : {};
+  const une = (x, y) => idsLimpos([...(x || []), ...(Array.isArray(y) ? y : [])]).slice(0, RJ_AVISO_PEND_MAX);
+  const chaves = {};
+  for (const src of [p.chaves, a && a.chaves]) if (src && typeof src === 'object') for (const [k, v] of Object.entries(src)) if (RE_ID_AVISO.test(k) && typeof v === 'string' && /^JI-\d{1,7}$/.test(v)) chaves[k] = v;
+  return { cancelar: une(a && a.cancelar, p.cancelar), reabrir: une(a && a.reabrir, p.reabrir), entregue: une(a && a.entregue, p.entregue),
+    criar: (a && a.criar) || 0, erros: (a && a.erros) || 0, chaves, freio: (a && a.freio) || null };
+}
+
+export const rjAvisoTem = (ev) => !!(ev && (ev.freio || (ev.cancelar || []).length || (ev.reabrir || []).length || (ev.entregue || []).length || (ev.criar || 0) >= RJ_AVISO_CRIAR_MIN));
+
+export function rjFreioAssin(freio) { return sha(`${freio.motivo}|${(freio.ids || []).join(',')}`); }
+
+// {titulo, texto} em markdown do Teams. `base` = jiraBase() (só para o link da JQL).
+export function rjAvisoMsg(ev, { base = '' } = {}) {
+  const chaves = ev.chaves || {};
+  const lista = (ids) => {
+    const vis = ids.slice(0, RJ_AVISO_IDS_MAX).map((id) => (chaves[id] ? `${id} (${chaves[id]})` : id));
+    return vis.join(', ') + (ids.length > RJ_AVISO_IDS_MAX ? ` … +${ids.length - RJ_AVISO_IDS_MAX}` : '');
+  };
+  const linhas = []; let titulo;
+  if (ev.freio) {
+    const f = ev.freio; const n = f.motivo === 'saidas' ? f.sai : f.edic;
+    titulo = `⛔ Roadmap → Jira: sincronização BLOQUEADA (${f.sai} saídas | ${f.edic} reescritas de uma vez)`;
+    linhas.push(`**Nada foi gravado.** O corpo pedia ${n} ${f.motivo === 'saidas' ? 'saídas' : 'reescritas'} em ${f.historias} Histórias — acima do limite.${f.ids.length ? ` Ids: ${lista(f.ids)}.` : ''} Se foi de propósito, repita com forcar=1; senão confira o array ROADMAP (item removido sem querer? array truncado?).`);
+  } else {
+    const partes = [];
+    if (ev.cancelar.length) { partes.push(`${ev.cancelar.length} cancelada(s)`); linhas.push(`**Canceladas (${ev.cancelar.length}):** ${lista(ev.cancelar)}`); }
+    if (ev.reabrir.length) { partes.push(`${ev.reabrir.length} reaberta(s)`); linhas.push(`**Reabertas (${ev.reabrir.length}):** ${lista(ev.reabrir)}`); }
+    if (ev.entregue.length) { partes.push(`${ev.entregue.length} entregue(s)`); linhas.push(`**Fechadas como entregues (${ev.entregue.length}) — confira a entrega:** ${lista(ev.entregue)}`); }
+    if (ev.criar >= RJ_AVISO_CRIAR_MIN) { partes.push(`${ev.criar} criada(s)`); linhas.push(`**Criadas:** ${ev.criar} História(s) no ${RJ_EPICO_PADRAO} com ${RJ_ROT.semArea} — falta classificar`); }
+    titulo = `🎫 Roadmap → Jira: ${partes.join(' · ')}`;
+  }
+  if (ev.erros > 0) linhas.push(`⚠ ${ev.erros} ação(ões) falharam — veja o log da CI.`);
+  if (base) linhas.push(`[Abrir as Histórias do roadmap no Jira](${base}/issues/?jql=${encodeURIComponent(`${RJ_JQL} ORDER BY updated DESC`)})`);
+  return { titulo, texto: linhas.join('\n\n') };
+}
+
+const nDe = (ev) => ({ cancelar: ev.cancelar.length, reabrir: ev.reabrir.length, entregue: ev.entregue.length, criar: ev.criar, freio: ev.freio ? 1 : 0 });
+
+// Decide, monta, envia e guarda o que sobrou. NUNCA lança. Deps: ler() → estado | null (sem Supabase) | false (ilegível);
+// gravar(patch, estado); enviar(pendentes, mensagemDe) = avisaTeamsDM → null (sem webhook) | {enviados, total, semEmail[], falhas[], falhasIds[]}.
+// Devolve { enviado, motivo, n:{cancelar,reabrir,entregue,criar,freio}, previa? }. motivo ∈ '' | dry | nada | freio-ja-avisado | sem-tempo | tempo |
+// sem-webhook | sem-email | falha | erro.
+export async function rjAvisa(r, { dry = false, t0 = Date.now(), hoje = '', base = '', ler, gravar, enviar, email = '' } = {}) {
+  let n = { cancelar: 0, reabrir: 0, entregue: 0, criar: 0, freio: 0 };
+  try {
+    let ev = rjEventosDe(r); n = nDe(ev);
+    if (dry) return rjAvisoTem(ev) ? { enviado: false, motivo: 'dry', n, previa: rjAvisoMsg(ev, { base }) } : { enviado: false, motivo: 'nada', n };
+    const estado = typeof ler === 'function' ? await ler() : null;
+    const ant = (estado && typeof estado === 'object' && estado.roadmapJiraAviso && typeof estado.roadmapJiraAviso === 'object') ? estado.roadmapJiraAviso : {};
+    ev = rjEventosSoma(ev, ant.pend); n = nDe(ev);
+    let motivoFreio = '';
+    if (ev.freio && ant.freio && ant.freio.assin === rjFreioAssin(ev.freio) && ant.freio.dia === hoje) { ev.freio = null; motivoFreio = 'freio-ja-avisado'; n = nDe(ev); }
+    if (!rjAvisoTem(ev)) return { enviado: false, motivo: motivoFreio || 'nada', n };
+    const teto = Math.min(RJ_AVISO_TETO_MS, RJ_FUNCAO_MS - (Date.now() - t0) - 500);
+    let res = null; let motivo = '';
+    if (teto < 800) motivo = 'sem-tempo';
+    else {
+      let timer;
+      try {
+        res = await Promise.race([
+          Promise.resolve(enviar([{ accountId: RJ_DONO, nome: '', email: email || '' }], () => rjAvisoMsg(ev, { base }))),
+          new Promise((ok) => { timer = setTimeout(() => ok('TEMPO'), teto); }),
+        ]);
+      } catch (e) { res = undefined; motivo = 'erro'; } finally { clearTimeout(timer); }
+    }
+    const ok = !!(res && res !== 'TEMPO' && res.enviados > 0);
+    if (!ok && !motivo) {
+      if (res === null) motivo = 'sem-webhook';
+      else if (res === 'TEMPO') motivo = 'tempo';
+      else if (res && res.semEmail && res.semEmail.length) motivo = 'sem-email';
+      else motivo = 'falha';
+    }
+    const assin = ev.freio ? rjFreioAssin(ev.freio) : '';
+    const grupos = { cancelar: ev.cancelar, reabrir: ev.reabrir, entregue: ev.entregue };
+    const temPend = ev.cancelar.length || ev.reabrir.length || ev.entregue.length;
+    const novo = ok
+      ? { pend: null, freio: ev.freio ? { assin, dia: hoje } : (ant.freio || null) }
+      : { pend: temPend ? { ...grupos, chaves: ev.chaves } : null, freio: ant.freio || null };
+    try { if (typeof gravar === 'function') await gravar({ roadmapJiraAviso: novo }, estado); } catch (e) { /* a gravação nunca muda o retorno */ }
+    return { enviado: ok, motivo: ok ? '' : motivo, n };
+  } catch (e) {
+    console.error('roadmap-jira: aviso do Teams falhou:', e && e.message ? e.message : e);
+    return { enviado: false, motivo: 'erro', n };
+  }
 }

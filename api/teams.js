@@ -13,6 +13,8 @@
 //   TEAMS_DM_WEBHOOK_URL              fluxo de mensagem direta (pendências para cada gerente de projeto)
 //   AGENDA_ALERTA_HORA   (opcional)   ⏰ hora do alerta "reunião sua sem ticket" ao organizador (padrão 18:00)
 //   AGENDA_ALERTA_TEAMS  (opcional)   0 = o alerta fica só no 📥 Inbox do app, sem a mensagem direta no Teams
+//   ROADMAP_AVISO_EMAIL  (opcional)   🔔 R243: e-mail do dono do roadmap que recebe a DM do ?tipo=roadmap-jira (cancelou/reabriu/entregou, freio 409,
+//                                     criação em massa); sem ela o e-mail vem do Jira pelo accountId ROADMAP_JIRA_RESPONSAVEL. Estado: teams_estado.roadmapJiraAviso
 // Parâmetros: ?dry=1 visualiza o cartão sem enviar · ?forcar=1 envia mesmo em fim
 // de semana/feriado · ?tipo=resumo aciona o resumo IA · ?cron=1 (agendador): decide
 // pelos horários configurados no painel (cfg.teamsHora, cfg.teamsResumo e cfg.relSemanal).
@@ -65,7 +67,7 @@ import { sincronizaCustos, odooEnv, CUSTOS_ODOO_HORA } from './_lib/custosOdoo.j
 import { fotosKpi, kpisPendentes, leIdsKpi, KPI_HORA, KPI_MAX_TIQUE } from './_lib/kpi.js';
 import { bqEscalaRoda, BQ_ESCALA_HORA } from './_lib/bloqueios.js';
 import { ajudaSincroniza, fonteDeAjuda } from './_lib/ajuda.js';
-import { rjValidaCorpo, rjSincroniza } from './_lib/roadmapJira.js';
+import { rjValidaCorpo, rjSincroniza, rjAvisa } from './_lib/roadmapJira.js';
 import { discPublico, discAlvo, discEhUtil, fotoDisc, leIdsDisc, leDisc, discCompara, discDiaSP, discHoraSP, discPendentesRetro, DISC_RETRO_TIQUE, DISC_NOITE_ATE, DISC_MEDIA_DIAS } from './_lib/disciplina.js';
 
 // O corpo é lido CRU (sem body parser) porque a assinatura HMAC do webhook de
@@ -1281,10 +1283,13 @@ export default async function handler(req, res) {
       try { rRJ = await rjSincroniza(vRJ.itens, { saidas: vRJ.saidas, criadas: vRJ.criadas, dry, forcar: q.forcar === '1', t0 }); }
       catch (e) { console.error('roadmap-jira: falha na sincronização:', e && e.message ? e.message : e); return json(res, 502, { ok: false, erro: 'Falha ao falar com o Jira — veja o log da função.' }); }
       const { ok: okRJ, ...restoRJ } = rRJ;
+      // 🔔 R243: aviso no Teams (DM ao dono do roadmap) do que foi cancelado/reaberto/entregue, do freio e da criação em massa. Nunca lança e nunca muda o status.
+      const aviso = await rjAvisa(rRJ, { dry, t0, hoje: spDate(new Date()), base: jiraBase(), ler: teamsEstado, gravar: gravaTeamsEstado, enviar: avisaTeamsDM,
+        email: String(process.env.ROADMAP_AVISO_EMAIL || '').trim().toLowerCase() });
       if (rRJ.bloqueado) return json(res, 409, { ok: false, erro: rRJ.bloqueado === 'saidas'
         ? 'Saídas em massa do roadmap (entregue/cancelar) acima do limite — confira o payload; use &forcar=1 se for de propósito.'
-        : 'Edições em massa (descrição/resumo) acima do limite — confira o payload; use &forcar=1 se for de propósito.', ...restoRJ });
-      return json(res, okRJ ? 200 : 502, { ok: okRJ, ...restoRJ });
+        : 'Edições em massa (descrição/resumo) acima do limite — confira o payload; use &forcar=1 se for de propósito.', ...restoRJ, aviso });
+      return json(res, okRJ ? 200 : 502, { ok: okRJ, ...restoRJ, aviso });
     }
 
     // O tique noturno da disciplina (?cron=1&so=disciplina) não envia nada ao Teams: não depende do webhook.

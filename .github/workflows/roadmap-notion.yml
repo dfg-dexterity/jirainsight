@@ -21,6 +21,8 @@ name: Roadmap → Notion
 #   · workflow_dispatch: dry=1 por padrão; `antes` = commit de referência para o diff de `saidas` (vazio = sem saídas).
 # Secrets: CRON_SECRET (o mesmo da Vercel) e, opcional, TEAMS_CRON_URL (dela se tira só o endereço do site; sem ela vale https://jirainsight.vercel.app).
 # Variável do repositório (Settings › Variables): ROADMAP_JIRA_ESCREVER=1 liga a ESCRITA. Sem ela a CI chama com dry=1 e só imprime contagens e os R### afetados.
+# R243: a resposta traz `aviso` (DM no Teams ao dono do roadmap quando a sincronização cancela/reabre/entrega, é bloqueada pelo freio ou cria 10+);
+# o log imprime `aviso:{enviado,motivo,n}` e um ::warning:: se o aviso não saiu.
 # Sem CRON_SECRET só avisa e termina verde.
 
 on:
@@ -128,8 +130,10 @@ jobs:
             CODIGO="$(curl -sS -m 70 -o resposta.json -w '%{http_code}' -X POST "$BASE/api/teams?tipo=roadmap-jira$SUF" \
               -H "Authorization: Bearer $CRON_SECRET" -H "Content-Type: application/json" --data @itens.json || echo 000)"
             # Log: só contagens e ids R### (a resposta não traz títulos nem descrições; nada além disso é impresso).
-            node -e 'try{const j=JSON.parse(require("fs").readFileSync("resposta.json","utf8"));const i=j.ids||{};const l={};for(const k of ["desc","resumo","cancelar","entregue","reabrir","criar","erros"]) if(i[k]&&i[k].length) l[k]=i[k];console.log(JSON.stringify({ok:j.ok,dry:j.dry,contagens:j.contagens,avisos:j.avisos,ids:l,erro:j.erro}))}catch(e){console.log("resposta ilegível")}'
+            node -e 'try{const j=JSON.parse(require("fs").readFileSync("resposta.json","utf8"));const i=j.ids||{};const l={};for(const k of ["desc","resumo","cancelar","entregue","reabrir","criar","erros"]) if(i[k]&&i[k].length) l[k]=i[k];console.log(JSON.stringify({ok:j.ok,dry:j.dry,contagens:j.contagens,avisos:j.avisos,ids:l,erro:j.erro,aviso:j.aviso&&{enviado:j.aviso.enviado,motivo:j.aviso.motivo,n:j.aviso.n}}))}catch(e){console.log("resposta ilegível")}'
             echo "HTTP $CODIGO (chamada $TENTATIVA)"
+            # R243: aviso no Teams que não saiu (fica pendente para a próxima rodada que escreve). Vem antes do `case`: o 409 do freio também avisa.
+            node -e 'try{const j=JSON.parse(require("fs").readFileSync("resposta.json","utf8"));if(j.aviso&&j.aviso.enviado===false&&!["nada","dry","freio-ja-avisado"].includes(j.aviso.motivo))console.log("::warning::aviso do Teams NAO enviado ("+j.aviso.motivo+") - fica pendente para a proxima rodada")}catch(e){}'
             case "$CODIGO" in 2*) ;; *) exit 1 ;; esac
             # Sem `contagens` a resposta não é a da rota nova (deploy antigo / rota errada): falha.
             node -e 'const j=JSON.parse(require("fs").readFileSync("resposta.json","utf8"));if(!j.contagens){console.error("::error::resposta sem contagens — a rota roadmap-jira não respondeu (deploy ainda antigo?)");process.exit(1)}'

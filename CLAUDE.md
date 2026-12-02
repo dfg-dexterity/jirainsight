@@ -2,7 +2,25 @@
 
 Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexterity IT.
 
-- **🎫 Roadmap do app → Jira, manutenção automática (2026-11-18, a pedido do usuário: "Sincronize o roadmap do Notion com o Jira, crie e
+- **🔔 Aviso no Teams do que a sincronização fecha ou reabre (R243, 2026-12-02, a pedido do usuário: o dono do roadmap quer saber quando o Jira
+  muda sem ele ver; decisões — DM ao responsável das Histórias, hoje o Diego; avisa cancelou, reabriu, entregou-por-saída, freio 409 e criação
+  em massa ≥ 10; sem teto de criação na 1ª rodada real: ≈60 Histórias novas no JI-307 com `sem-area`, classificadas por área depois):**
+  (1) **Quem recebe:** `avisaTeamsDM` (o mesmo fluxo `TEAMS_DM_WEBHOOK_URL` dos convites) para `RJ_DONO` = `ROADMAP_JIRA_RESPONSAVEL` (accountId; padrão
+  o do Diego); `ROADMAP_AVISO_EMAIL` (opcional) dispensa a busca do e-mail no Jira. (2) **Quando:** só em chamada que ESCREVE (sem `dry`) e só com um
+  dos 5 gatilhos — `cancelar`, `reabrir`, `entregue` (saída), freio 409 (`bloqueado: saidas|edicoes`) ou `criar ≥ RJ_AVISO_CRIAR_MIN` (10);
+  `rjAvisa` roda em `api/teams.js` depois do `rjSincroniza`, e o aviso lê só o que ESTA chamada fez (`rjEventosDe`), por isso cancelar/reabrir/entregue
+  são únicos por natureza (a História só muda uma vez). (3) **Conteúdo:** só ids `R###`, chaves `JI-n`, contagens e o link de uma JQL — **nunca
+  título, descrição ou segredo** (`rjAvisoMsg`; até 30 ids por grupo, o resto vira "+N"). (4) **Dedupe do freio:** assinatura (motivo + ids,
+  `rjFreioAssin`) + dia em `teams_estado.roadmapJiraAviso.freio` — o 409 repete enquanto o corpo repetir, o aviso sai 1× por assinatura e dia
+  (`freio-ja-avisado`). (5) **Não perder:** aviso que não saiu grava os ids em `teams_estado.roadmapJiraAviso.pend` (teto 100 por grupo) e a
+  próxima chamada que escreve os soma (`rjEventosSoma`). (6) **Nunca derruba a sincronização:** `rjAvisa` não lança e não muda o HTTP; a resposta ganha
+  `aviso:{enviado, motivo, n}` com motivo ∈ `''` · `dry` · `nada` · `freio-ja-avisado` · `sem-tempo` · `tempo` · `sem-webhook` · `sem-email` · `falha` ·
+  `erro` (teto de 4,5 s no envio e orçamento da função de 60 s). `dry=1` não envia, não lê nem grava estado: devolve `aviso.previa` (título e texto).
+  A CI (`roadmap-notion.yml`) imprime `aviso:{enviado,motivo,n}` e uma linha `::warning::` quando o aviso não saiu. (7) **Teste** (fora do repo,
+  scratchpad `roadmap-aviso-plano/roadmap-aviso-test.mjs`, `node --test`, 20 casos). Documento: `docs/roadmap-jira-2026-12-02.md`. **[Manual step]s
+  ainda abertos:** JI-525 (secret `CRON_SECRET` no GitHub), JI-526 (rodar o job `jira` com `dry=1` depois do merge e conferir contagens e `aviso.previa`),
+  JI-527 (criar a variável do repositório `ROADMAP_JIRA_ESCREVER=1`) e JI-528 (status Cancelado no fluxo do JI, R240). Desdobramento: R306.
+- **🎫 Roadmap do app → Jira, manutenção automática (escrita em 2026-11-18 no PR #233, que nunca foi mergeado; ENTREGUE na `main` em 2026-12-02, portada para a main de hoje, a pedido do usuário: "Sincronize o roadmap do Notion com o Jira, crie e
   mantenha sincronizado os dois; se não formos criar determinada funcionalidade do roadmap nós cancelamos no Jira"):** decisões do usuário —
   um **ÉPICO por área do app**, uma **HISTÓRIA por item do roadmap** (resumo `R### <título>`, rótulos `dexterity-hub`, `roadmap`,
   `roadmap-R###`), **SUBTAREFAS** com a construção; **cancelado = Feito + resolução "Won't Do"** (ou "Não será feito") **+ rótulo `cancelado`**
@@ -34,8 +52,8 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   resposta `{ok, dry, contagens:{criar,transicao,rotulo,resumo,desc,adotar,entregue,cancelar,reabrir,erros}, ids, avisos}` — nunca título nem
   descrição; 502 com mensagem FIXA (o detalhe só no `console.error`). **Dois freios (409 sem `forcar=1`, e a resposta traz os ids):** saídas
   (entregue+cancelar) acima de 15 **ou** de 20% das histórias; edições (desc+resumo) acima de 25. **`?tipo=` desconhecido em qualquer rota do
-  `api/teams.js` = 400** (nunca cai no ranking/cron; conhecidos: aviso, semanal, rentab, kpis, disciplina, custos-odoo, roadmap-jira, agenda-alerta,
-  prioridades, resumo — rota nova = incluir em `TIPOS_CONHECIDOS`). Sem função serverless nova (12). (3) **CI:** job `jira` do
+  `api/teams.js` = 400** (nunca cai no ranking/cron; conhecidos: aviso, semanal, rentab, kpis, disciplina, bloqueios, ajuda, custos-odoo, roadmap-jira,
+  agenda-alerta, prioridades, resumo — rota nova = incluir em `TIPOS_CONHECIDOS`). Sem função serverless nova (12). (3) **CI:** job `jira` do
   `.github/workflows/roadmap-notion.yml`, independente do Notion. **Gatilho:** `deployment_status` (state `success`, ambiente `Production`; `concurrency` fica DENTRO de cada job, e o job só segue se o SHA do deploy for a ponta de `origin/main`) — só
   depois do deploy do SHA no ar, porque a rota é a do site (chamar no `push` rodaria a rota ANTIGA); mais `schedule` diário (rede de segurança, sem
   `saidas`) e `workflow_dispatch` (`dry=1` por padrão; input `antes` = commit de referência das saídas). **Escrita só com a variável do repositório
@@ -48,7 +66,7 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   secret `CRON_SECRET` e a variável `ROADMAP_JIRA_ESCREVER=1` no repositório do GitHub (secret = o da Vercel) e o status **Cancelado** no fluxo do JI.
   **Não verificado contra o Jira real:** o parâmetro `properties` do `search/jql`, o nome do ambiente do deploy da Vercel ("Production") e as
   transições globais 11/21/41; rode antes um disparo manual com `dry=1`. Desdobramentos no roadmap: R240 (status Cancelado), R241 (chave JI no card do 🗺️), R242 (área
-  automática), R243 (aviso no Teams do que o sync fechou), R244 (esforço estimado × horas por História).
+  automática), R243 (aviso no Teams do que o sync fechou — entregue, ver o bullet acima), R244 (esforço estimado × horas por História).
 - **🤝 Parceiros → contrato → projeto → timesheet (previsto × realizado por profissional e dia) (2026-11-29, a pedido do usuário,
   que já tinha pedido "algumas vezes": cadastro de contrato com parceiro — parceiro (seleção ou cadastro), vigência início/fim, apuração
   mensal, prazo de pagamento, conta bancária —; contrato ↔ 1..N projetos com profissionais alocados DENTRO do projeto; grade diária por
