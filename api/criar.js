@@ -584,7 +584,7 @@ function magicoAchaStatus(opcoes, texto) {
 }
 
 // ---- tempo falado -> segundos ("30 minutos", "1h30", "meia hora", "2 horas") ----
-function magicoTempoSeg(txt) {
+export function magicoTempoSeg(txt) {
   if (txt == null) return null;
   let s = magicoNorm(txt).replace(/[.,;:!?]+$/, '').trim();
   if (!s) return null;
@@ -601,7 +601,7 @@ function magicoTempoSeg(txt) {
   if ((m = s.match(/^(\d+(?:\.\d+)?)$/))) return Math.round((+m[1]) * 3600);
   return null;
 }
-function magicoTempoFmt(seg) {
+export function magicoTempoFmt(seg) {
   const h = Math.floor(seg / 3600);
   const mi = Math.round((seg % 3600) / 60);
   if (h && mi) return `${h}h${String(mi).padStart(2, '0')}`;

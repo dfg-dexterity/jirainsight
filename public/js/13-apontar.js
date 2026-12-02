@@ -540,7 +540,7 @@ function renderApontar(){
           <span class="badge com-horas">${fmtH(c.segundos)}</span>
           <span class="badge">${fmtBR(c.inicio)}</span>
           ${c.comentario?`<span class="badge" data-tip="${escA(c.comentario)}">💬</span>`:''}
-          <span class="badge" data-tip="Quem convidou">por ${esc(c.criadoPor||'?')}</span>
+          ${c.origem==='bot'?'<span class="badge cv-bot" data-tip="Você pediu no chat do Teams — confirme e o worklog sai no seu usuário">🤖 pedido seu no Teams</span>':`<span class="badge" data-tip="Quem convidou">por ${esc(c.criadoPor||'?')}</span>`}
           <span class="spacer"></span>
           <button class="btn primario" data-cv-conf="${escA(c.id)}">✓ Apontar ${fmtH(c.segundos)}</button>
           <button class="btn" data-cv-rec="${escA(c.id)}" data-tip="Não participei / não vou apontar">✕</button>

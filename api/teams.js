@@ -59,6 +59,7 @@ import { coletaAtividade } from './_lib/atividade.js';
 import { chamaClaude } from './_lib/ia.js';
 import { magicoCore } from './criar.js';
 import { avisaTeamsDM } from './apontar.js';
+import { botHoras } from './_lib/botHoras.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { montaFotoSemanal, gravaFoto, marcaRealFechado, anotaFoto, leFotos, comparaFotos, segundaDe, diaFotoSemana, dataValida } from './_lib/semanal.js';
 import { rentabFotos, RPFOTO_DIAS_MAX } from './_lib/rentabFoto.js';
@@ -863,6 +864,9 @@ function cartaoAviso(titulo, linhas, link, mencoes) {
 //     HMAC-SHA256; defina o mesmo segredo em TEAMS_BOT_SECRET. A resposta desta
 //     requisição já é a mensagem que aparece no canal.
 //
+// ⏱ HORAS (R116, 2026-12-02): "aponte 2h no COPEL-42 [ontem|segunda|28/11] [: comentário]" cria um convite para a própria pessoa no 📥 Inbox
+// (o bot NUNCA grava worklog nem guarda token) e "quanto eu apontei hoje/ontem/na semana?" responde com as horas dela — api/_lib/botHoras.js.
+//
 // Credenciais do Jira: TEAMS_BOT_JIRA_EMAIL / TEAMS_BOT_JIRA_TOKEN (caem para as
 // da Alexa e depois para a conta de serviço). O ticket sai na conta do bot, mas o
 // RELATOR é a pessoa que pediu, casada pelo e-mail do Teams com o Jira.
@@ -932,7 +936,7 @@ function botLinhasPrevia(p) {
     p.epicoKey ? `🎯 Épico: **${p.epicoNome || p.epicoKey}**` : '',
     p.venc ? `📅 Vencimento: **${dBR(p.venc)}**` : '',
     p.respNome ? `👤 Responsável: **${p.respNome}**` : '',
-    p.tempoTexto ? `⏱ Apontar: **${p.tempoTexto}** (no usuário do bot)` : '',
+    p.tempoTexto ? `⏱ Apontar: **${p.tempoTexto}** (no usuário do bot — para sair no seu, peça "aponte … no COPEL-42" (a chave) depois de criar)` : '',
     p.statusNome ? `🔀 Status ao criar: **${p.statusNome}**` : '',
     p.comentario ? `💬 Comentário: "${String(p.comentario).slice(0, 200)}"${(p.mencoes || []).length ? ` — marcando **${p.mencoes.map((m) => m.nome).join(', ')}**` : ''}` : '',
     ...(p.avisos || []).map((a) => `⚠ ${a}`),
@@ -970,8 +974,15 @@ async function botHandler(res, pedido) {
       'Descreva o ticket em português que eu monto e mostro a prévia antes de criar.',
       `_Exemplo:_ ${BOT_EXEMPLO}`,
       'Posso também **atribuir a alguém**, **apontar horas**, **comentar marcando pessoas** e **mudar o status** no mesmo pedido.',
+      '⏱ **aponte 2h no COPEL-42 ontem** — deixo pronto no seu 📥 Inbox, você confirma com 1 clique.',
+      '📊 **quanto eu apontei hoje?** — respondo com as suas horas.',
       'Responda **sim** para confirmar a prévia, ou **não** para cancelar.']));
   }
+
+  // ⏱ Horas pelo chat (R116): "aponte 2h no COPEL-42" cria um CONVITE PARA SI MESMO (a pessoa confirma no 📥 Inbox, com o token dela — o bot
+  // nunca grava worklog) e "quanto eu apontei hoje?" só lê. Só com verbo + chave + tempo; sem chave o texto segue para o mágico, como sempre.
+  const rh = await botHoras({ texto, quem, resolveEu: () => botAchaJira(quem.email), headersBot: headers, baseJira: base, painel: APP_URL });
+  if (rh) return json(res, 200, botCartao(rh.titulo, rh.linhas, rh.acoes));
 
   const pend = await botPendentes();
   const semEstado = (pend === null);
