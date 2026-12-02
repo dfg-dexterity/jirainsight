@@ -721,9 +721,11 @@ function renderAcoes(){
     // 📥 inbox
     const nIb=(typeof inboxPend==='function')?inboxPend():0;
     // 2026-11-21: "Convites e aprovações" — as menções já contam no 💬 Aguardando sua resposta (único número que mudou de definição)
-    const nIbConv=Math.max(0, nIb-((typeof mencoesPend==='function')?mencoesPend():0));
+    // 2026-12-02: a decisão DEVOLVIDA do plano da semana atual também já conta no 💬 e no 📋 — não triplica aqui.
+    const nIbPdDev=(typeof inboxPlanoDecisoes==='function')?inboxPlanoDecisoes().filter(d=>d.status==='devolvido'&&d.semana===wAtual).length:0;
+    const nIbConv=Math.max(0, nIb-((typeof mencoesPend==='function')?mencoesPend():0)-nIbPdDev);
     const cIb=pcard(nIbConv?'aten':'ok','📥','Convites e aprovações',
-      `<div class="ax-num">${nIbConv}</div><div class="ax-det">${nIbConv?'convites de apontamento, aprovações e avisos esperando você':'nenhum convite ou aprovação esperando você ✅'}</div>`,'inbox', nIbConv?'Resolver →':'Abrir Inbox →');
+      `<div class="ax-num">${nIbConv}</div><div class="ax-det">${nIbConv?'convites de apontamento, aprovações, decisão do seu plano e avisos esperando você':'nenhum convite ou aprovação esperando você ✅'}</div>`,'inbox', nIbConv?'Resolver →':'Abrir Inbox →');
     // 💬 AGUARDANDO SUA RESPOSTA (2026-10-20, a pedido do usuário): menções sem resposta + comentários de OUTRAS pessoas
     // nos SEUS tickets sem nenhuma ação sua depois (atividade de 7 dias do Radar, já carregada) + plano devolvido. Sem
     // leitura nova. O clique abre a 🛠 Gestão nesses tickets (ou as 💬 Menções, quando é só menção).

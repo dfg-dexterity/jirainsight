@@ -38,14 +38,21 @@ function mpGaranteMeu(w, forca, aoTerminar){
   mp.meuB[w]=1;
   mpApi({acao:'meu', semana:w}).then(j=>{
     mp.meuB[w]=0;
-    if(j&&j.ok){ mp.meu[w]={plano:j.plano||null}; mp.gestor=!!j.gestor; mp.erro=''; delete mp.meuErrAt[w]; }
+    if(j&&j.ok){ mp.meu[w]={plano:j.plano||null}; mp.gestor=!!j.gestor; mp.erro=''; delete mp.meuErrAt[w];
+      if(Array.isArray(j.decisoes)) mp.decisoes=j.decisoes; }   // 📋 decisões recentes dos MEUS planos (qualquer semana) — alimentam o 📥 Inbox (19)
     else { mp.erro=(j&&j.erro)||'Falha ao carregar o planejamento.'; mp.meuErrAt[w]=Date.now(); }
     if(aoTerminar) aoTerminar();
-    if(estado.vista==='minhasemana') renderMinhaSemana();
+    if(typeof pintaBadgeInbox==='function') pintaBadgeInbox();
+    if(estado.vista==='inbox'&&typeof renderInbox==='function') renderInbox();
+    else if(estado.vista==='minhasemana') renderMinhaSemana();
     else agendaRenderAcoes();
   }).catch(e=>{ mp.meuB[w]=0; mp.erro=humanizaErro(e); mp.meuErrAt[w]=Date.now(); if(estado.vista==='minhasemana') renderMinhaSemana(); });
   return false;
 }
+function mpDecisoes(){ return (estado.minhasemana.decisoes||[]); }   // leitor: não cria nada
+// Depois de enviar/retirar/reabrir o plano de uma semana, a decisão antiga dele deixa de valer no Inbox.
+function mpTiraDecisoes(plano){ const mp=estado.minhasemana; if(!plano||!plano.id||!Array.isArray(mp.decisoes)) return;
+  mp.decisoes=mp.decisoes.filter(d=>d.id!==plano.id); if(typeof pintaBadgeInbox==='function') pintaBadgeInbox(); }
 function mpPlano(w){ const c=(estado.minhasemana.meu||{})[w]; return c?c.plano:undefined; }
 function mpEditavel(p){ return !p || p.status==='elaboracao' || p.status==='devolvido'; }
 // 📆 Início da apuração do Meu Planejamento (cfg compartilhada): semanas e horas
@@ -1154,20 +1161,20 @@ document.addEventListener('click', async (e)=>{
     const okS=await mpSalvar(); if(okS===false&&mp.sujo) return;
     const pAtual=mpPlano(w);
     const j=await mpApi({acao:'enviar', semana:w, base:(pAtual&&pAtual.atualizadoEm)||''});
-    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; toast('Planejamento enviado para aprovação.','ok'); }
+    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; mpTiraDecisoes(j.plano); toast('Planejamento enviado para aprovação.','ok'); }
     else toast((j&&j.erro)||'Falha ao enviar.', j&&j.conflito?'warn':'err');
     if(j&&j.plano) mp.meu[w]={plano:j.plano};
     mp.rascW=''; renderMinhaSemana(); return; }
   if(t.hasAttribute('data-mp-retirar')){
     const j=await mpApi({acao:'retirar', semana:w, base:(p&&p.atualizadoEm)||''});
-    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; toast('Envio retirado — o plano voltou para elaboração.','ok'); }
+    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; mpTiraDecisoes(j.plano); toast('Envio retirado — o plano voltou para elaboração.','ok'); }
     else toast((j&&j.erro)||'Falha ao retirar.', 'err');
     if(j&&j.plano) mp.meu[w]={plano:j.plano};
     mp.rascW=''; renderMinhaSemana(); return; }
   if(t.hasAttribute('data-mp-reabrir')){
     if(!window.confirm('Reabrir o planejamento aprovado? Uma nova versão será criada e precisará de nova aprovação; a versão aprovada fica no histórico.')) return;
     const j=await mpApi({acao:'reabrir', semana:w, base:(p&&p.atualizadoEm)||''});
-    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; toast(`Planejamento reaberto (versão ${j.plano.versao}).`,'ok'); }
+    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; mpTiraDecisoes(j.plano); toast(`Planejamento reaberto (versão ${j.plano.versao}).`,'ok'); }
     else toast((j&&j.erro)||'Falha ao reabrir.','err');
     if(j&&j.plano) mp.meu[w]={plano:j.plano};
     mp.rascW=''; renderMinhaSemana(); return; }
@@ -1176,7 +1183,7 @@ document.addEventListener('click', async (e)=>{
     if(!window.confirm('Aprovar este planejamento? Ele ficará bloqueado para edição.')) return;
     const idPl=t.getAttribute('data-mp-aprovar');
     const j=await mpApi({acao:'decidir', id:idPl, decisao:'aprovar', base:t.getAttribute('data-mp-base')||''});
-    if(j&&j.ok){ toast('Planejamento aprovado.','ok');
+    if(j&&j.ok){ toast('Planejamento aprovado — a pessoa vê no 📥 Inbox dela.','ok');
       estado.inbox.planos=((estado.inbox.planos)||[]).filter(x=>x.id!==idPl); pintaBadgeInbox();
       mp.meu={}; mp.meuB={}; mp.rel=null; }   // invalida caches: o status novo aparece na hora (cabeçalho, Início e relatórios)
     else toast((j&&j.erro)||'Falha ao aprovar.','err');
@@ -1188,7 +1195,7 @@ document.addEventListener('click', async (e)=>{
     if(!coment){ if(fb){ fb.hidden=false; fb.className='ap-fb err'; fb.textContent='O comentário é obrigatório na devolução.'; } return; }
     const idPl=t.getAttribute('data-mp-devconf');
     const j=await mpApi({acao:'decidir', id:idPl, decisao:'devolver', comentario:coment, base:t.getAttribute('data-mp-base')||''});
-    if(j&&j.ok){ toast('Planejamento devolvido para ajustes.','ok'); fechaModal();
+    if(j&&j.ok){ toast('Planejamento devolvido para ajustes — a pessoa vê no 📥 Inbox dela.','ok'); fechaModal();
       estado.inbox.planos=((estado.inbox.planos)||[]).filter(x=>x.id!==idPl); pintaBadgeInbox();
       mp.meu={}; mp.meuB={}; mp.rel=null; }   // invalida caches: status novo na hora
     else if(fb){ fb.hidden=false; fb.className='ap-fb err'; fb.textContent=(j&&j.erro)||'Falha ao devolver.'; }

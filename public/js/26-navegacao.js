@@ -148,7 +148,7 @@ function abaUltima(gid){ const g=ABAS.find(x=>x.id===gid); if(!g) return null; c
 // nada é buscado por causa da aba). Cada função devolve um número ou null; o texto é o tooltip. ----
 const ABAS_N={
   hoje:    { n:()=>(typeof hjPendentesN==='function')?hjPendentesN():null, tip:'item(ns) do seu dia ainda não feito(s)' },
-  inbox:   { n:()=>(typeof inboxPend==='function'&&estado.inbox&&estado.inbox.carregou)?inboxPend():null, tip:'pendência(s) aguardando você (convites, menções, planos para aprovar)' },
+  inbox:   { n:()=>(typeof inboxPend==='function'&&estado.inbox&&estado.inbox.carregou)?inboxPend():null, tip:'pendência(s) aguardando você (convites, menções, planos para aprovar, decisão do seu plano)' },
   mencoes: { n:()=>(typeof mencoesPend==='function')?mencoesPend():null, tip:'menção(ões) sem resposta' },
   bloqueios: { n:()=>(typeof bqParaMimN==='function')?bqParaMimN():null, tip:'bloqueio(s) esperando você destravar' },
   gestao:  { n:()=>(typeof gestaoVencidos==='function')?gestaoVencidos():null, tip:'ticket(s) vencido(s) entre os abertos' },

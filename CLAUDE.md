@@ -2,6 +2,29 @@
 
 Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexterity IT.
 
+- **📋 Plano aprovado ou devolvido no 📥 Inbox + motivo no Teams (R074, 2026-12-02, a pedido do usuário):** desde 2026-11-09 o dono do
+  plano recebia DM do Teams + push quando o gestor decidia, mas o texto não levava o motivo e o 📥 Inbox não mostrava nada (só os cards
+  da Início). Decisões do usuário — **(1)** a DM do Teams leva o **comentário do gestor (≤ 300 caracteres + "…") e o nome de quem
+  decidiu**; o push segue SEM o comentário (tela bloqueada) · **(2)** plano **aprovado** também aparece no Inbox e conta no selo até
+  "✓ Visto"/abrir ou 7 dias · **(3)** **devolvido** fica até reenviar, dispensar (✕) ou 21 dias · **(4)** o "visto" mora **no servidor,
+  por pessoa** (vale em qualquer aparelho). **Servidor:** `api/_lib/planAviso.js` (funções PURAS, formato v1 no cabeçalho): `planDecisoesDe(rows,
+  vistos, agoraMs)` → `{chave:"<planoId>|<emISO>", id, semana, status, em, por, comentario(≤800), versao}` (só o status ATUAL com o `em` dele,
+  fora vistos e velhos, devolvido antes de aprovado, teto `PLAN_AVISO.MAX`=12), `planVistosMescla` (valida `RE_CHAVE_DECISAO`, poda 60 dias e 40
+  chaves), `planTextoTeams`, `planNomeDe` (tira e-mail; vazio = "gestor"); no `api/config.js`: `planDecisoesMinhas` (lê os planos + a linha de
+  vistos em paralelo) e `planAvisoMsgs` (monta o Teams COM comentário e o push SEM). O `acao:'meu'` devolve **`decisoes`** (`null` = não consegui ler;
+  o plano responde mesmo assim); **`acao:'visto' {chaves[≤20]}`** fica ANTES da seção só-de-gestor, qualquer identificado, grava só a PRÓPRIA linha
+  **`planav_<accountId>`** em `jirainsight_config` (`{v:1, vistos:{chave:ISO}}`, nunca a `default`, merge-duplicates). **Tela:** nenhuma leitura nova
+  no boot — o Inbox reusa o MESMO `meu` da Início via `mpGaranteMeu` (04, guarda `mp.decisoes`, só quando a resposta traz lista); `mpDecisoes()` é
+  leitor, `mpTiraDecisoes(plano)` tira a decisão ao enviar/retirar/reabrir; no 19, `inboxPlanoDecisoes()` (filtra o Set otimista `estado.inbox.pdVistos`),
+  `inboxZeraPd()` (identidade trocada/esquecida zera tudo), `inboxPdVisto(chave)` (otimista, desfaz com aviso se o POST falha), seção **`#ib-pd`** (a
+  PRIMEIRA do Inbox; `[data-ib-pd-abre]` → "Corrigir e reenviar →"/"Abrir o plano →", aprovado aberto já conta como visto; `[data-ib-pd-visto]` ✕ no
+  devolvido, "✓ Visto" no aprovado; comentário do gestor só por `esc`), selo, KPI "📋 Decisões do seu plano" e `ABAS_N.inbox`. Na Início, "📥 Convites e
+  aprovações" desconta a decisão DEVOLVIDA da semana atual (já conta no 💬 e no 📋 — não triplica). **Defeito achado:** o `.cv-lista` do modal de
+  convite tinha `max-height:190px` com rolagem e cortava a 2ª decisão — `#ib-pd .cv-lista` anula (app.css); CSS móvel e iPad no bloco do grupo inbox.
+  Testes (scratchpad `plano-r074-r116/`): `r074-servidor-test` (`node --test`, 21 — 20 falham no código anterior) e `r074-tela-test` (Playwright,
+  33 asserções, fixture `servidor-r074.mjs`, `roda.sh 8805`; 15 falham no código anterior). Processo Notion: **TI-14-011** (Planejamento semanal e
+  aprovação) atualizado. Roadmap: R074 entregue (saiu); R307 novo (histórico das decisões e resposta ao gestor pelo Inbox). Documento:
+  `docs/plano-decisao-inbox-2026-12-02.md`.
 - **🔔 Aviso no Teams do que a sincronização fecha ou reabre (R243, 2026-12-02, a pedido do usuário: o dono do roadmap quer saber quando o Jira
   muda sem ele ver; decisões — DM ao responsável das Histórias, hoje o Diego; avisa cancelou, reabriu, entregou-por-saída, freio 409 e criação
   em massa ≥ 10; sem teto de criação na 1ª rodada real: ≈60 Histórias novas no JI-307 com `sem-area`, classificadas por área depois):**

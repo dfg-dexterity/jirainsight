@@ -2972,6 +2972,12 @@
     border-radius:10px;padding:10px 12px;background:var(--cartao);font-size:13px}
   .cv-row.feito{border-color:#A7F3D0;background:#F0FDF4}
   .cv-lista{display:flex;flex-direction:column;gap:8px;margin-top:10px}
+  /* 📋 R074: decisão do gestor sobre o meu plano (Inbox) */
+  #ib-pd .cv-lista{max-height:none;overflow:visible;border:0;padding:0}   /* a regra .cv-lista do modal de convite (190 px com rolagem) cortava a 2ª decisão */
+  .ib-pd-q{flex:1 1 100%;margin-top:4px;padding:6px 10px;border-left:3px solid var(--linha);color:var(--muted,#6b7280);font-size:13px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap}
+  .ib-pd-st.dev{background:color-mix(in srgb,var(--err) 14%,transparent);color:var(--err);border-color:var(--err)}
+  .ib-pd-st.apr{background:color-mix(in srgb,var(--musgo) 14%,transparent);color:var(--musgo);border-color:var(--musgo)}
+  .ib-pd-row:has(.ib-pd-st.dev){border-left:3px solid var(--err)}
   .rg-pessoas{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:2px 12px;
     max-height:230px;overflow:auto;border:1px solid var(--linha);border-radius:8px;padding:10px;margin-top:6px}
   .rg-pessoas .check{padding-bottom:2px}
