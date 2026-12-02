@@ -25,6 +25,7 @@ serve `public/` na raiz e cada arquivo em `api/*.js` vira um endpoint.
 - `GET|POST /api/config` — config compartilhada do time (metas/ausências/contratos), o **painel do cliente** (`?portal=<token>`) e a **🔐 área do cliente com login** (`?pcli=<ação>`) e a **situação do projeto** do 📋 Status report (`GET ?sr=KEY` público; `POST ?sr=1` com identidade, linha `sr_<KEY>`). A **gravação exige token do Jira** (cabeçalhos `X-Jira-Email`/`X-Jira-Token`).
 - `POST /api/resumo` — resumo executivo por IA (Anthropic).
 - `POST /api/teams` — relatório diário de apontamento no Teams (cron via GitHub Actions).
+  O **bot do Teams** (`{bot:{texto, usuario}}`) cria tickets em português e, desde 2026-12-02, também **aponta horas** (`aponte 2h no COPEL-42 [ontem|segunda|28/11] [: comentário]` deixa um convite pronto no 📥 Inbox da própria pessoa, que confirma com 1 clique — o bot nunca grava worklog) e **consulta** (`quanto eu apontei hoje|ontem|na semana|semana passada?`). Detalhes em `docs/bot-teams-horas-2026-12-02.md`.
 
 **Escrita com o token da própria pessoa** (enviado por requisição, nunca persistido):
 

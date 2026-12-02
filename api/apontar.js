@@ -246,21 +246,46 @@ async function avisaTeamsIndividual(req, { issue, resumo, segundos, inicio, pend
 }
 
 // ---------------- GET: convites pendentes da pessoa ----------------
-async function listarConvites(req, res) {
-  const accountId = String((req.query && req.query.accountId) || '').trim();
-  if (!accountId) return json(res, 400, { erro: 'Informe o accountId.' });
+// 🤖 O SELECT dos pendentes é UM só: o GET do painel e o bot do Teams (api/_lib/botHoras.js) leem por aqui.
+export async function convitesPendentesDe(accountId, { dias = CONVITE_DIAS } = {}) {
   const s = sb();
-  if (!s) return json(res, 200, { ok: true, convites: [], configurado: false });
-  const corte = new Date(Date.now() - CONVITE_DIAS * 86400000).toISOString();
+  if (!s) return null;
+  const corte = new Date(Date.now() - dias * 86400000).toISOString();
   const q = new URLSearchParams({
-    select: 'id,issue,resumo,segundos,inicio,comentario,criado_por_nome,created_at',
+    select: 'id,issue,resumo,segundos,inicio,comentario,criado_por,criado_por_nome,created_at',
     account_id: `eq.${accountId}`,
     status: 'eq.pendente',
     created_at: `gte.${corte}`,
     order: 'created_at.desc',
     limit: '50',
   });
-  const rows = await sbSelect(s, q.toString());
+  return sbSelect(s, q.toString());
+}
+
+// 🤖 Convite PARA SI MESMO criado pelo bot do Teams: a linha é a mesma de um convite de reunião, endereçada a quem pediu; a pessoa
+// confirma com 1 clique no 📥 Inbox e o worklog sai no usuário DELA (token dela, trava do planejamento). O servidor nunca grava
+// worklog por aqui e nunca guarda o token de ninguém.
+export const CONVITE_ORIGEM_BOT = 'bot:teams';
+export async function conviteProprio({ accountId, nome, issue, resumo, segundos, inicio, comentario }) {
+  const s = sb();
+  if (!s) return { ok: false, erro: 'Sem a configuração compartilhada (Supabase) não consigo guardar o pedido.' };
+  const k = String(issue || '').trim().toUpperCase();
+  const seg = Math.round(Number(segundos) || 0);
+  if (!accountId || !RE_ISSUE.test(k) || !(seg >= MIN_SEG && seg <= MAX_SEG) || !RE_DATA.test(String(inicio || ''))) return { ok: false, erro: 'Pedido inválido.' };
+  const row = {
+    grupo: randomUUID(), issue: k, resumo: String(resumo || '').slice(0, 300), segundos: seg, inicio: String(inicio),
+    comentario: String(comentario || '').slice(0, 300), criado_por: CONVITE_ORIGEM_BOT, criado_por_nome: 'Bot do Teams',
+    account_id: String(accountId), nome: String(nome || ''), status: 'pendente', worklog_id: '', erro: '',
+  };
+  try { await sbInsert(s, [row]); } catch (e) { return { ok: false, erro: String((e && e.message) || e).slice(0, 200) }; }
+  return { ok: true, grupo: row.grupo };
+}
+
+async function listarConvites(req, res) {
+  const accountId = String((req.query && req.query.accountId) || '').trim();
+  if (!accountId) return json(res, 400, { erro: 'Informe o accountId.' });
+  const rows = await convitesPendentesDe(accountId);
+  if (rows === null) return json(res, 200, { ok: true, convites: [], configurado: false });
   return json(res, 200, {
     ok: true,
     configurado: true,
@@ -268,6 +293,7 @@ async function listarConvites(req, res) {
       id: r.id, issue: r.issue, resumo: r.resumo || '', segundos: r.segundos,
       inicio: r.inicio, comentario: r.comentario || '',
       criadoPor: r.criado_por_nome || '', criadoEm: r.created_at,
+      origem: r.criado_por === CONVITE_ORIGEM_BOT ? 'bot' : '',
     })),
   });
 }
