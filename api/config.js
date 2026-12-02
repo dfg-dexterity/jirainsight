@@ -105,6 +105,7 @@ import { pushEnviaPara, pushLe, pushInscreve, pushCancela, pushPrefs, pushConfig
 import { leKpis, recorteKpi, kpiChaves, kpiChaveDe, kpiHorizonte, fotosKpi, KPIS_MAX, KPIM_MAX } from './_lib/kpi.js';
 import { leFotosRentab, RE_ID_PLANO, RPDIA_MAX, RPSEM_MAX } from './_lib/rentabFoto.js';
 import { leDisc, leIdsDisc, discRecs, recorteDisc, discChaves, discAlvo, DISC_HOJE_DESDE, DISC_PLAN_ATE, DISC_MAX } from './_lib/disciplina.js';
+import { planDecisoesDe, planVistosMescla, planTextoTeams, planNomeDe, PLAN_AVISO, RE_CHAVE_DECISAO } from './_lib/planAviso.js';
 import {
   portalProjetoPayload, projetosPublicados, contratoDoProjeto, adminProjetos, adminConfig,
   adminItensLista, adminItemEscreve, adminDecisao, adminSugestoes, portalCacheLimpa,
@@ -248,6 +249,34 @@ function planPublico(p, itens) {
   };
 }
 
+// 📋 Decisões recentes dos MEUS planos (R074): o que o gestor aprovou/devolveu, para o 📥 Inbox do dono. `null` = não consegui ler (o plano
+// responde mesmo assim). O "visto" vive na linha `planav_<accountId>` de jirainsight_config (nunca na `default`); falha só dela = sem filtro.
+const planAvLinha = (accountId) => `planav_${accountId}`;
+async function planDecisoesMinhas(base, headers, accountId) {
+  try {
+    const desde = new Date(Date.now() - PLAN_AVISO.DEV_DIAS * 86400000).toISOString();
+    const [rows, vistos] = await Promise.all([
+      sbFetch(base, headers, `${T_PLAN}?account_id=eq.${encodeURIComponent(accountId)}&status=in.(aprovado,devolvido)&updated_at=gte.${encodeURIComponent(desde)}`
+        + '&select=id,semana_inicio,status,versao,aprovado_em,aprovado_por,devolvido_em,devolvido_por,comentario_gestor&order=updated_at.desc&limit=30').then(sbRows),
+      sbFetch(base, headers, `${TABELA}?id=eq.${encodeURIComponent(planAvLinha(accountId))}&select=data`).then(sbRows)
+        .then((r) => (r[0] && r[0].data && r[0].data.vistos) || {}).catch(() => ({})),
+    ]);
+    return planDecisoesDe(rows, vistos, Date.now());
+  } catch (e) { return null; }
+}
+// Mensagens do aviso ao dono do plano: o Teams leva o comentário (≤ 300 caracteres) e o nome de quem decidiu; o push NÃO leva o comentário.
+export function planAvisoMsgs(p, ok, quemStr, comentario, host) {
+  const seg = String((p && p.semana_inicio) || '').slice(0, 10);
+  const dd = `${seg.slice(8, 10)}/${seg.slice(5, 7)}`;
+  const link = `/?v=minhasemana&w=${encodeURIComponent(seg)}`;
+  const url = `https://${host || 'jirainsight.vercel.app'}${link}`;
+  const corpo = ok ? `Seu plano da semana ${dd} foi aprovado` : `Seu plano da semana ${dd} foi devolvido — veja o motivo`;
+  return {
+    teams: planTextoTeams({ ok, dd, por: planNomeDe(quemStr), comentario, url }),
+    push: { titulo: ok ? '✅ Plano aprovado' : '↩ Plano devolvido', corpo, url: link, tag: `plano-${seg}` },
+  };
+}
+
 async function planejamento(req, res, base, headers) {
   const quem = await planAuth(req);
   if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
@@ -260,9 +289,10 @@ async function planejamento(req, res, base, headers) {
     const semana = planSegunda(b.semana);
     if (!semana) return json(res, 400, { ok: false, erro: 'Semana inválida.' });
     const p = await planDe(base, headers, quem.accountId, semana);
-    if (!p) return json(res, 200, { ok: true, plano: null, gestor: await planEhGestor(base, headers, quem) });
+    const [gestorMeu, decisoes] = await Promise.all([planEhGestor(base, headers, quem), planDecisoesMinhas(base, headers, quem.accountId)]);
+    if (!p) return json(res, 200, { ok: true, plano: null, gestor: gestorMeu, decisoes });
     const itens = await planItensDe(base, headers, p.id);
-    return json(res, 200, { ok: true, plano: planPublico(p, itens), gestor: await planEhGestor(base, headers, quem) });
+    return json(res, 200, { ok: true, plano: planPublico(p, itens), gestor: gestorMeu, decisoes });
   }
 
   // ---- salvar: substitui os itens do MEU plano (só em elaboração/devolvido) ----
@@ -384,6 +414,26 @@ async function planejamento(req, res, base, headers) {
   }
 
 
+  // ---- visto: marca decisões do MEU plano como vistas (qualquer pessoa identificada; só a PRÓPRIA linha `planav_<accountId>`) ----
+  if (acao === 'visto') {
+    const chaves = b.chaves;
+    if (!Array.isArray(chaves) || !chaves.length || chaves.length > 20 || !chaves.every((k) => typeof k === 'string' && RE_CHAVE_DECISAO.test(k))) {
+      return json(res, 400, { ok: false, erro: 'Chaves inválidas.' });
+    }
+    if (!quem.accountId) return json(res, 400, { ok: false, erro: 'Identidade sem accountId.' });
+    try {
+      const id = planAvLinha(quem.accountId);
+      const rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=eq.${encodeURIComponent(id)}&select=data`));
+      const vistos = planVistosMescla((rows[0] && rows[0].data && rows[0].data.vistos) || {}, chaves, agora);
+      const r = await sbFetch(base, headers, `${TABELA}?on_conflict=id`, {
+        method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{ id, data: { v: 1, vistos }, updated_at: agora }]),
+      });
+      if (!r.ok) throw new Error(`Supabase ${r.status}`);
+      return json(res, 200, { ok: true, vistos: Object.keys(vistos).length });
+    } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui gravar agora — tente de novo.' }); }
+  }
+
   // ---- Daqui para baixo: ações de GESTOR (ou dono, no caso do "ver") ----
   const gestor = await planEhGestor(base, headers, quem);
 
@@ -436,18 +486,12 @@ async function planejamento(req, res, base, headers) {
     });
     // 🔔 Avisa o DONO do plano (Teams DM, se houver TEAMS_DM_WEBHOOK_URL, + Web Push do iPad). Nunca derruba a decisão: aguarda o aviso com teto
     // de 6 s (o Teams tem 4,5 s e o push 4 s, em paralelo) e DIZ o resultado na resposta — a função da Vercel congela ao responder, então
-    // um aviso deixado para trás se perderia em silêncio. O texto não leva o motivo da devolução (tela bloqueada); só contagens, sem nomes.
+    // um aviso deixado para trás se perderia em silêncio. O Teams leva o motivo (≤ 300 caracteres) e quem decidiu; o push NÃO leva o motivo
+    // (tela bloqueada); a resposta só traz contagens, sem nomes. O Inbox do dono não depende de nenhum dos dois.
     let aviso = { teams: null, push: null, tempoEsgotado: false };
     try {
-      const seg = String(p.semana_inicio || '').slice(0, 10);
-      const dd = `${seg.slice(8, 10)}/${seg.slice(5, 7)}`;
-      const ok = decisao === 'aprovar';
-      const corpo = ok ? `Seu plano da semana ${dd} foi aprovado` : `Seu plano da semana ${dd} foi devolvido — veja o motivo`;
-      const link = `/?v=minhasemana&w=${encodeURIComponent(seg)}`;
-      const envio = notificaPessoas([{ accountId: p.account_id, nome: p.usuario_nome || '', email: p.usuario_email || '' }], () => ({
-        titulo: ok ? '✅ Plano da semana aprovado' : '↩ Plano da semana devolvido',
-        texto: `${corpo}. [Abrir o plano](https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}${link})`,
-      }), { tipo: 'plano', push: () => ({ titulo: ok ? '✅ Plano aprovado' : '↩ Plano devolvido', corpo, url: link, tag: `plano-${seg}` }) });
+      const msgs = planAvisoMsgs(p, decisao === 'aprovar', quemStr, comentario, req.headers && req.headers.host);
+      const envio = notificaPessoas([{ accountId: p.account_id, nome: p.usuario_nome || '', email: p.usuario_email || '' }], () => msgs.teams, { tipo: 'plano', push: () => msgs.push });
       envio.catch(() => {});   // se perder a corrida, a rejeição tardia não vira erro solto
       const r = await Promise.race([envio, new Promise((res2) => setTimeout(() => res2(null), 6000))]);
       if (r) aviso = {

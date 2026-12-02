@@ -278,6 +278,8 @@
   #conteudo .pr-selo,#conteudo .pr-chip{font-size:12px}
   #abas .abas-tela .abas-rot,.abas-tela .abas-rot{font-size:12px}
   #conteudo .campo label{font-size:12px}
+  #conteudo .ib-pd-row>.btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  #conteudo .ib-pd-q{flex:1 1 100%;overflow-wrap:anywhere}
 }
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){

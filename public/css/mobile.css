@@ -312,6 +312,9 @@
   .ib-tela .cv-row>.ap-resumo{flex:1 1 100%}
   .ib-tela .cv-row>.btn.primario{flex:1 1 auto}
   .ib-tela .alx-vazio{padding:12px}
+  /* 📋 decisão do plano (R074): citação em linha inteira, botões com alvo de toque */
+  .ib-tela .ib-pd-row>.btn{min-height:44px;box-sizing:border-box}
+  .ib-tela .ib-pd-q{flex:1 1 100%;font-size:13px}
 
   /* ---------- 💬 Menções (tela e o bloco do Inbox) ---------- */
   :is(.ib-tela,.mn-tela) .mn-card{padding:10px}
