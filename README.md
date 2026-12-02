@@ -65,6 +65,7 @@ scripts/
   check-kpi-paridade.mjs  gate de paridade do 📊 Dashboard de KPIs: ctDados (🏦 Controladoria) × kpiFinanceiro (api/_lib/kpi.js) em ≥ 8 fixtures,
                     ctDadosDeFotos ≡ ctDados nos totais, o caminho misto (foto de um mês + /api/tempo do seguinte) e
                     ctDadosDeFotos([], tempo) ≡ ctAgrega — o número do dashboard e o da Controladoria não podem divergir
+  roadmap-jira-payload.mjs  monta o corpo da sincronização roadmap → Jira (itens do ROADMAP + `saidas` pelo diff do commit) para o job `jira` da CI
   mobile-audit.mjs 📱 auditoria do celular (iPhone emulado) tela a tela — local, não roda na CI
 ```
 
@@ -177,6 +178,8 @@ atividade por pessoa. Tudo em `api/_lib/semanal.js`, funções puras + orquestra
 projetos onde são gerentes (sem `porPessoa` de outros e **sem o texto da IA**). O POST da config recusa
 (403) alteração de `papeis`/`gestores`/`projGerentes` por quem não é gestor/admin pela config atual.
 
+**Roadmap → Jira.** `POST /api/teams?tipo=roadmap-jira[&dry=1][&confirmar=1][&forcar=1]` (exige `CRON_SECRET`; chamada pelo job `jira` da CI depois do deploy) mantém uma História do projeto JI por item do 🗺️ Roadmap. Quando a chamada que escreve cancela, reabre ou entrega uma História, é barrada pelo freio de saídas em massa ou cria 10+ Histórias, o dono do roadmap recebe uma mensagem direta no Teams só com ids `R###` (a resposta traz `aviso:{enviado, motivo, n}`; detalhes em `docs/roadmap-jira-2026-12-02.md`).
+
 **Variáveis na Vercel:** `CRON_SECRET` (obrigatória para o semanal), `TEAMS_GESTORES_WEBHOOK_URL` (canal só
 de gestores), `TEAMS_DM_WEBHOOK_URL` (fluxo do Power Automate para mensagem direta — o mesmo dos convites).
 
@@ -266,6 +269,8 @@ O Dexterity Hub é um **PWA de classe iPad** (decisão do usuário: o mesmo app,
 | `JIRA_CF_PROCESSO` | não | id(s) do campo "Processo" (relatórios AMS) — aceita vários separados por vírgula, usa o 1º preenchido (padrão `customfield_10765,customfield_10761`) |
 | `SUPABASE_URL` / `SUPABASE_ANON_KEY` | não | config compartilhada (`jirainsight_config`), convites de reunião (`jirainsight_convites`) e idempotência da folga-sync (`jirainsight_folgas`) |
 | `TEAMS_WEBHOOK_URL` | não | webhook do canal: relatório diário de apontamento e aviso de convites de reunião |
+| `ROADMAP_JIRA_RESPONSAVEL` | não | accountId do responsável das Histórias do roadmap no Jira e de quem recebe o 🔔 aviso do `?tipo=roadmap-jira` (padrão: o dono do projeto JI) |
+| `ROADMAP_AVISO_EMAIL` | não | e-mail de quem recebe esse aviso por mensagem direta no Teams; sem ele o e-mail vem do Jira pelo accountId acima |
 | `CRON_SECRET` | não | se definida, `/api/teams` exige `Authorization: Bearer <segredo>` (use o mesmo valor no secret do GitHub Actions) |
 | `CLOCKWORK_ESCRITA` | não | `1` ativa o modo direto: ao convidar, tenta criar o worklog dos convidados via API do Clockwork (autor explícito); se a API recusar, o convite segue pendente (fallback automático) |
 | `GITHUB_TOKEN` | não | token do GitHub (`issues:write`) usado pelo **🐞 Reportar bug ou melhoria** para abrir o **issue no GitHub** (`POST /api/criar` com `reportar:1`; o `feedback:true` antigo continua aceito). Sem ele, o ticket do Jira sai e a tela avisa que o GitHub falta configurar |
