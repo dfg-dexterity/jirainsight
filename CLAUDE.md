@@ -1642,6 +1642,22 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   requisição, nunca persistido).
 - Deploy: a branch **`main`** publica na Vercel.
 
+## 🧠 Planejar no Fable, executar em modelo mais barato — SEMPRE (acordo de 2026-12-03, a pedido do usuário)
+
+> Pedido: *"planeje no Fable, execute em outro modelo mais barato; de agora em diante sempre faça assim"* (vinha sendo pedido
+> entrega a entrega desde 2026-11-05). Vale para **toda entrega de código a pedido do usuário**, mesmo quando ele não repetir.
+
+1. **Plano pelo Fable** (subagente com o modelo Fable): lê o código e escreve o plano no scratchpad (`<tema>-plano/plano-fable.md`)
+   com diagnóstico (arquivo:linha), **as decisões do usuário** (no máximo 4, uma recomendada em cada), o desenho, as tarefas T1..Tn
+   autossuficientes (arquivos, contratos, o que não tocar, os testes de cada uma — alguns têm de FALHAR no código antigo), a
+   regressão e o checklist de entrega. Antes, quem orquestra confere os fatos que o plano precisa (dados reais do Jira etc.).
+2. **Decisões ao usuário** pelo diálogo de múltipla escolha, com a recomendada primeiro; nada é construído antes da resposta.
+3. **Execução por um modelo mais barato** (Sonnet), uma tarefa por vez numa worktree no scratchpad (em paralelo só quando as
+   tarefas não dependem uma da outra nem dividem a fixture), cada uma com commit próprio e relatório com números.
+4. **Quem orquestra confere** os números (roda os testes de novo), olha as screenshots, corrige o que for pequeno, pede uma
+   **revisão independente** do diff antes do PR e faz a rotina de entrega (PR, Jira, Notion, Novidades, Roadmap, Guias).
+   Correção de uma linha ou ajuste de texto não precisa do ciclo inteiro — o acordo é para entregas.
+
 ## 📘 Documentação no Notion — MANTER ATUALIZADA
 
 > **Mudança de 2026-09-01 (a pedido do usuário):** a documentação deixou de ser uma
