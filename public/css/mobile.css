@@ -1753,6 +1753,25 @@
   .ptg-m-tot{position:sticky;bottom:0;padding:8px 10px;background:var(--cartao2);border-top:1px solid var(--linha);font-size:13px}
   .ptg-lf label{flex:1 1 45%}.ptg-lf input,.ptg-lf select{width:100%}
 }
+/* 🛠️ Pré-apuração do AMS pelo Jira (16j, modal #ppa): as tabelas viram cartão, alvos de 44 px e campos de 16 px; sem rolagem lateral */
+@media (max-width:560px){
+  #ppa{max-width:100%;min-width:0;overflow-x:hidden}
+  #ppa .scroll-x{overflow-x:visible}
+  #ppa table.ppa-tab,#ppa table.ppa-tab tbody,#ppa table.ppa-tab tr,#ppa table.ppa-tab td{display:block;width:100%;min-width:0;box-sizing:border-box}
+  #ppa table.ppa-tab tr{border:1px solid var(--linha);border-radius:8px;padding:8px 10px;margin:0 0 8px;background:var(--cartao)}
+  #ppa table.ppa-tab td{padding:3px 0;border:0;text-align:left;min-width:0}
+  #ppa table.ppa-tab td.num{text-align:left}
+  #ppa table.ppa-tab td[data-l]::before{content:attr(data-l);display:block;font-size:11px;letter-spacing:.3px;text-transform:uppercase;color:var(--muted)}
+  #ppa table.ppa-tab .ppa-tit{min-width:0;overflow-wrap:anywhere}
+  #ppa table.ppa-tab .ppa-ac{text-align:left;white-space:normal;display:flex;flex-wrap:wrap;gap:8px;padding-top:6px}
+  #ppa :is(.btn,.rt-step){min-height:44px;min-width:44px;box-sizing:border-box}
+  #ppa :is(input[type=text],select){min-height:44px;font-size:16px;box-sizing:border-box;max-width:100%}
+  #ppa a.ppa-k{display:inline-flex;align-items:center;min-height:44px}
+  #ppa details>summary{min-height:44px;display:flex;align-items:center;box-sizing:border-box}
+  #ppa .ppa-sel{align-items:stretch}
+  #ppa .ppa-acoes .btn{flex:1 1 100%}
+  #ppa .ppa-regra-l input{flex:1 1 100%}
+}
 /* ---- fim: negocio ---- */
 
 /* ---- 📱 grupo: config (Admin, Central de configurações, Criar ticket, Onde crio, Reclassificar, Reuniões) ---- */

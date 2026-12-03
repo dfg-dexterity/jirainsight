@@ -2358,6 +2358,12 @@
   .pc-fc-pre{font-weight:600;color:var(--roxo)}
   .pc-pre-l{margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
   .pc-so-pre{border-left:3px solid var(--roxo)}
+  /* ◇ pré-apuração nos itens da 🗓 grade, do 🧾 Odoo e do 💰 caixa (R108, T3) */
+  .ptg-pre{margin-left:6px;min-height:36px}
+  .pc-pre-marca{display:inline-block;margin-left:6px;padding:0 6px;border-radius:999px;border:1px solid var(--roxo);color:var(--roxo);font-size:11.5px;font-weight:600;line-height:1.6;white-space:nowrap}
+  .pc-plano-pre{margin:8px 0;padding:8px 10px;border-radius:8px;border-left:3px solid var(--roxo);background:var(--cartao2);font-size:13px;line-height:1.5}
+  .pc-cx-pre{color:var(--roxo);font-weight:700;cursor:help}
+  .pc-cx-pre-l{color:var(--roxo)}
   /* 🛠️ Pré-apuração do AMS pelo Jira (16j) */
   .ppa{min-width:0;max-width:880px}
   .ppa h3{margin:0 0 4px}

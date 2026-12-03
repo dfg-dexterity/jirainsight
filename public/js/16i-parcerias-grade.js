@@ -98,10 +98,14 @@ async function ptgCarregaJira(jan){
     if(!j||!Array.isArray(j.worklogs)) return;
     st.jiraEm[chave]=Date.now(); const acc=ptgAcc();
     // projeto do Jira (chave) → frentes do contrato
-    const alvo=[]; (st.eu?[...new Set(pcMinhasAlocacoes(acc).map(x=>x.c))]:[ptgContrato()].filter(Boolean)).forEach(c=>pcFrentes(c).forEach(f=>{ if(f.proj) alvo.push({ cid:c.id, fid:f.id, proj:String(f.proj).toUpperCase() }); }));
+    const alvo=[]; (st.eu?[...new Set(pcMinhasAlocacoes(acc).map(x=>x.c))]:[ptgContrato()].filter(Boolean)).forEach(c=>pcFrentes(c).forEach(f=>{ if(f.proj) alvo.push({ cid:c.id, fid:f.id, proj:String(f.proj).toUpperCase(), regra:(typeof pcPreRegra==='function'&&typeof pcPreDonoDe==='function')?pcPreRegra(f).ativa:false }); }));
     const novo={}; alvo.forEach(x=>{ novo[x.cid]=novo[x.cid]||{}; });
+    // Frente AMS com regra de reconhecimento ativa (R108): a dica ▫ só conta os chamados que a regra atribui a ela (pcPreDonoDe = a classificação ÚNICA);
+    // frente sem regra segue o projeto inteiro, como sempre.
+    const donos={}; const donoDe=(proj)=>donos[proj]||(donos[proj]=pcPreDonoDe(j,proj));
     j.worklogs.forEach(w=>{ const d=String(w.d||'').slice(0,10); if(d<jan.ini||d>jan.fim) return; const pk=String(w.p||'').toUpperCase(); if(st.eu&&w.a!==acc) return;
-      alvo.forEach(x=>{ if(x.proj!==pk) return; const k=`${x.fid}|${w.a}|${d}`; novo[x.cid][k]=(novo[x.cid][k]||0)+(Number(w.s)||0)/3600; }); });
+      alvo.forEach(x=>{ if(x.proj!==pk) return; if(x.regra){ const dn=donoDe(pk)[w.pk||w.k]; if(!(dn&&dn.f&&dn.f.id===x.fid&&dn.c&&dn.c.id===x.cid)) return; }
+        const k=`${x.fid}|${w.a}|${d}`; novo[x.cid][k]=(novo[x.cid][k]||0)+(Number(w.s)||0)/3600; }); });
     Object.keys(novo).forEach(cid=>{ const m=st.jira[cid]||(st.jira[cid]={}); Object.keys(m).forEach(k=>{ const d=k.split('|')[2]; if(d>=jan.ini&&d<=jan.fim) delete m[k]; }); Object.assign(m,novo[cid]); });
     if(estado.vista==='parctime') ptgAtualiza();
   }catch(e){} finally{ if(st.jiraBusy===chave) st.jiraBusy=''; void seq; } }
@@ -267,7 +271,7 @@ function ptgFaixa(blocos){ const el=document.getElementById('ptg-faixa'); if(!el
     h=`<b>${esc(jan.rot)}</b> · meu previsto <b>${ptgN(p)}h</b> · meu realizado <b>${ptgN(r)}h</b> · saldo <b class="${s<0?'ptg-neg':s>0?'ptg-pos':''}">${ptgSaldoTxt(s)}h</b>${sem?` · <span class="ptg-sem-t">⚠ ${sem} dia(s) útil(eis) sem lançamento</span>`:' · em dia ✅'}`; }
   else{ const b=blocos[0]; const G=b.G; const ci=G.ciclos.find(x=>x.ym===jan.ym)||G.ciclos[0]; const rotF={ prev:'previsão', apur:'apurado', parcial:'apurado em parte', misto:'misto' }[ci?ci.fonte:'']||'';
     let rs=''; if(ci&&ptgVeR$()){ let v=0; G.frentes.forEach(f=>{ const x=ci.porFrente[f.id]; if(x) v+=x.h*pcFrVh(b.c,f); }); rs=` · <span class="ptg-rs" title="valor-hora × horas que vão para a nota (só para gestor/negócio)">${esc(fmtBRL(v))}</span>`; }
-    h=ci?`<b>Ciclo ${esc(jan.rot)}</b>${ci.nota?` · nota em ${dataBR(ci.nota).slice(0,5)}`:''}: previsto <b>${ptgN(ci.p)}h</b> · realizado <b>${ptgN(ci.r)}h</b> · ✔ apurado <b>${ci.apur!=null?ptgN(ci.apur)+'h':'—'}</b> · <b>vai para a nota: ${ptgN(ci.vaiNota)}h</b> (${esc(rotF)})${rs}${G.semLanc?` · <span class="ptg-sem-t">⚠ ${G.semLanc} lançamento(s) de dia útil faltando</span>`:''}${ptgDifApurHTML(b,ci)}${ptgBotaoApurarHTML(b,ci)}`
+    h=ci?`<b>Ciclo ${esc(jan.rot)}</b>${ci.nota?` · nota em ${dataBR(ci.nota).slice(0,5)}`:''}: previsto <b>${ptgN(ci.p)}h</b> · realizado <b>${ptgN(ci.r)}h</b> · ✔ apurado <b>${ci.apur!=null?ptgN(ci.apur)+'h':'—'}</b> · <b>vai para a nota: ${ptgN(ci.vaiNota)}h</b> (${esc(rotF)})${rs}${G.semLanc?` · <span class="ptg-sem-t">⚠ ${G.semLanc} lançamento(s) de dia útil faltando</span>`:''}${ptgDifApurHTML(b,ci)}${ptgBotaoApurarHTML(b,ci)}${ptgBotaoPreHTML(b)}`
       :`Sem ciclo de faturamento nesta janela.`;
     if(st.fid&&st.fid!=='todos'){ const todos=pcGradeCalc(b.c,{ de:jan.ini, ate:jan.fim, hoje:hojeSP() },ptgReal(b.c.id),{}); h+=`<br><span class="muted small">Contrato (todos os projetos, neste ciclo): previsto ${ptgN(todos.tot.p)}h · realizado ${ptgN(todos.tot.r)}h</span>`; }
     const pn=ptgParcNome(b.c); const irmaos=pcListaR().filter(x=>ptgParcId(x)===ptgParcId(b.c)).length; if(irmaos>1) h+=`<br><span class="muted small">Parceiro ${esc(pn)}: ${irmaos} contratos — troque o contrato acima para ver os outros.</span>`; }
@@ -283,6 +287,9 @@ function ptgDifApurHTML(b,ci){ if(!ci||ci.apur==null) return ''; let r=0,a=0; co
   return ` · <span class="ptg-dif" title="O realizado lançado na grade difere da apuração gravada no ciclo. Nada muda sozinho: use ✔ Apurar pelo timesheet se o realizado for o certo.">⚠ realizado ${ptgN(r)}h · apurado ${ptgN(a)}h${por?' '+por:''} — diferença ${ptgSaldoTxt(dif)}h</span>`; }
 function ptgBotaoApurarHTML(b,ci){ const st=ptgSt(); if(st.eu||!ci||!pcPodeEditar()) return ''; const um=st.fid&&st.fid!=='todos';
   return ` <button type="button" class="btn ptg-apurar" data-ptg-apurar="1" title="Grava o realizado lançado nesta grade como a apuração do ciclo (o que vai para a nota, o Odoo e o caixa). Pede confirmação.">✔ Apurar ${um?'este projeto':'o ciclo'} pelo timesheet</button>`; }
+// 🛠️ Pré-apurar AMS pelo Jira (R108): só quando o contrato tem frente AMS ligada a um projeto do Jira; abre o modal do 16j já no ciclo da grade.
+function ptgBotaoPreHTML(b){ const st=ptgSt(); if(st.eu||typeof ppaAbre!=='function') return ''; const tem=pcFrentes(b.c).some(f=>pcFrTipo(f)==='ams'&&String(f.proj||'').trim()); if(!tem) return '';
+  return ` <button type="button" class="btn ptg-pre" data-ptg-pre="1" title="Soma as horas dos chamados do Jira que são desta frente AMS e grava como pré-apuração do ciclo (a apuração oficial, quando chegar, substitui).">🛠️ Pré-apurar AMS pelo Jira</button>`; }
 // ✔ Apurar pelo timesheet (D2): realizado do ciclo → c.apur[ym][projeto] = {h, fonte:'timesheet'}. Ciclo que ainda não terminou entra
 // como PARCIAL até hoje (o resto do ciclo continua previsto). Reapurar ciclo já apurado = só gestor/admin, com confirmação.
 function ptgApurar(){ const st=ptgSt(); const blocos=ptgBlocos(); const b=blocos[0]; const jan=ptgJanela(); if(st.eu||!b||!jan) return; const c=b.c, G=b.G;
@@ -494,6 +501,7 @@ async function ptgInicioCarrega(acc,alocs){
     if(t.closest('[data-ptg-hoje]')){ st.ym=''; st.rolouHoje=false; ptgPinta(); ptgCarrega(false); estadoParaURL(); setTimeout(()=>ptgRolaHoje(false),30); return; }
     const eu=t.closest('[data-ptg-eu]'); if(eu){ if(eu.getAttribute('data-ptg-eu')==='1'&&!idApontar()){ abreIdentidade('ver e lançar as suas horas em projeto de parceiro',{ depois:()=>{ st.eu=true; st.ym=''; vaiPara('parctime'); } }); return; } st.eu=eu.getAttribute('data-ptg-eu')==='1'; st.ym=''; st.rolouHoje=false; recarregaTudo(false); estadoParaURL(); return; }
     if(t.closest('[data-ptg-apurar]')){ ptgApurar(); return; }
+    if(t.closest('[data-ptg-pre]')){ const jn=ptgJanela(); const cc=ptgContrato(); if(jn&&cc&&typeof ppaAbre==='function') ppaAbre(cc.id,'',jn.ym); return; }
     if(t.closest('[data-ptg-recarrega]')){ recarregaTudo(true); return; }
     if(t.closest('[data-ptg-id]')){ abreIdentidade('lançar as suas horas em projeto de parceiro',{ depois:()=>{ recarregaTudo(true); } }); return; }
     const al=t.closest('[data-ptg-aloca]'); if(al){ ptgAbreAloca(al.getAttribute('data-ptg-aloca')); return; }
