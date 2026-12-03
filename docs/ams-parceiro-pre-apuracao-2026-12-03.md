@@ -83,7 +83,7 @@ que "não casou com nenhuma frente".
 - **I4** pré completa **não** trava o realizado de quem não é gestor (tela e servidor); a oficial continua travando.
 - **I5** ciclo em andamento grava `{parcial:true, ate:hoje}` e `pcFrPeriodo` soma a estimativa do resto.
 - **I7** (revisão) só disputam o chamado as frentes **vigentes** no recorte do ciclo (`pcPreVigente`: contrato que já acabou, que só começa depois ou frente com `f.de` depois do recorte ficam de fora) — o contrato renovado (⧉) não entra em conflito com o antigo; a frente que a tela mostra sempre entra; em conflito entre contratos diferentes o nome leva o código do contrato (`PC-009 · AMS Axia`).
-- **I8** (revisão) na mescla de três vias, pré × oficial nunca vira híbrido: `pcApurMesclaGuarda(local, remoto, mesclado)` (chamada em `cfgAdotaRemoto`) devolve a entrada oficial inteira; duas pré ou ausência seguem a mescla normal.
+- **I8** (revisão) na mescla de três vias, pré × oficial nunca vira híbrido: `pcApurMesclaGuarda(local, remoto, mesclado, base)` (chamada em `cfgAdotaRemoto` com a base da mescla) devolve a entrada oficial inteira — a não ser que a oficial seja a da base sem mudança e o outro lado tenha gravado a pré (quem gravou tirou a oficial de propósito com ↺: vale a pré inteira); duas pré ou ausência seguem a mescla normal.
 - **I6** `Σ chamados.h == h` e `Σ pessoas.h == h`; um chamado nunca conta em duas frentes (o conflito não soma em nenhuma até alguém decidir).
 
 ## Leitura e permissões
@@ -103,7 +103,7 @@ que "não casou com nenhuma frente".
 | `r108-tela-test.mjs` | Playwright (`servidor-r108.mjs` + `dcp-fixture.mjs`) | 97 | quase todos (não existe botão nem modal) |
 | `r108-grade-test.mjs` | Playwright | 72 | botão da grade, dica ▫ filtrada, marcas do Odoo e do caixa, apuração por não gestor sobre a pré |
 | `r108-e2e-test.mjs` | Playwright, 2 pessoas | 75 | o aceite inteiro — 10 passos |
-| `r108-revisao-test.mjs` | Playwright | 34 | 24 (um grupo por achado da revisão de código: contrato renovado, notas, identidade, mescla, ↻, rascunho, ◇ × apurado, `ks`) |
+| `r108-revisao-test.mjs` | Playwright | 36 | 24 (um grupo por achado da revisão de código: contrato renovado, notas, identidade, mescla, ↻, rascunho, ◇ × apurado, `ks`) |
 
 O aceite (`r108-e2e-test`): 1 cadastrar termos → 2 pré-apurar o ciclo fechado (incluir o RITM, ignorar a reunião, gravar) → 3 🧾 por ciclo, próximas notas e 💰 caixa
 (24,67 h × R$ 200 no lugar da estimativa) → 4 Odoo com a marca e o aviso → 5 reabrir no ciclo seguinte, por outra pessoa: o RITM entra sozinho e a reunião segue
@@ -118,7 +118,7 @@ Regressão: `parc-modelo` 148, `parc-servidor` 45, `parc-cadastro` 116, `parc-fo
 5. ↻ que falha com dados antigos na tela avisa ("os números são da leitura anterior") e desliga o gravar · 6. o texto digitado em "Reconhecer no Jira" é um rascunho (`_ppa.rasc`) que nenhum outro botão apaga; Gravar e Salvar só as escolhas com rascunho diferente do aplicado reaplicam, avisam e não gravam ·
 7. a 🗓 grade (`ci.preH/nPre/nAp`) e o resumo do cartão (`T.pre/nPre`) separam "◇ pré" de "✔ apurado" ·
 8. `ks` na pré; "Salvar só as escolhas" refaz a pré do ciclo aberto na MESMA gravação (sem chamado = apaga e diz); `pcPreSobrepoe` + `[data-ppa-sobrepoe]` avisam quando a pré de outra frente do projeto usa chamados que mudaram de frente (não bloqueia; depois de gravar com aviso o modal fica aberto).
-Teste: `r108-revisao-test.mjs` (Playwright, 34 casos; 24 falham no código anterior, fd8d62f). `r108-modelo-test` passou a esperar `ks` na pré gravada (129).
+Teste: `r108-revisao-test.mjs` (Playwright, 36 casos; 24 falham no código anterior, fd8d62f; R4e–R4f vieram da conferência do orquestrador: oficial da base sem mudança × pré gravada do outro lado = vale a pré). `r108-modelo-test` passou a esperar `ks` na pré gravada (129).
 
 ## Riscos conhecidos
 

@@ -245,16 +245,19 @@ function pcApurOficial(ap){ return !!ap&&!ap.pre; }
 // Mescla de três vias da cfg (01 › cfgAdotaRemoto): a pré NUNCA se mistura com uma oficial. `mesclado` é o resultado do cfgMescla3 (alterado no lugar e devolvido);
 // onde um lado é oficial (existe e não é `pre`) e o OUTRO é uma pré, o mesclado fica com a entrada oficial INTEIRA (cópia); duas oficiais, ausência ou exclusão = mescla normal.
 // Casa contratos por `id` em `parcerias[]`; contrato que não existe mais no mesclado é ignorado.
-function pcApurMesclaGuarda(local, remoto, mesclado){
-  const L=(local&&Array.isArray(local.parcerias))?local.parcerias:[], R=(remoto&&Array.isArray(remoto.parcerias))?remoto.parcerias:[], M=(mesclado&&Array.isArray(mesclado.parcerias))?mesclado.parcerias:[];
+function pcApurMesclaGuarda(local, remoto, mesclado, base){
+  const L=(local&&Array.isArray(local.parcerias))?local.parcerias:[], R=(remoto&&Array.isArray(remoto.parcerias))?remoto.parcerias:[], M=(mesclado&&Array.isArray(mesclado.parcerias))?mesclado.parcerias:[], B=(base&&Array.isArray(base.parcerias))?base.parcerias:[];
+  const igual=(a,b)=>JSON.stringify(a===undefined?null:a)===JSON.stringify(b===undefined?null:b);
   const of=(x)=>!!x&&typeof x==='object'&&!x.pre; const cp=(x)=>JSON.parse(JSON.stringify(x));
   const ent=(c,ym,fid)=>{ const a=c&&c.apur&&typeof c.apur==='object'?c.apur[ym]:null; return (a&&typeof a==='object')?a[fid]:undefined; };
-  M.forEach(cm=>{ if(!cm||typeof cm!=='object'||!cm.id) return; const cl=L.find(x=>x&&x.id===cm.id), cr=R.find(x=>x&&x.id===cm.id);
+  M.forEach(cm=>{ if(!cm||typeof cm!=='object'||!cm.id) return; const cl=L.find(x=>x&&x.id===cm.id), cr=R.find(x=>x&&x.id===cm.id), cb=B.find(x=>x&&x.id===cm.id);
     const ap=(c)=>(c&&c.apur&&typeof c.apur==='object')?c.apur:{}; const yms=new Set([...Object.keys(ap(cl)),...Object.keys(ap(cr))]);
     yms.forEach(ym=>{ const fids=new Set([...Object.keys(ap(cl)[ym]||{}),...Object.keys(ap(cr)[ym]||{})]);
-      fids.forEach(fid=>{ const lo=ent(cl,ym,fid), re=ent(cr,ym,fid); let poe=null;
+      fids.forEach(fid=>{ const lo=ent(cl,ym,fid), re=ent(cr,ym,fid), ba=ent(cb,ym,fid); let poe=null;
         if(of(lo)&&of(re)) return;                         // duas oficiais: mescla normal
-        if(of(re)&&lo&&lo.pre) poe=re; else if(of(lo)&&re&&re.pre) poe=lo; else return;   // só o caso da pré × oficial: o resto (apagar, ausente) é da mescla normal
+        // só o caso da pré × oficial (o resto — apagar, ausente — é da mescla normal). Vale a oficial INTEIRA, a não ser que o lado
+        // oficial seja o que veio da base sem mudança e o da pré tenha mudado: aí quem gravou a pré tirou a oficial de propósito (↺).
+        if(of(re)&&lo&&lo.pre) poe=(igual(re,ba)&&!igual(lo,ba))?lo:re; else if(of(lo)&&re&&re.pre) poe=(igual(lo,ba)&&!igual(re,ba))?re:lo; else return;
         if(!cm.apur||typeof cm.apur!=='object') cm.apur={}; if(!cm.apur[ym]||typeof cm.apur[ym]!=='object') cm.apur[ym]={}; cm.apur[ym][fid]=cp(poe); }); }); });
   return mesclado; }
 // Chamados que mudaram de frente depois de uma pré gravada (modal 🛠️ depois de gravar/salvar): devolve [{ c, f, ym, lado:'esta'|'outra' }] — a pré de `lado` está velha.
