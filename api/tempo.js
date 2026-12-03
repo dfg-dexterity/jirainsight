@@ -39,7 +39,7 @@ export default async function handler(req, res) {
 
     const enr = await worklogsEnriquecidos(r.startDate, r.endDate, { comentarios });
     const payload = {
-      meta: { ...r, totalWorklogs: enr.worklogs.length, comentarios },
+      meta: { ...r, totalWorklogs: enr.worklogs.length, comentarios, truncado: !!enr.truncado },
       pessoas: enr.pessoas,
       projetos: enr.projetos,
       resumos: enr.resumos,

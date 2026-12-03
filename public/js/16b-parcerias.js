@@ -103,7 +103,9 @@ function pcCopia(c){ const x=JSON.parse(JSON.stringify(c||{}));
   ['odoo','extras','prev','diario','ajustes','rateios','apur','odooDesde','hist','cod','criadoEm','criadoPor','atualizadoEm','atualizadoPor'].forEach(k=>{ delete x[k]; });
   x.id=pcId('pc'); x.ajustes={}; x.hist=[]; x.consultoria=(String(c.consultoria||'').trim()+' (cópia)').slice(0,120);
   x.docs=(Array.isArray(x.docs)?x.docs:[]).map(d=>Object.assign({}, d, { id:pcId('dc') }));
-  const frIds={}; x.frentes=(Array.isArray(x.frentes)?x.frentes:[]).filter(f=>f&&f.id).map(f=>{ const n=pcId('fr'); frIds[f.id]=n; return Object.assign({}, f, { id:n }); });   // 🗂 projetos com ids novos; os trechos acompanham
+  const frIds={}; x.frentes=(Array.isArray(x.frentes)?x.frentes:[]).filter(f=>f&&f.id).map(f=>{ const n=pcId('fr'); frIds[f.id]=n; const q=Object.assign({}, f, { id:n });
+    if(q.jira&&typeof q.jira==='object'){ const t=String(q.jira.termos||'').trim(); if(t) q.jira={ termos:t }; else delete q.jira; } else delete q.jira;   // 🛠️ a regra de texto acompanha; as exceções ticket a ticket (jira.tk) são da vida DESTE contrato
+    return q; });   // 🗂 projetos com ids novos; os trechos acompanham
   x.equipe=(Array.isArray(x.equipe)?x.equipe:[]).map(p=>{ const q=Object.assign({}, p, { id:pcId('rc'), regras:(Array.isArray(p.regras)?p.regras:[]).map(r=>Object.assign({}, r, { id:pcId('rg'), fr:(r&&r.fr&&frIds[r.fr])||'' })) }); delete q.dias; return q; });   // rec.dias (exceção por dia) é da vida DESTE contrato e vem chaveado pelos ids antigos dos projetos
   x._dupDe={ id:c.id, cod:pcCod(c), nome:c.consultoria||'' }; return x; }
 
@@ -302,7 +304,7 @@ function pcFrPeriodo(c, f, P){ const ini=P.iniPlano||P.ini, fim=P.fimPlano||P.fi
     const desde=pcData(ap.desde)&&ap.desde>ini?ap.desde:'', ate=pcData(ap.ate)&&ap.ate<fim?ap.ate:'';
     resto=(desde?pcFrPrevisto(c,f,ini,pcMaisDias(desde,-1)):0)+(ate?pcFrPrevisto(c,f,proxDia(ate),fim):0);
     h=(Number(ap.h)||0)+resto; fonte='parcial'; }
-  h=Math.round(h*100)/100; return { h, prev, ap, fonte, resto:Math.round(resto*100)/100, vh, v:Math.round(h*vh*100)/100 }; }
+  h=Math.round(h*100)/100; return { h, prev, ap, fonte, resto:Math.round(resto*100)/100, vh, v:Math.round(h*vh*100)/100, ...(ap&&ap.pre?{ pre:true }:{}) }; }   // `pre` só existe quando a apuração é a pré do Jira (aditivo: sem pré o objeto é o de antes, bit a bit)
 // O planejamento de um contrato COM projetos: cada período × frente pela regra acima; as colunas por pessoa
 // continuam sendo o que os trechos dizem (base do 👥). `semApur` = período já fechado com previsão e sem apuração.
 function pcPlanejamentoFrentes(c){
@@ -320,16 +322,16 @@ function pcPlanejamentoFrentes(c){
   if(!de||!ate||ate<de) return { ...base, periodos:[], totalH:0, totalV:0, totalHAuto:0, totalVAuto:0, nApur:0, nSemApur:0, de, ate };
   const periodos=pcPeriodos(c,de,ate).map(P=>{
     const porPessoa={}; eq.forEach(p=>{ const h=r2(pcHorasRec(p,P.iniPlano,P.fimPlano)); if(h>0){ porPessoa[p.id]=h; porRec[p.id]+=h; } });
-    const porFr={}; let horas=0, valor=0, hAuto=0, vAuto=0, nAp=0, semApur=false;
+    const porFr={}; let horas=0, valor=0, hAuto=0, vAuto=0, nAp=0, nPr=0, semApur=false;
     frs.forEach(f=>{ const x=pcFrPeriodo(c,f,P); porFr[f.id]=x; horas+=x.h; valor+=x.v; hAuto+=x.prev; vAuto+=x.prev*x.vh;
-      const T=totFr[f.id]; T.h+=x.h; T.v+=x.v; T.prev+=x.prev; if(x.ap){ T.apur+=Number(x.ap.h)||0; T.nApur++; nAp++; }
+      const T=totFr[f.id]; T.h+=x.h; T.v+=x.v; T.prev+=x.prev; if(x.ap){ T.apur+=Number(x.ap.h)||0; T.nApur++; nAp++; if(x.ap.pre){ nPr++; T.pre=(T.pre||0)+(Number(x.ap.h)||0); T.nPre=(T.nPre||0)+1; } }
       if(P.fim<hoje&&x.resto>0) semApur=true; });   // fechou e ainda há parte do período só na previsão
-    return { ...P, du:pcDiasUteis(P.iniPlano,P.fimPlano), porPessoa, porFr, horasAuto:r2(hAuto), valorAuto:r2(vAuto), horas:r2(horas), valor:r2(valor), manH:false, manV:false, nApur:nAp, semApur };
+    return { ...P, du:pcDiasUteis(P.iniPlano,P.fimPlano), porPessoa, porFr, horasAuto:r2(hAuto), valorAuto:r2(vAuto), horas:r2(horas), valor:r2(valor), manH:false, manV:false, nApur:nAp, ...(nPr?{ nPre:nPr, ...(P.fim<hoje?{ soPre:true }:{}) }:{}), semApur };
   });
-  Object.keys(porRec).forEach(k=>{ porRec[k]=r2(porRec[k]); }); Object.values(totFr).forEach(T=>{ T.h=r2(T.h); T.v=r2(T.v); T.prev=r2(T.prev); T.apur=r2(T.apur); });
+  Object.keys(porRec).forEach(k=>{ porRec[k]=r2(porRec[k]); }); Object.values(totFr).forEach(T=>{ T.h=r2(T.h); T.v=r2(T.v); T.prev=r2(T.prev); T.apur=r2(T.apur); if(T.pre!=null) T.pre=r2(T.pre); });
   const soma=(fn)=>r2(periodos.reduce((s,P)=>s+fn(P),0));
   return { ...base, periodos, totalH:soma(P=>P.horas), totalV:soma(P=>P.valor), totalHAuto:soma(P=>P.horasAuto), totalVAuto:soma(P=>P.valorAuto),
-    nApur:periodos.reduce((s,P)=>s+P.nApur,0), nSemApur:periodos.filter(P=>P.semApur).length, de, ate };
+    nApur:periodos.reduce((s,P)=>s+P.nApur,0), ...(periodos.some(P=>P.nPre)?{ nPre:periodos.reduce((s,P)=>s+(P.nPre||0),0) }:{}), nSemApur:periodos.filter(P=>P.semApur).length, de, ate };
 }
 // Horas efetivas de uma frente por MÊS CIVIL (para a 💹 Rentabilidade): cada período é rateado pelos dias úteis
 // que caem em cada mês.
@@ -760,7 +762,7 @@ function pcDocsHTML(c, gestor){
 // 💰 Data prevista do recebimento de um período: dia da nota + prazo do contrato (dias corridos).
 function pcMaisDias(s, n){ const [y,m,d]=String(s).split('-').map(Number); return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10); }
 function pcRecebeEm(c, P){ return pcData(P&&P.nota)?pcMaisDias(P.nota,pcPrazo(c)):''; }
-const PC_FONTE_ROT={ apur:['✔','apurado — horas aprovadas no parceiro'], parcial:['◐','apurado em parte + previsto do resto do período'], prev:['','previsto pela alocação/estimativa'], timesheet:['🗓','apurado pelo timesheet — realizado lançado na grade'] };
+const PC_FONTE_ROT={ apur:['✔','apurado — horas aprovadas no parceiro'], parcial:['◐','apurado em parte + previsto do resto do período'], prev:['','previsto pela alocação/estimativa'], timesheet:['🗓','apurado pelo timesheet — realizado lançado na grade'], pre:['◇','pré-apuração pelo Jira — aguardando a apuração oficial'] };
 function pcPessoasOpts(){ const pessoas=(typeof pessoasUnidas==='function')?pessoasUnidas():{}; const ocultos=new Set((cfg.ocultos||[]).map(o=>o&&o.a).filter(Boolean));
   return Object.entries(pessoas).filter(([a,p])=>!ocultos.has(a)&&!(typeof RE_EXCLUIR!=='undefined'&&RE_EXCLUIR.test((p&&p.nome)||''))).sort((x,y)=>((x[1]&&x[1].nome)||'').localeCompare((y[1]&&y[1].nome)||'','pt')); }
 // Os profissionais de UM projeto = as pessoas com trecho (ou exceção de dia) nele. Leitor: não cria nada.
@@ -781,7 +783,7 @@ function pcAbreGrade(cid, fid, ym){
 function pcProjCardHTML(c, f, P, gestor, hoje, opts){
   const st=estado.parcerias||{}; const tipo=pcFrTipo(f); const k=`${escA(c.id)}|${escA(f.id)}`; const T=(P.totFr||{})[f.id]||{ h:0, v:0, apur:0, nApur:0 };
   const cat=(typeof pcCat==='function')?pcCat():null; const anals=(cat&&cat.analiticas)||[]; const vhC=Math.max(0,Number(c.valorHora)||0);
-  const prox=P.periodos.filter(x=>x.fimPlano>=hoje).slice(0,3); const ultAp=Object.keys(pcApur(c)).filter(ym=>pcApurDe(c,ym,f.id)).sort().pop();
+  const prox=P.periodos.filter(x=>x.fimPlano>=hoje).slice(0,3); const ultAp=Object.keys(pcApur(c)).filter(ym=>{ const a=pcApurDe(c,ym,f.id); return a&&!a.pre; }).sort().pop(); const ultPre=Object.keys(pcApur(c)).filter(ym=>{ const a=pcApurDe(c,ym,f.id); return a&&a.pre; }).sort().pop(); const nOf=(T.nApur||0)-(T.nPre||0), hOf=Math.round(((T.apur||0)-(T.pre||0))*100)/100;
   const recs=pcRecsDoProjeto(c,f.id); const nDiaAnt=Object.keys(pcDiario(c)[f.id]||{}).filter(d=>pcDiaMan(c,f.id,d)!=null).length;
   const fld=(rot, html, tip)=>`<div class="campo"${tip?` data-tip="${escA(tip)}"`:''}><label>${rot}</label>${html}</div>`;
   const txt=(campo, val, ph, w)=>gestor?`<input type="text" data-pc-fr="${k}|${campo}" value="${escA(val==null?'':String(val))}" placeholder="${escA(ph||'')}" style="${w||''}">`:esc(val==null||val===''?'—':String(val));
@@ -829,10 +831,12 @@ function pcProjCardHTML(c, f, P, gestor, hoje, opts){
         ${fld('Reconhecer na planilha', txt('casar', f.casar, 'ex.: PTC-29028; SUMITOMO', 'min-width:170px'), 'Trechos de texto (separados por ;) que identificam as linhas deste projeto na planilha de apontamentos do parceiro — o 📥 importador usa')}
         ${fld('Valor-hora (R$)', gestor?`<input type="number" min="0" step="0.01" data-pc-fr="${k}|vh" value="${escA(f.vh?String(f.vh):'')}" placeholder="${escA(vhC?String(vhC):'do contrato')}" style="width:110px">`:(f.vh?fmtBRL(f.vh):`do contrato${vhC?' ('+fmtBRL(vhC)+')':''}`), 'Vazio = o valor-hora do contrato')}
         ${tipo==='ams'?fld('Desde', gestor?`<input type="date" data-pc-fr="${k}|de" value="${escA(f.de||'')}">`:(f.de?dataBR(f.de):'—'), 'A partir de quando a estimativa vale (o início do atendimento). Os períodos fechados depois disso sem apuração ficam com ⚠'):''}
+        ${tipo==='ams'?fld('Reconhecer no Jira', txt('jiraTermos', (f.jira&&f.jira.termos)||'', 'ex.: Cast > Axia; INC0', 'min-width:190px'), 'Trechos de texto (separados por ;) que identificam os chamados DESTE cliente pelo título no projeto do Jira — a 🛠️ pré-apuração usa. O que não casar fica em "sem regra" para você incluir ou ignorar.'):''}
         ${tipo==='ams'?fld('Estimativa (h/mês)', gestor?`<input type="number" min="0" step="0.5" data-pc-fr="${k}|estMes" value="${escA(f.estMes?String(f.estMes):'')}" placeholder="ex.: 30" style="width:90px">`:fmtHd(Number(f.estMes)||0), 'Quanto deve vir de chamado por mês — a previsão dos períodos ainda não apurados (o 📥 importador sugere pela média)'):''}
         ${fld('🎯 Objeto de resultado', acSel, 'Conta analítica do Odoo que recebe 100% do item deste projeto; vazio = o rateio padrão do contrato (🧾 Faturamentos)')}
       </div></details>
-    <div class="muted small pc-fr-res">No contrato: <b>${fmtHd(T.h)}</b> · <b>${fmtBRL(T.v)}</b>${T.nApur?` · ✔ apurado em ${T.nApur} período(s) (${fmtHd(T.apur)})${ultAp?`, o último em ${esc(labelMesAbbr(ultAp))}`:''}`:' · nada apurado ainda'}${prox.length?` · próximos: ${prox.map(x=>{ const cel=x.porFr&&x.porFr[f.id]; return `${esc(labelMesAbbr(x.ym))} ${fmtHd(cel?cel.h:0)}`; }).join(' · ')}`:''}</div></div>`;
+    ${tipo==='ams'&&typeof ppaLinhaCartaoHTML==='function'?ppaLinhaCartaoHTML(c,f):''}
+    <div class="muted small pc-fr-res">No contrato: <b>${fmtHd(T.h)}</b> · <b>${fmtBRL(T.v)}</b>${nOf>0?` · ✔ apurado em ${nOf} período(s) (${fmtHd(hOf)})${ultAp?`, o último em ${esc(labelMesAbbr(ultAp))}`:''}`:(T.nPre?'':' · nada apurado ainda')}${T.nPre?` · ◇ pré-apuração em ${T.nPre} período(s) (${fmtHd(T.pre)})${ultPre?`, a última em ${esc(labelMesAbbr(ultPre))}`:''}`:''}${prox.length?` · próximos: ${prox.map(x=>{ const cel=x.porFr&&x.porFr[f.id]; return `${esc(labelMesAbbr(x.ym))} ${fmtHd(cel?cel.h:0)}`; }).join(' · ')}`:''}</div></div>`;
 }
 // 🗂 ③ Projetos e equipe: os projetos do contrato (cada um com os seus profissionais dentro) + a grade período × projeto.
 function pcFrentesHTML(c, gestor, plan, hoje){
@@ -853,18 +857,20 @@ function pcFrentesHTML(c, gestor, plan, hoje){
 // e recebimento previsto — e o ✔ apurar do período.
 function pcGradeFrentesHTML(c, gestor, P, hoje){
   const frs=P.frentes||[]; if(!P.periodos.length) return `<div class="estado" style="margin-top:10px">Ainda não há previsão: aloque a equipe nos projetos de alocação (👥), informe a estimativa dos de AMS ou 📥 importe os apontamentos.</div>`;
-  const cel=(x,f)=>{ const z=x.porFr&&x.porFr[f.id]; if(!z||!(z.h>0||z.ap)) return '<span class="muted">—</span>'; const F=PC_FONTE_ROT[z.fonte]||PC_FONTE_ROT.prev;
-    const tip=`${F[1]} · previsto ${fmtHd(z.prev)}${z.ap?` · apurado ${fmtHd(Number(z.ap.h)||0)}${z.ap.parcial&&z.ap.ate?' até '+dataBR(z.ap.ate):''}${z.ap.fonte==='planilha'?' (planilha'+(z.ap.arq?' '+z.ap.arq:'')+')':z.ap.fonte==='manual'?' (digitado)':z.ap.fonte==='timesheet'?' (timesheet)':''}${z.ap.por?' por '+z.ap.por:''}`:''} · ${fmtBRL(z.v)}`;
-    return `<span class="pc-fr-cel pc-fc-${z.fonte}" data-tip="${escA(tip)}">${F[0]?F[0]+' ':''}${fmtHd(z.h)}</span>`; };
+  const cel=(x,f)=>{ const z=x.porFr&&x.porFr[f.id]; if(!z||!(z.h>0||z.ap)) return '<span class="muted">—</span>'; const F=z.pre?PC_FONTE_ROT.pre:(PC_FONTE_ROT[z.fonte]||PC_FONTE_ROT.prev);
+    const tip=`${F[1]}${z.pre&&z.ap&&z.ap.n?' ('+z.ap.n+' chamado'+(z.ap.n>1?'s':'')+')':''} · previsto ${fmtHd(z.prev)}${z.ap?` · ${z.pre?'pré-apurado':'apurado'} ${fmtHd(Number(z.ap.h)||0)}${z.ap.parcial&&z.ap.ate?' até '+dataBR(z.ap.ate):''}${z.ap.fonte==='jira'?' (Jira)':z.ap.fonte==='planilha'?' (planilha'+(z.ap.arq?' '+z.ap.arq:'')+')':z.ap.fonte==='manual'?' (digitado)':z.ap.fonte==='timesheet'?' (timesheet)':''}${z.ap.por?' por '+z.ap.por:''}`:''} · ${fmtBRL(z.v)}`;
+    return `<span class="pc-fr-cel pc-fc-${z.pre?'pre':z.fonte}" data-tip="${escA(tip)}">${F[0]?F[0]+' ':''}${fmtHd(z.h)}</span>`; };
+  const temPre=typeof ppaAbre==='function'&&frs.some(f=>pcFrTipo(f)==='ams'&&f.proj);
   const rows=P.periodos.map(x=>{ const atual=x.ini<=hoje&&hoje<=x.fim; const rec=pcRecebeEm(c,x);
     return `<tr class="${atual?'rm-destaque':''}${x.semApur?' pc-sem-apur':''}"><td><b>${esc(labelMesAbbr(x.ym))}</b>${x.semApur?' <span class="rp-neg" data-tip="O período já fechou e ainda há projeto sem apuração — importe a planilha de apontamentos aprovados ou digite em ✔ apurar">⚠</span>':''}</td>
       <td class="small">${dataBR(x.iniPlano)} → ${dataBR(x.fimPlano)}</td>${frs.map(f=>`<td class="num">${cel(x,f)}</td>`).join('')}
       <td class="num"><b>${fmtHd(x.horas)}</b></td><td class="num">${fmtBRL(x.valor)}</td><td class="muted small">${dataBR(x.nota)}</td><td class="muted small">${rec?dataBR(rec):'—'}</td>
-      <td class="pc-fr-acs">${gestor?`<button class="btn rt-step" data-pc-apur="${escA(c.id)}|${escA(x.ym)}" data-tip="Lançar ou corrigir as horas aprovadas de cada projeto neste período">✔ apurar</button> `:''}<button class="btn rt-step" data-pc-grade="${escA(c.id)}||${escA(x.ym)}" data-tip="Abre a 🗓 grade deste ciclo (previsto × realizado, dia a dia, pessoa a pessoa)">🗓</button></td></tr>`; }).join('');
-  const T=P.totFr||{};
-  return `<div class="mp-h3" style="margin-top:14px">🧾 Previsão e apuração por ciclo <span class="mp-dim">✔ apurado · ◐ apurado em parte + previsto do resto · sem marca = previsto · ⚠ ciclo fechado sem apuração · 🗓 grade (previsto × realizado dia a dia)</span></div>
+      <td class="pc-fr-acs">${temPre?`<button class="btn rt-step" data-pc-pre="${escA(c.id)}||${escA(x.ym)}" data-tip="Pré-apurar o AMS deste ciclo pelos chamados do Jira (◇) — enquanto a planilha do parceiro não chega">🛠️</button> `:''}${gestor?`<button class="btn rt-step" data-pc-apur="${escA(c.id)}|${escA(x.ym)}" data-tip="Lançar ou corrigir as horas aprovadas de cada projeto neste período">✔ apurar</button> `:''}<button class="btn rt-step" data-pc-grade="${escA(c.id)}||${escA(x.ym)}" data-tip="Abre a 🗓 grade deste ciclo (previsto × realizado, dia a dia, pessoa a pessoa)">🗓</button></td></tr>`; }).join('');
+  const T=P.totFr||{}; const nSoPre=P.periodos.filter(x=>x.soPre).length;
+  return `<div class="mp-h3" style="margin-top:14px">🧾 Previsão e apuração por ciclo <span class="mp-dim">✔ apurado · ◐ apurado em parte + previsto do resto · ${(temPre||P.nPre)?'◇ pré-apuração pelo Jira · ':''}sem marca = previsto · ⚠ ciclo fechado sem apuração · 🗓 grade (previsto × realizado dia a dia)</span></div>
     <div class="scroll-x"><table class="mp-tab-mini pc-fr-tab"><thead><tr><th>Ciclo</th><th>Período</th>${frs.map(f=>`<th class="num" data-tip="${escA(pcFrNome(f)+(f.ref?' · '+f.ref:''))}">${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrCurto(f))}</th>`).join('')}<th class="num">Horas</th><th class="num">Valor</th><th>Nota</th><th data-tip="Nota + ${pcPrazo(c)} dia(s) (prazo de recebimento do contrato)">Recebimento</th><th></th></tr></thead>
     <tbody>${rows}</tbody><tfoot><tr><td colspan="2"><b>Total</b></td>${frs.map(f=>`<td class="num"><b>${fmtHd((T[f.id]||{}).h||0)}</b></td>`).join('')}<td class="num"><b>${fmtHd(P.totalH)}</b></td><td class="num"><b>${fmtBRL(P.totalV)}</b></td><td colspan="3"></td></tr></tfoot></table></div>
+    ${nSoPre?`<div class="aviso pc-so-pre" style="margin-top:6px">◇ <b>${nSoPre} ciclo${nSoPre>1?'s':''} fechado${nSoPre>1?'s':''} só com pré-apuração</b> pelo Jira — falta a apuração oficial (planilha do parceiro ou ✔ apurar).</div>`:''}
     ${P.nSemApur?`<div class="aviso" style="margin-top:6px">⚠ <b>${P.nSemApur} período(s) já fechado(s) sem apuração</b> de algum projeto: a nota sairia pela previsão. ${gestor?'Importe a planilha de apontamentos aprovados do parceiro (📥) ou digite em ✔ apurar.':''}</div>`:''}`;
 }
 // ---- 🗓 (2026-11-29) a grade diária por projeto saiu desta tela: o dia a dia (previsto × realizado, pessoa a pessoa) mora na vista 🗓 parctime.
@@ -879,8 +885,8 @@ function pcAbreApurar(c, ym){ const st=estado.parcerias=estado.parcerias||{}; st
     <div class="muted small">Período ${dataBR(per.ini)} → ${dataBR(per.fim)} · nota ${dataBR(per.nota)}. Digite as horas <b>aprovadas no sistema do parceiro</b> para cada projeto — é o que vai para a nota e para o Odoo. Vazio = a previsão (o número cinza). Só os campos que você mexer são gravados; a apuração parcial da planilha continua valendo até você digitar o total.</div>
     <div class="scroll-x"><table class="mp-tab-mini pc-ap-tab"><thead><tr><th>Projeto</th><th class="num">Previsto</th><th>Apurado (h)</th><th>Origem</th></tr></thead><tbody>${frs.map(f=>{ const z=(x.porFr||{})[f.id]||pcFrPeriodo(c,f,x); const ap=pcApurDe(c,ym,f.id);
       return `<tr><td>${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrNome(f))}${f.ref?` <span class="muted small">${esc(f.ref)}</span>`:''}</td><td class="num">${fmtHd(z.prev)}</td>
-        <td><input type="number" min="0" step="0.25" data-pc-apm="${escA(f.id)}" value="${ap&&!ap.parcial?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" data-ini="${ap&&!ap.parcial?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" placeholder="${escA(String(Math.round(z.h*100)/100))}" style="width:96px" aria-label="Horas apuradas de ${escA(pcFrNome(f))}"></td>
-        <td class="muted small">${ap?`${ap.fonte==='planilha'?'📥 planilha'+(ap.arq?' '+esc(ap.arq):''):ap.fonte==='timesheet'?'🗓 timesheet':'✎ digitado'}${ap.parcial?` · parcial${ap.desde?' desde '+dataBR(ap.desde):''}${ap.ate?' até '+dataBR(ap.ate):''} (${fmtHd(Number(ap.h)||0)})`:''}${ap.por?' · '+esc(ap.por):''}${ap.em?' · '+dataBR(ap.em):''} <button class="btn rt-step" type="button" data-pc-apm-limpa="${escA(f.id)}" data-tip="Apaga a apuração deste projeto no período — volta à previsão">↺ previsão</button>`:'—'}</td></tr>`; }).join('')}</tbody></table></div>
+        <td><input type="number" min="0" step="0.25" data-pc-apm="${escA(f.id)}" value="${ap&&!ap.parcial&&!ap.pre?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" data-ini="${ap&&!ap.parcial&&!ap.pre?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" placeholder="${escA(String(Math.round((ap&&ap.pre?(Number(ap.h)||0):z.h)*100)/100))}" style="width:96px" aria-label="Horas apuradas de ${escA(pcFrNome(f))}"></td>
+        <td class="muted small">${ap?`${ap.pre?'🛠️ pré-apuração pelo Jira'+(ap.n?' ('+ap.n+' chamado'+(ap.n>1?'s':'')+')':'')+' — digite para trocar pela oficial':ap.fonte==='planilha'?'📥 planilha'+(ap.arq?' '+esc(ap.arq):''):ap.fonte==='timesheet'?'🗓 timesheet':'✎ digitado'}${ap.parcial?` · parcial${ap.desde?' desde '+dataBR(ap.desde):''}${ap.ate?' até '+dataBR(ap.ate):''} (${fmtHd(Number(ap.h)||0)})`:''}${ap.por?' · '+esc(ap.por):''}${ap.em?' · '+dataBR(ap.em):''} <button class="btn rt-step" type="button" data-pc-apm-limpa="${escA(f.id)}" data-tip="Apaga a apuração deste projeto no período — volta à previsão">↺ previsão</button>`:'—'}</td></tr>`; }).join('')}</tbody></table></div>
     <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn primario" data-pc-apm-ok="1">Salvar apuração</button><button class="btn" data-pc-apm-fechar="1">Cancelar</button></div>`); }
 // 👥 Equipe e alocação: os recursos do contrato, cada um com os seus trechos, e as horas por período de faturamento.
 function pcEquipeHTML(c, gestor, plan){
@@ -1064,6 +1070,8 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
     pcAbreGaveta(st,id,qual,true); renderParcerias(); return; }
   // 🗓 abrir a grade (contrato · projeto · ciclo) e 🗂 abrir o cartão do contrato já em ③ Projetos e equipe — todo mundo
   if(t.hasAttribute('data-pc-grade')){ const [cid,fid,ym]=t.getAttribute('data-pc-grade').split('|'); if(cid) pcAbreGrade(cid,fid||'',ym||''); return; }
+  // 🛠️ ver a pré-apuração é de todo mundo; o próprio modal pede a identidade ao gravar (ppaPedeIdentidade)
+  if(t.hasAttribute('data-pc-pre')){ const [cid,fid,ym]=t.getAttribute('data-pc-pre').split('|'); if(cid&&typeof ppaAbre==='function') ppaAbre(cid,fid||'',ym||''); return; }
   if(t.hasAttribute('data-pc-abre')){ const id=t.getAttribute('data-pc-abre'); pcAbreGaveta(st,id,'proj',false); st.destaque=id; renderParcerias(); return; }
   if(t.hasAttribute('data-pc-tr-exp')){ const k=t.getAttribute('data-pc-tr-exp'); st.trExp=st.trExp||{}; st.trExp[k]=!st.trExp[k]; renderParcerias(); return; }
   if(!gestor) return;
@@ -1229,12 +1237,13 @@ document.getElementById('conteudo').addEventListener('change',(e)=>{
     else if(campo==='proj') f.proj=val.toUpperCase().replace(/[^A-Z0-9_]/g,'').slice(0,20);
     else if(campo==='ref') f.ref=val.slice(0,60);
     else if(campo==='casar') f.casar=val.slice(0,240);
+    else if(campo==='jiraTermos'){ if(pcFrTipo(f)!=='ams'||typeof pcPreTermosSet!=='function') return; pcPreTermosSet(f,val); }
     else if(campo==='vh') f.vh=Math.max(0,Math.round((Number(val.replace(',','.'))||0)*100)/100);
     else if(campo==='estMes'){ f.estMes=Math.max(0,Math.round((Number(val.replace(',','.'))||0)*10)/10); if(f.estMes>0&&!pcData(f.de)) f.de=pcInicioPeriodoAtual(c); }
     else if(campo==='ac'){ f.ac=Number(val)||0; const a=((typeof pcCat==='function'&&pcCat()||{}).analiticas||[]).find(y=>y.id===f.ac); f.acNome=a?a.nome:(f.ac?f.acNome||'':''); }
     else return;
     if(JSON.stringify(f)===antes){ return; }
-    pcLog(c,'projeto',`${pcFrNome(f)}: ${campo} → ${campo==='tipo'?PC_FR_TIPOS[f.tipo][1]:campo==='ac'?(f.acNome||'rateio padrão'):campo==='vh'?(f.vh?fmtBRL(f.vh):'do contrato'):campo==='estMes'?fmtHd(f.estMes)+'/mês':campo==='de'?(f.de?dataBR(f.de):'—'):(f[campo]||'—')}`);
+    pcLog(c,'projeto',`${pcFrNome(f)}: ${campo} → ${campo==='tipo'?PC_FR_TIPOS[f.tipo][1]:campo==='ac'?(f.acNome||'rateio padrão'):campo==='vh'?(f.vh?fmtBRL(f.vh):'do contrato'):campo==='estMes'?fmtHd(f.estMes)+'/mês':campo==='de'?(f.de?dataBR(f.de):'—'):campo==='jiraTermos'?((f.jira&&f.jira.termos)||'—'):(f[campo]||'—')}`);
     salvaCfg();
     // texto digitado: o redesenho espera o foco sair do cartão do projeto (o Tab de um campo ao outro não perde nada)
     if((campo==='tipo'||campo==='ac')||typeof pcAdiaRender!=='function') renderParcerias(); else pcAdiaRender(); return; }
@@ -1266,7 +1275,7 @@ document.getElementById('modal-body').addEventListener('click',(e)=>{
     if(bruto===String(inp.getAttribute('data-ini')||'').replace(',','.')) return;   // só grava o que a pessoa mexeu (o parcial da planilha fica como está)
     if(!bruto){ if(ant){ pcApurSet(c,m.ym,fid,null); mud.push(`${pcFrNome(f)} de volta à previsão`); } return; }
     const n=Number(bruto); if(!isFinite(n)||n<0){ ruim=pcFrNome(f); return; } const h=Math.round(n*100)/100;
-    if(ant&&!ant.parcial&&Math.abs((Number(ant.h)||0)-h)<0.005) return;
+    if(ant&&!ant.parcial&&!ant.pre&&Math.abs((Number(ant.h)||0)-h)<0.005) return;   // a pré-apuração NÃO entra na guarda: digitar o mesmo número a troca pela oficial
     pcApurSet(c,m.ym,fid,{ h, fonte:'manual', em:hojeSP(), por:quem }); mud.push(`${pcFrNome(f)} ${fmtHd(h)}`); });
   if(ruim){ toast(`Horas inválidas em "${ruim}" — digite um número igual ou maior que zero (ou deixe vazio).`,'warn'); return; }
   st.apModal=null; fechaModal();

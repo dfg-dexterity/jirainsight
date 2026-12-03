@@ -582,6 +582,14 @@
   .ptg-in{font-size:16px}
   .ptg-lote{position:sticky}
 }
+/* 🛠️ Pré-apuração do AMS pelo Jira (16j, modal #ppa) e botão da 🗓 grade: alvos de dedo e campos de 16 px no iPad */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #ppa :is(.btn,.rt-step){min-height:var(--ipad-alvo);min-width:var(--ipad-alvo);box-sizing:border-box}
+  #ppa :is(input[type=text],select){min-height:var(--ipad-alvo);font-size:16px;box-sizing:border-box}
+  #ppa a.ppa-k{display:inline-flex;align-items:center;min-height:var(--ipad-alvo)}
+  #ppa details>summary{min-height:var(--ipad-alvo);display:flex;align-items:center;box-sizing:border-box}
+  .ptg-pre{min-height:var(--ipad-alvo)}
+}
 /* ---- fim: negocio ---- */
 
 /* ---- 🍎 grupo: config (Criar ticket, Onde crio, Meus tickets, Reclassificar, Reuniões) ---- */

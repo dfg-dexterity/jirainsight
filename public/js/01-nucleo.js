@@ -231,6 +231,7 @@ function cfgAdotaRemoto(j){
   const srv=JSON.parse(JSON.stringify(remoto));
   if(_cfgBase){ new Set([...Object.keys(cfg), ...Object.keys(remoto)]).forEach(k=>{   // preserva só o que esta sessão alterou
     try{ const v=cfgMescla3(_cfgBase[k], cfg[k], remoto[k]); if(v===undefined) delete remoto[k]; else remoto[k]=v; }catch(e){} }); }
+  try{ if(_cfgBase&&typeof pcApurMesclaGuarda==='function') pcApurMesclaGuarda(cfg, srv, remoto, _cfgBase); }catch(e){}   // R108: a pré-apuração (Jira) nunca se mistura com uma apuração oficial na mescla
   cfg=remoto; _cfgRev=(j&&j.rev)||null; _cfgBase=srv; _cfgConectada=true;
 }
 function avisaCfgOffline(){ if(_cfgAvisou) return; _cfgAvisou=true;
