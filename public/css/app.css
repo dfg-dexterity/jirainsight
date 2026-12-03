@@ -2355,6 +2355,29 @@
   .pc-fr-tab td,.pc-fr-tab th{white-space:nowrap} .pc-fr-tab tfoot td{border-top:2px solid var(--linha);font-weight:700}
   .pc-fr-cel{font-variant-numeric:tabular-nums;cursor:help}
   .pc-fc-apur{font-weight:700;color:var(--musgo)} .pc-fc-parcial{font-weight:600;color:var(--amarelo)} .pc-fc-prev{color:var(--muted);font-style:italic}
+  .pc-fc-pre{font-weight:600;color:var(--roxo)}
+  .pc-pre-l{margin-top:6px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .pc-so-pre{border-left:3px solid var(--roxo)}
+  /* 🛠️ Pré-apuração do AMS pelo Jira (16j) */
+  .ppa{min-width:0;max-width:880px}
+  .ppa h3{margin:0 0 4px}
+  .ppa-sel{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:10px 0}
+  .ppa-sel select{font-size:13px;padding:5px 8px;border:1px solid var(--linha);border-radius:6px;background:var(--cartao);color:var(--grafite);max-width:100%}
+  .ppa-ciclo{display:inline-flex;align-items:center;gap:6px}
+  .ppa-regra{margin:6px 0 10px} .ppa-regra label{display:block;font-weight:600;font-size:13px;margin-bottom:4px}
+  .ppa-regra-l{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .ppa-regra-l input{flex:1 1 260px;min-width:0;font-size:13px;padding:6px 8px;border:1px solid var(--linha);border-radius:6px;background:var(--cartao);color:var(--grafite)}
+  .ppa-tot{margin:8px 0;padding:10px 12px;border-radius:8px;background:var(--cartao2);line-height:1.5;font-size:13.5px}
+  .ppa-parcial{margin:2px 0 8px}
+  .ppa-oficial{margin:8px 0;padding:10px 12px;border-radius:8px;border:1px solid var(--musgo);color:var(--grafite);line-height:1.5;font-size:13.5px}
+  .ppa-bloco{margin-top:12px}
+  .ppa-tab td{vertical-align:top;padding:5px 8px} .ppa-tab .ppa-tit{overflow-wrap:anywhere;min-width:180px}
+  .ppa-tab .ppa-ac{white-space:nowrap;text-align:right}
+  .ppa-k{font-weight:600;white-space:nowrap}
+  .ppa-pessoas{display:flex;gap:6px;flex-wrap:wrap;padding:6px 0}
+  .ppa-nf{margin-top:10px}
+  .ppa-dif{color:var(--amarelo)}
+  .ppa-acoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
   tr.pc-sem-apur td:first-child{box-shadow:inset 3px 0 0 var(--err)}
   .pc-eq-tab select.pc-sem-fr{border-color:var(--err)}
   .pc-fat-tab tr.pc-fr-sub td{background:var(--cartao2);font-size:12.5px}
