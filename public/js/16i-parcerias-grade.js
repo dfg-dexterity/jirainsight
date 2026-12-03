@@ -279,7 +279,7 @@ function ptgDifApurHTML(b,ci){ if(!ci||ci.apur==null) return ''; let r=0,a=0; co
     b.G.linhas.forEach(L=>{ if(L.fid!==f.id) return; b.G.dias.forEach(dd=>{ if(dd.d<de||dd.d>ate) return; const q=L.cel[dd.d]; if(q&&q.r!=null) r+=q.r; }); });
     a+=x.apur; });
   r=Math.round(r*100)/100; a=Math.round(a*100)/100; const dif=Math.round((r-a)*100)/100; if(Math.abs(dif)<0.05) return '';
-  const por=fontes.size===1?({ planilha:'pela planilha', timesheet:'pelo timesheet', manual:'digitado' }[[...fontes][0]]||''):'';
+  const por=fontes.size===1?({ planilha:'pela planilha', timesheet:'pelo timesheet', manual:'digitado', jira:'pré-apurado pelo Jira' }[[...fontes][0]]||''):'';
   return ` · <span class="ptg-dif" title="O realizado lançado na grade difere da apuração gravada no ciclo. Nada muda sozinho: use ✔ Apurar pelo timesheet se o realizado for o certo.">⚠ realizado ${ptgN(r)}h · apurado ${ptgN(a)}h${por?' '+por:''} — diferença ${ptgSaldoTxt(dif)}h</span>`; }
 function ptgBotaoApurarHTML(b,ci){ const st=ptgSt(); if(st.eu||!ci||!pcPodeEditar()) return ''; const um=st.fid&&st.fid!=='todos';
   return ` <button type="button" class="btn ptg-apurar" data-ptg-apurar="1" title="Grava o realizado lançado nesta grade como a apuração do ciclo (o que vai para a nota, o Odoo e o caixa). Pede confirmação.">✔ Apurar ${um?'este projeto':'o ciclo'} pelo timesheet</button>`; }
@@ -296,12 +296,12 @@ function ptgApurar(){ const st=ptgSt(); const blocos=ptgBlocos(); const b=blocos
   const fr=G.frentes.filter(f=>f.id!==PC_SEM_FR); const itens=[], vazios=[], travados=[];
   fr.forEach(f=>{ const x=ci.porFrente[f.id]; if(!x) return; const ap=pcApurDe(c,ci.ym,f.id); const r=Math.round((Number(x.r)||0)*100)/100;
     if(!(r>0)){ vazios.push(pcFrNome(f)); return; }
-    if(ap&&!ap.parcial&&!reap){ travados.push(pcFrNome(f)); return; }
-    itens.push({ f, r, de:x.h, fonteDe:x.fonte, ap }); });
+    if(ap&&!ap.parcial&&!ap.pre&&!reap){ travados.push(pcFrNome(f)); return; }   // a pré-apuração do Jira não trava ninguém: o timesheet a troca
+    itens.push({ f, r, de:x.h, fonteDe:x.fonte, ap, pre:!!x.pre }); });
   if(travados.length){ toast(`O ciclo já foi apurado (${travados.join(', ')}): só gestor ou admin reapura.`,'warn'); return; }
   if(!itens.length){ toast('Nenhum lançamento de realizado neste ciclo — nada a apurar.','warn'); return; }
   const rotF={ apur:'apurado', parcial:'apurado em parte', prev:'previsão' };
-  const linhas=itens.map(x=>`• ${pcFrNome(x.f)}: ${ptgN(x.de)}h (${rotF[x.fonteDe]||x.fonteDe}) → ${ptgN(x.r)}h (timesheet)${x.ap?(x.ap.parcial?' — troca a apuração parcial':' — REAPURA o ciclo'):''}`);
+  const linhas=itens.map(x=>`• ${pcFrNome(x.f)}: ${ptgN(x.de)}h (${x.pre?'pré-apuração do Jira':(rotF[x.fonteDe]||x.fonteDe)}) → ${ptgN(x.r)}h (timesheet)${x.ap?(x.ap.parcial?' — troca a apuração parcial':x.ap.pre?' — troca a pré-apuração do Jira':' — REAPURA o ciclo'):''}`);
   const av=[]; if(G.semLanc) av.push(`${G.semLanc} dia(s) útil(eis) passado(s) sem lançamento.`); if(parcial) av.push(`O ciclo vai até ${dataBR(ci.fim)} e ainda não terminou: a apuração fica PARCIAL até hoje e o resto do ciclo continua previsto.`);
   if(vazios.length) av.push(`Sem realizado (ficam como estão): ${vazios.join(', ')}.`);
   if(!confirm(`Apurar o ciclo ${jan.rot} pelo timesheet?\n\nO que vai para a nota (de → para):\n${linhas.join('\n')}${av.length?'\n\n⚠ '+av.join('\n⚠ '):''}\n\nIsto muda a nota, a ordem do Odoo e o fluxo de caixa deste contrato.`)) return;

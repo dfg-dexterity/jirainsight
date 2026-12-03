@@ -103,7 +103,9 @@ function pcCopia(c){ const x=JSON.parse(JSON.stringify(c||{}));
   ['odoo','extras','prev','diario','ajustes','rateios','apur','odooDesde','hist','cod','criadoEm','criadoPor','atualizadoEm','atualizadoPor'].forEach(k=>{ delete x[k]; });
   x.id=pcId('pc'); x.ajustes={}; x.hist=[]; x.consultoria=(String(c.consultoria||'').trim()+' (cópia)').slice(0,120);
   x.docs=(Array.isArray(x.docs)?x.docs:[]).map(d=>Object.assign({}, d, { id:pcId('dc') }));
-  const frIds={}; x.frentes=(Array.isArray(x.frentes)?x.frentes:[]).filter(f=>f&&f.id).map(f=>{ const n=pcId('fr'); frIds[f.id]=n; return Object.assign({}, f, { id:n }); });   // 🗂 projetos com ids novos; os trechos acompanham
+  const frIds={}; x.frentes=(Array.isArray(x.frentes)?x.frentes:[]).filter(f=>f&&f.id).map(f=>{ const n=pcId('fr'); frIds[f.id]=n; const q=Object.assign({}, f, { id:n });
+    if(q.jira&&typeof q.jira==='object'){ const t=String(q.jira.termos||'').trim(); if(t) q.jira={ termos:t }; else delete q.jira; } else delete q.jira;   // 🛠️ a regra de texto acompanha; as exceções ticket a ticket (jira.tk) são da vida DESTE contrato
+    return q; });   // 🗂 projetos com ids novos; os trechos acompanham
   x.equipe=(Array.isArray(x.equipe)?x.equipe:[]).map(p=>{ const q=Object.assign({}, p, { id:pcId('rc'), regras:(Array.isArray(p.regras)?p.regras:[]).map(r=>Object.assign({}, r, { id:pcId('rg'), fr:(r&&r.fr&&frIds[r.fr])||'' })) }); delete q.dias; return q; });   // rec.dias (exceção por dia) é da vida DESTE contrato e vem chaveado pelos ids antigos dos projetos
   x._dupDe={ id:c.id, cod:pcCod(c), nome:c.consultoria||'' }; return x; }
 
@@ -302,7 +304,7 @@ function pcFrPeriodo(c, f, P){ const ini=P.iniPlano||P.ini, fim=P.fimPlano||P.fi
     const desde=pcData(ap.desde)&&ap.desde>ini?ap.desde:'', ate=pcData(ap.ate)&&ap.ate<fim?ap.ate:'';
     resto=(desde?pcFrPrevisto(c,f,ini,pcMaisDias(desde,-1)):0)+(ate?pcFrPrevisto(c,f,proxDia(ate),fim):0);
     h=(Number(ap.h)||0)+resto; fonte='parcial'; }
-  h=Math.round(h*100)/100; return { h, prev, ap, fonte, resto:Math.round(resto*100)/100, vh, v:Math.round(h*vh*100)/100 }; }
+  h=Math.round(h*100)/100; return { h, prev, ap, fonte, resto:Math.round(resto*100)/100, vh, v:Math.round(h*vh*100)/100, ...(ap&&ap.pre?{ pre:true }:{}) }; }   // `pre` só existe quando a apuração é a pré do Jira (aditivo: sem pré o objeto é o de antes, bit a bit)
 // O planejamento de um contrato COM projetos: cada período × frente pela regra acima; as colunas por pessoa
 // continuam sendo o que os trechos dizem (base do 👥). `semApur` = período já fechado com previsão e sem apuração.
 function pcPlanejamentoFrentes(c){
@@ -320,16 +322,16 @@ function pcPlanejamentoFrentes(c){
   if(!de||!ate||ate<de) return { ...base, periodos:[], totalH:0, totalV:0, totalHAuto:0, totalVAuto:0, nApur:0, nSemApur:0, de, ate };
   const periodos=pcPeriodos(c,de,ate).map(P=>{
     const porPessoa={}; eq.forEach(p=>{ const h=r2(pcHorasRec(p,P.iniPlano,P.fimPlano)); if(h>0){ porPessoa[p.id]=h; porRec[p.id]+=h; } });
-    const porFr={}; let horas=0, valor=0, hAuto=0, vAuto=0, nAp=0, semApur=false;
+    const porFr={}; let horas=0, valor=0, hAuto=0, vAuto=0, nAp=0, nPr=0, semApur=false;
     frs.forEach(f=>{ const x=pcFrPeriodo(c,f,P); porFr[f.id]=x; horas+=x.h; valor+=x.v; hAuto+=x.prev; vAuto+=x.prev*x.vh;
-      const T=totFr[f.id]; T.h+=x.h; T.v+=x.v; T.prev+=x.prev; if(x.ap){ T.apur+=Number(x.ap.h)||0; T.nApur++; nAp++; }
+      const T=totFr[f.id]; T.h+=x.h; T.v+=x.v; T.prev+=x.prev; if(x.ap){ T.apur+=Number(x.ap.h)||0; T.nApur++; nAp++; if(x.ap.pre) nPr++; }
       if(P.fim<hoje&&x.resto>0) semApur=true; });   // fechou e ainda há parte do período só na previsão
-    return { ...P, du:pcDiasUteis(P.iniPlano,P.fimPlano), porPessoa, porFr, horasAuto:r2(hAuto), valorAuto:r2(vAuto), horas:r2(horas), valor:r2(valor), manH:false, manV:false, nApur:nAp, semApur };
+    return { ...P, du:pcDiasUteis(P.iniPlano,P.fimPlano), porPessoa, porFr, horasAuto:r2(hAuto), valorAuto:r2(vAuto), horas:r2(horas), valor:r2(valor), manH:false, manV:false, nApur:nAp, ...(nPr?{ nPre:nPr, ...(P.fim<hoje?{ soPre:true }:{}) }:{}), semApur };
   });
   Object.keys(porRec).forEach(k=>{ porRec[k]=r2(porRec[k]); }); Object.values(totFr).forEach(T=>{ T.h=r2(T.h); T.v=r2(T.v); T.prev=r2(T.prev); T.apur=r2(T.apur); });
   const soma=(fn)=>r2(periodos.reduce((s,P)=>s+fn(P),0));
   return { ...base, periodos, totalH:soma(P=>P.horas), totalV:soma(P=>P.valor), totalHAuto:soma(P=>P.horasAuto), totalVAuto:soma(P=>P.valorAuto),
-    nApur:periodos.reduce((s,P)=>s+P.nApur,0), nSemApur:periodos.filter(P=>P.semApur).length, de, ate };
+    nApur:periodos.reduce((s,P)=>s+P.nApur,0), ...(periodos.some(P=>P.nPre)?{ nPre:periodos.reduce((s,P)=>s+(P.nPre||0),0) }:{}), nSemApur:periodos.filter(P=>P.semApur).length, de, ate };
 }
 // Horas efetivas de uma frente por MÊS CIVIL (para a 💹 Rentabilidade): cada período é rateado pelos dias úteis
 // que caem em cada mês.
@@ -760,7 +762,7 @@ function pcDocsHTML(c, gestor){
 // 💰 Data prevista do recebimento de um período: dia da nota + prazo do contrato (dias corridos).
 function pcMaisDias(s, n){ const [y,m,d]=String(s).split('-').map(Number); return new Date(Date.UTC(y,m-1,d+n)).toISOString().slice(0,10); }
 function pcRecebeEm(c, P){ return pcData(P&&P.nota)?pcMaisDias(P.nota,pcPrazo(c)):''; }
-const PC_FONTE_ROT={ apur:['✔','apurado — horas aprovadas no parceiro'], parcial:['◐','apurado em parte + previsto do resto do período'], prev:['','previsto pela alocação/estimativa'], timesheet:['🗓','apurado pelo timesheet — realizado lançado na grade'] };
+const PC_FONTE_ROT={ apur:['✔','apurado — horas aprovadas no parceiro'], parcial:['◐','apurado em parte + previsto do resto do período'], prev:['','previsto pela alocação/estimativa'], timesheet:['🗓','apurado pelo timesheet — realizado lançado na grade'], pre:['◇','pré-apuração pelo Jira — aguardando a apuração oficial'] };
 function pcPessoasOpts(){ const pessoas=(typeof pessoasUnidas==='function')?pessoasUnidas():{}; const ocultos=new Set((cfg.ocultos||[]).map(o=>o&&o.a).filter(Boolean));
   return Object.entries(pessoas).filter(([a,p])=>!ocultos.has(a)&&!(typeof RE_EXCLUIR!=='undefined'&&RE_EXCLUIR.test((p&&p.nome)||''))).sort((x,y)=>((x[1]&&x[1].nome)||'').localeCompare((y[1]&&y[1].nome)||'','pt')); }
 // Os profissionais de UM projeto = as pessoas com trecho (ou exceção de dia) nele. Leitor: não cria nada.
@@ -879,8 +881,8 @@ function pcAbreApurar(c, ym){ const st=estado.parcerias=estado.parcerias||{}; st
     <div class="muted small">Período ${dataBR(per.ini)} → ${dataBR(per.fim)} · nota ${dataBR(per.nota)}. Digite as horas <b>aprovadas no sistema do parceiro</b> para cada projeto — é o que vai para a nota e para o Odoo. Vazio = a previsão (o número cinza). Só os campos que você mexer são gravados; a apuração parcial da planilha continua valendo até você digitar o total.</div>
     <div class="scroll-x"><table class="mp-tab-mini pc-ap-tab"><thead><tr><th>Projeto</th><th class="num">Previsto</th><th>Apurado (h)</th><th>Origem</th></tr></thead><tbody>${frs.map(f=>{ const z=(x.porFr||{})[f.id]||pcFrPeriodo(c,f,x); const ap=pcApurDe(c,ym,f.id);
       return `<tr><td>${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrNome(f))}${f.ref?` <span class="muted small">${esc(f.ref)}</span>`:''}</td><td class="num">${fmtHd(z.prev)}</td>
-        <td><input type="number" min="0" step="0.25" data-pc-apm="${escA(f.id)}" value="${ap&&!ap.parcial?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" data-ini="${ap&&!ap.parcial?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" placeholder="${escA(String(Math.round(z.h*100)/100))}" style="width:96px" aria-label="Horas apuradas de ${escA(pcFrNome(f))}"></td>
-        <td class="muted small">${ap?`${ap.fonte==='planilha'?'📥 planilha'+(ap.arq?' '+esc(ap.arq):''):ap.fonte==='timesheet'?'🗓 timesheet':'✎ digitado'}${ap.parcial?` · parcial${ap.desde?' desde '+dataBR(ap.desde):''}${ap.ate?' até '+dataBR(ap.ate):''} (${fmtHd(Number(ap.h)||0)})`:''}${ap.por?' · '+esc(ap.por):''}${ap.em?' · '+dataBR(ap.em):''} <button class="btn rt-step" type="button" data-pc-apm-limpa="${escA(f.id)}" data-tip="Apaga a apuração deste projeto no período — volta à previsão">↺ previsão</button>`:'—'}</td></tr>`; }).join('')}</tbody></table></div>
+        <td><input type="number" min="0" step="0.25" data-pc-apm="${escA(f.id)}" value="${ap&&!ap.parcial&&!ap.pre?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" data-ini="${ap&&!ap.parcial&&!ap.pre?escA(String(Math.round((Number(ap.h)||0)*100)/100)):''}" placeholder="${escA(String(Math.round((ap&&ap.pre?(Number(ap.h)||0):z.h)*100)/100))}" style="width:96px" aria-label="Horas apuradas de ${escA(pcFrNome(f))}"></td>
+        <td class="muted small">${ap?`${ap.pre?'🛠️ pré-apuração pelo Jira'+(ap.n?' ('+ap.n+' chamado'+(ap.n>1?'s':'')+')':'')+' — digite para trocar pela oficial':ap.fonte==='planilha'?'📥 planilha'+(ap.arq?' '+esc(ap.arq):''):ap.fonte==='timesheet'?'🗓 timesheet':'✎ digitado'}${ap.parcial?` · parcial${ap.desde?' desde '+dataBR(ap.desde):''}${ap.ate?' até '+dataBR(ap.ate):''} (${fmtHd(Number(ap.h)||0)})`:''}${ap.por?' · '+esc(ap.por):''}${ap.em?' · '+dataBR(ap.em):''} <button class="btn rt-step" type="button" data-pc-apm-limpa="${escA(f.id)}" data-tip="Apaga a apuração deste projeto no período — volta à previsão">↺ previsão</button>`:'—'}</td></tr>`; }).join('')}</tbody></table></div>
     <div style="display:flex;gap:10px;margin-top:12px;flex-wrap:wrap"><button class="btn primario" data-pc-apm-ok="1">Salvar apuração</button><button class="btn" data-pc-apm-fechar="1">Cancelar</button></div>`); }
 // 👥 Equipe e alocação: os recursos do contrato, cada um com os seus trechos, e as horas por período de faturamento.
 function pcEquipeHTML(c, gestor, plan){
@@ -1266,7 +1268,7 @@ document.getElementById('modal-body').addEventListener('click',(e)=>{
     if(bruto===String(inp.getAttribute('data-ini')||'').replace(',','.')) return;   // só grava o que a pessoa mexeu (o parcial da planilha fica como está)
     if(!bruto){ if(ant){ pcApurSet(c,m.ym,fid,null); mud.push(`${pcFrNome(f)} de volta à previsão`); } return; }
     const n=Number(bruto); if(!isFinite(n)||n<0){ ruim=pcFrNome(f); return; } const h=Math.round(n*100)/100;
-    if(ant&&!ant.parcial&&Math.abs((Number(ant.h)||0)-h)<0.005) return;
+    if(ant&&!ant.parcial&&!ant.pre&&Math.abs((Number(ant.h)||0)-h)<0.005) return;   // a pré-apuração NÃO entra na guarda: digitar o mesmo número a troca pela oficial
     pcApurSet(c,m.ym,fid,{ h, fonte:'manual', em:hojeSP(), por:quem }); mud.push(`${pcFrNome(f)} ${fmtHd(h)}`); });
   if(ruim){ toast(`Horas inválidas em "${ruim}" — digite um número igual ou maior que zero (ou deixe vazio).`,'warn'); return; }
   st.apModal=null; fechaModal();

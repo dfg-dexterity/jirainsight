@@ -67,7 +67,7 @@ export function parcCicloDe(c, d) {
 export function parcApurFechada(c, f, d) {
   const ap = c && c.apur && typeof c.apur === 'object' ? c.apur : null; if (!ap) return false;
   const m = ap[parcCicloDe(c, d)]; const x = m && m[f];
-  return !!(x && typeof x === 'object' && Number.isFinite(Number(x.h)) && Number(x.h) >= 0 && !x.parcial);
+  return !!(x && typeof x === 'object' && Number.isFinite(Number(x.h)) && Number(x.h) >= 0 && !x.parcial && !x.pre);
 }
 
 const rec = (motivo, codigo, x) => ({ f: x.f, p: x.p, d: x.d, motivo, codigo });
