@@ -89,13 +89,14 @@ function pcGradeCalc(c, o, real, jira){
   out.tot={ p:pcGr2(tot.p), r:pcGr2(tot.r), saldo:pcGr2(tot.rAte-tot.pAte) };
   // ---- ciclos do contrato dentro da janela: o que a grade soma × o que VAI PARA A NOTA (pcFrPeriodo) ----
   if(frs.length) pcPeriodos(c,de,ate).forEach(Pj=>{ const cic=pcPeriodos(c,Pj.ini,Pj.fim).find(q=>q.ym===Pj.ym)||Pj; const a=cic.iniPlano, b=cic.fimPlano;
-    const ci={ ym:cic.ym, ini:a, fim:b, nota:cic.nota, p:0, r:0, apur:null, fonte:'', vaiNota:0, parcial:!(a>=de&&b<=ate), porFrente:{} }; const fontes=new Set();
+    const ci={ ym:cic.ym, ini:a, fim:b, nota:cic.nota, p:0, r:0, apur:null, fonte:'', vaiNota:0, parcial:!(a>=de&&b<=ate), porFrente:{} }; const fontes=new Set(); let preH=0, nPre=0, nAp=0;
     frs.forEach(f=>{ const fid=f.id; let p=0, r=0;
       out.dias.forEach(x=>{ if(x.d<a||x.d>b) return; p+=(out.ajuste[fid][x.d]||0); });
       out.linhas.forEach(L=>{ if(L.fid!==fid) return; out.dias.forEach(x=>{ if(x.d<a||x.d>b) return; const q=L.cel[x.d]; p+=q.p; if(q.r!=null) r+=q.r; }); });
-      const x=pcFrPeriodo(c,f,cic); fontes.add(x.fonte); ci.vaiNota+=x.h; if(x.ap){ ci.apur=(ci.apur||0)+(Number(x.ap.h)||0); }
+      const x=pcFrPeriodo(c,f,cic); fontes.add(x.fonte); ci.vaiNota+=x.h; if(x.ap){ ci.apur=(ci.apur||0)+(Number(x.ap.h)||0); nAp++; if(x.pre){ preH+=Number(x.ap.h)||0; nPre++; } }
       ci.porFrente[fid]={ p:pcGr2(p), r:pcGr2(r), h:x.h, fonte:x.fonte, apur:x.ap?(Number(x.ap.h)||0):null, aparcial:!!(x.ap&&x.ap.parcial), ...(x.pre?{ pre:true }:{}) }; ci.p+=p; ci.r+=r; });
     ci.p=pcGr2(ci.p); ci.r=pcGr2(ci.r); ci.vaiNota=pcGr2(ci.vaiNota); if(ci.apur!=null) ci.apur=pcGr2(ci.apur);
+    if(nPre){ ci.preH=pcGr2(preH); ci.nPre=nPre; ci.nAp=nAp; }   // R108: a parte da apuração que é PRÉ (Jira) — o cabeçalho da grade a separa da oficial; sem pré o objeto é o de antes
     ci.fonte=fontes.size===1?[...fontes][0]:(fontes.size?'misto':''); out.ciclos.push(ci); });
   return out; }
 
@@ -166,8 +167,14 @@ function pcPreRegra(f){ const j=(f&&f.jira&&typeof f.jira==='object')?f.jira:nul
   return { proj, termos, tk, ativa }; }
 function pcPreCasa(f, resumo){ const t=pcPreNorm(resumo); if(!t) return false; return pcPreRegra(f).termos.some(x=>t.includes(x)); }
 // As frentes AMS de TODOS os contratos ligadas a um projeto do Jira (ordem estável: contrato, frente).
-function pcPreFrentesDoProjeto(proj){ const k=String(proj||'').trim().toUpperCase(); const out=[]; if(!k) return out;
-  pcListaR().forEach(c=>{ pcFrentes(c).forEach(f=>{ if(pcFrTipo(f)==='ams'&&String(f.proj||'').trim().toUpperCase()===k) out.push({ c, f }); }); }); return out; }
+// Com a janela [ini, fim] só disputam o chamado as frentes VIGENTES nela: contrato que já acabou (ou que só começa depois) e frente AMS
+// que só vale a partir de `f.de` depois da janela ficam de fora — o contrato renovado (⧉ duplicado) não entra em conflito com o antigo.
+// Sem janela (ini/fim inválidos) = todas, como antes.
+function pcPreVigente(c, f, ini, fim){ if(!pcData(ini)||!pcData(fim)) return true;
+  if(pcData(c.inicio)&&c.inicio>fim) return false; if(pcData(c.fim)&&!c.semFim&&c.fim<ini) return false; if(pcData(f.de)&&f.de>fim) return false; return true; }
+// `sempre` = ids de frente que entram mesmo fora da vigência (a que a tela está mostrando).
+function pcPreFrentesDoProjeto(proj, ini, fim, sempre){ const k=String(proj||'').trim().toUpperCase(); const out=[]; if(!k) return out;
+  pcListaR().forEach(c=>{ pcFrentes(c).forEach(f=>{ if(pcFrTipo(f)==='ams'&&String(f.proj||'').trim().toUpperCase()===k&&(pcPreVigente(c,f,ini,fim)||(sempre&&sempre.has&&sempre.has(f.id)))) out.push({ c, f }); }); }); return out; }
 // A regra com as decisões ainda não salvas do modal por cima (null apaga a exceção salva).
 function pcPreRegraCom(f, tkExtra){ const R=pcPreRegra(f); if(tkExtra&&typeof tkExtra==='object') Object.keys(tkExtra).forEach(k0=>{ const k=String(k0).trim().toUpperCase(); const v=tkExtra[k0];
     if(v===1||v===0||v==='1'||v==='0') R.tk[k]=Number(v); else delete R.tk[k]; });
@@ -184,7 +191,7 @@ function pcPreDonoLista(tempo, proj, lista){ const out={}; const P=String(proj||
     const ter=tit?lista.filter(x=>x.R.tk[k]!==0&&x.R.termos.some(t=>tit.includes(t))):[];
     if(ter.length===1) out[k]={ c:ter[0].c, f:ter[0].f, porque:'termo' }; else if(ter.length>1) out[k]={ c:null, f:null, conflito:ter.map(x=>({ c:x.c, f:x.f })) }; else out[k]=null; });
   return out; }
-function pcPreDonoDe(tempo, proj, o){ o=o||{}; const lista=pcPreFrentesDoProjeto(proj).map(x=>({ c:x.c, f:x.f, R:pcPreRegraCom(x.f,o.tkDe&&o.tkDe[x.f.id]) })); return pcPreDonoLista(tempo,proj,lista); }
+function pcPreDonoDe(tempo, proj, o){ o=o||{}; const lista=pcPreFrentesDoProjeto(proj,o.ini,o.fim,o.sempre).map(x=>({ c:x.c, f:x.f, R:pcPreRegraCom(x.f,o.tkDe&&o.tkDe[x.f.id]) })); return pcPreDonoLista(tempo,proj,lista); }
 const pcPre2=(n)=>Math.round(n*100)/100;
 // pcPreCalc(c, f, per, tempo, o) — a pré-apuração de UMA frente num ciclo (fonte ÚNICA). per = {ym, ini, fim} (iniPlano/fimPlano do pcPeriodos);
 //   tempo = payload do /api/tempo ({meta, worklogs, resumos, chamados, pessoas}); o = { hoje, tk? } (tk = decisões ainda não salvas do modal).
@@ -199,7 +206,7 @@ function pcPreCalc(c, f, per, tempo, o){ o=o||{}; per=per||{}; const hoje=pcData
   if(!tempo||typeof tempo!=='object'||!Array.isArray(tempo.worklogs)){ out.motivo='sem-dados'; return out; }
   const M=tempo.meta||{}; if(M.janela!=='custom'||!pcData(M.startDate)||!pcData(M.endDate)||!pcData(ini)||M.startDate>ini||M.endDate<ate){ out.motivo='fora-da-leitura'; return out; }
   // as frentes que disputam os chamados do projeto: as do cfg (a frente passada vale no lugar da salva — o modal pode ter termos novos)
-  const lista=pcPreFrentesDoProjeto(R.proj).map(x=>(x.f.id===f.id&&(!c||x.c.id===c.id))?{ c:c||x.c, f, R }:{ c:x.c, f:x.f, R:pcPreRegraCom(x.f) });
+  const lista=pcPreFrentesDoProjeto(R.proj,ini,pcData(fim)?fim:ate).map(x=>(x.f.id===f.id&&(!c||x.c.id===c.id))?{ c:c||x.c, f, R }:{ c:x.c, f:x.f, R:pcPreRegraCom(x.f) });
   if(!lista.some(x=>x.f.id===f.id&&x.c&&c&&x.c.id===c.id)&&!lista.some(x=>x.f===f)) lista.push({ c, f, R });
   const dono=pcPreDonoLista(tempo,R.proj,lista); const meu=(d)=>!!(d&&d.f&&d.f.id===f.id&&(!c||!d.c||d.c.id===c.id));
   const res=tempo.resumos||{}, cham=tempo.chamados||{}, pes=tempo.pessoas||{}; const nomeDe=(a)=>{ const p=pes[a]; return (typeof p==='string'?p:(p&&p.nome))||a; };
@@ -210,7 +217,7 @@ function pcPreCalc(c, f, per, tempo, o){ o=o||{}; per=per||{}; const hoje=pcData
     if(!fat){ naoFat[k]=(naoFat[k]||0)+seg; return; }
     const x=por[k]||(por[k]={ k, seg:0, subs:new Set(), pes:{}, dia:{}, tipo:'' }); x.seg+=seg; if(w.pk&&w.k&&w.k!==w.pk) x.subs.add(w.k); else if(!x.tipo&&w.t) x.tipo=w.t;
     x.pes[w.a]=(x.pes[w.a]||0)+seg; x.dia[d]=(x.dia[d]||0)+seg; });
-  const nomeFr=(x)=>pcFrNome(x.f);
+  const nomeFr=(x,mais)=>(mais&&typeof pcCod==='function'&&x.c)?`${pcCod(x.c)} · ${pcFrNome(x.f)}`:pcFrNome(x.f);   // frentes de contratos diferentes: o código do contrato distingue
   const linha=(x)=>({ k:x.k, resumo:res[x.k]||'', tipo:(cham[x.k]&&cham[x.k].t)||x.tipo||'', h:pcPre2(x.seg/3600), seg:x.seg });
   let seg=0; const pesTot={}, diaTot={};
   Object.keys(por).forEach(k=>{ const x=por[k]; const d=dono[k]; const tk=R.tk[k];
@@ -218,7 +225,7 @@ function pcPreCalc(c, f, per, tempo, o){ o=o||{}; per=per||{}; const hoje=pcData
       seg+=x.seg; Object.keys(x.pes).forEach(a=>{ pesTot[a]=(pesTot[a]||0)+x.pes[a]; }); Object.keys(x.dia).forEach(dd=>{ diaTot[dd]=(diaTot[dd]||0)+x.dia[dd]; }); return; }
     if(tk===0){ out.ignorados.push(linha(x)); return; }
     if(d&&d.f) return;                                                  // é de OUTRA frente
-    if(d&&d.conflito){ if(d.conflito.some(y=>meu({ c:y.c, f:y.f }))) out.conflitos.push({ ...linha(x), frentes:d.conflito.map(nomeFr) }); return; }
+    if(d&&d.conflito){ if(d.conflito.some(y=>meu({ c:y.c, f:y.f }))) out.conflitos.push({ ...linha(x), frentes:d.conflito.map(y=>nomeFr(y,new Set(d.conflito.map(z=>z.c&&z.c.id)).size>1)) }); return; }
     out.semRegra.push(linha(x)); });
   Object.keys(naoFat).forEach(k=>{ const d=dono[k]; if(d&&d.f&&!meu(d)) return; out.naoFat.h+=naoFat[k]; out.naoFat.n++; });
   const ord=(a,b)=>b.seg-a.seg||(a.k<b.k?-1:1); out.tickets.sort(ord); out.semRegra.sort(ord); out.ignorados.sort(ord); out.conflitos.sort(ord);
@@ -232,9 +239,33 @@ function pcPreCalc(c, f, per, tempo, o){ o=o||{}; per=per||{}; const hoje=pcData
 function pcPreGrava(c, f, ym, R, quem){ const ant=pcApurDe(c,ym,f.id); if(ant&&!ant.pre) return { ok:false, motivo:'oficial' };
   if(!R||R.motivo==='sem-regra') return { ok:false, motivo:'sem-regra' }; if(!R.ok||!(R.n>0)) return { ok:false, motivo:'vazio' };
   const por=String((quem&&typeof quem==='object')?(quem.nome||quem.email||''):(quem||'')).trim()||'alguém';
-  const ap={ h:pcPre2(R.h), fonte:'jira', pre:true, n:R.n, em:hojeSP(), por, ...(R.parcial?{ parcial:true, ate:R.ate }:{}) };
+  const ap={ h:pcPre2(R.h), fonte:'jira', pre:true, n:R.n, em:hojeSP(), por, ks:R.tickets.map(t=>t.k).sort().slice(0,PC_PRE_TK_MAX), ...(R.parcial?{ parcial:true, ate:R.ate }:{}) };   // `ks` = os chamados principais usados (pcPreSobrepoe avisa quando mudam de frente)
   pcApurSet(c,ym,f.id,ap); return { ok:true, ap }; }
 function pcApurOficial(ap){ return !!ap&&!ap.pre; }
+// Mescla de três vias da cfg (01 › cfgAdotaRemoto): a pré NUNCA se mistura com uma oficial. `mesclado` é o resultado do cfgMescla3 (alterado no lugar e devolvido);
+// onde um lado é oficial (existe e não é `pre`) e o OUTRO é uma pré, o mesclado fica com a entrada oficial INTEIRA (cópia); duas oficiais, ausência ou exclusão = mescla normal.
+// Casa contratos por `id` em `parcerias[]`; contrato que não existe mais no mesclado é ignorado.
+function pcApurMesclaGuarda(local, remoto, mesclado){
+  const L=(local&&Array.isArray(local.parcerias))?local.parcerias:[], R=(remoto&&Array.isArray(remoto.parcerias))?remoto.parcerias:[], M=(mesclado&&Array.isArray(mesclado.parcerias))?mesclado.parcerias:[];
+  const of=(x)=>!!x&&typeof x==='object'&&!x.pre; const cp=(x)=>JSON.parse(JSON.stringify(x));
+  const ent=(c,ym,fid)=>{ const a=c&&c.apur&&typeof c.apur==='object'?c.apur[ym]:null; return (a&&typeof a==='object')?a[fid]:undefined; };
+  M.forEach(cm=>{ if(!cm||typeof cm!=='object'||!cm.id) return; const cl=L.find(x=>x&&x.id===cm.id), cr=R.find(x=>x&&x.id===cm.id);
+    const ap=(c)=>(c&&c.apur&&typeof c.apur==='object')?c.apur:{}; const yms=new Set([...Object.keys(ap(cl)),...Object.keys(ap(cr))]);
+    yms.forEach(ym=>{ const fids=new Set([...Object.keys(ap(cl)[ym]||{}),...Object.keys(ap(cr)[ym]||{})]);
+      fids.forEach(fid=>{ const lo=ent(cl,ym,fid), re=ent(cr,ym,fid); let poe=null;
+        if(of(lo)&&of(re)) return;                         // duas oficiais: mescla normal
+        if(of(re)&&lo&&lo.pre) poe=re; else if(of(lo)&&re&&re.pre) poe=lo; else return;   // só o caso da pré × oficial: o resto (apagar, ausente) é da mescla normal
+        if(!cm.apur||typeof cm.apur!=='object') cm.apur={}; if(!cm.apur[ym]||typeof cm.apur[ym]!=='object') cm.apur[ym]={}; cm.apur[ym][fid]=cp(poe); }); }); });
+  return mesclado; }
+// Chamados que mudaram de frente depois de uma pré gravada (modal 🛠️ depois de gravar/salvar): devolve [{ c, f, ym, lado:'esta'|'outra' }] — a pré de `lado` está velha.
+//   Compara os `ks` gravados com os chamados que CADA frente tem hoje (pcPreCalc com a mesma leitura). Pré antiga sem `ks` = nunca avisa. o = { hoje, perDe(c2)→{ym,ini,fim} }.
+function pcPreSobrepoe(c, f, ym, per, tempo, o){ o=o||{}; const out=[]; if(!c||!f||!f.proj||!tempo) return out;
+  const R1=pcPreCalc(c,f,per,tempo,{ hoje:o.hoje }); const k1=new Set((R1.tickets||[]).map(t=>t.k)); const me=pcApurDe(c,ym,f.id);
+  pcPreFrentesDoProjeto(f.proj,per.ini,per.fim).forEach(x=>{ if(x.f.id===f.id&&x.c.id===c.id) return; const per2=(typeof o.perDe==='function'&&x.c.id!==c.id)?o.perDe(x.c):per; if(!per2) return;
+    const R2=pcPreCalc(x.c,x.f,per2,tempo,{ hoje:o.hoje }); const k2=new Set((R2.tickets||[]).map(t=>t.k)); const ap2=pcApurDe(x.c,ym,x.f.id);
+    if(me&&me.pre&&Array.isArray(me.ks)&&me.ks.some(k=>k2.has(k))) out.push({ c, f, ym, lado:'esta' });
+    if(ap2&&ap2.pre&&Array.isArray(ap2.ks)&&ap2.ks.some(k=>k1.has(k))) out.push({ c:x.c, f:x.f, ym, lado:'outra' }); });
+  return out; }
 // Setters da regra (criam `f.jira`; quem chama faz salvaCfg()). Termos: texto livre separado por `;`. Exceção: v = 1 | 0 | null (apaga).
 function pcPreLimpaJira(f){ const j=f.jira; if(!j) return; if(j.tk&&!Object.keys(j.tk).length) delete j.tk; if(!String(j.termos||'').trim()) delete j.termos; if(!Object.keys(j).length) delete f.jira; }
 function pcPreTermosSet(f, txt){ const s=String(txt==null?'':txt).replace(/\s+/g,' ').trim().slice(0,300); if(!s&&!f.jira) return ''; if(!f.jira||typeof f.jira!=='object') f.jira={};

@@ -102,7 +102,7 @@ async function ptgCarregaJira(jan){
     const novo={}; alvo.forEach(x=>{ novo[x.cid]=novo[x.cid]||{}; });
     // Frente AMS com regra de reconhecimento ativa (R108): a dica ▫ só conta os chamados que a regra atribui a ela (pcPreDonoDe = a classificação ÚNICA);
     // frente sem regra segue o projeto inteiro, como sempre.
-    const donos={}; const donoDe=(proj)=>donos[proj]||(donos[proj]=pcPreDonoDe(j,proj));
+    const donos={}; const donoDe=(proj)=>donos[proj]||(donos[proj]=pcPreDonoDe(j,proj,{ ini:jan.ini, fim:jan.fim, sempre:new Set(alvo.map(x=>x.fid)) }));
     j.worklogs.forEach(w=>{ const d=String(w.d||'').slice(0,10); if(d<jan.ini||d>jan.fim) return; const pk=String(w.p||'').toUpperCase(); if(st.eu&&w.a!==acc) return;
       alvo.forEach(x=>{ if(x.proj!==pk) return; if(x.regra){ const dn=donoDe(pk)[w.pk||w.k]; if(!(dn&&dn.f&&dn.f.id===x.fid&&dn.c&&dn.c.id===x.cid)) return; }
         const k=`${x.fid}|${w.a}|${d}`; novo[x.cid][k]=(novo[x.cid][k]||0)+(Number(w.s)||0)/3600; }); });
@@ -269,9 +269,11 @@ function ptgFaixa(blocos){ const el=document.getElementById('ptg-faixa'); if(!el
   let h='';
   if(st.eu){ let p=0,r=0,s=0,sem=0; blocos.forEach(b=>{ p+=b.G.tot.p; r+=b.G.tot.r; s+=b.G.linhas.reduce((x,L)=>x+L.saldo,0); sem+=b.G.semLanc; });
     h=`<b>${esc(jan.rot)}</b> · meu previsto <b>${ptgN(p)}h</b> · meu realizado <b>${ptgN(r)}h</b> · saldo <b class="${s<0?'ptg-neg':s>0?'ptg-pos':''}">${ptgSaldoTxt(s)}h</b>${sem?` · <span class="ptg-sem-t">⚠ ${sem} dia(s) útil(eis) sem lançamento</span>`:' · em dia ✅'}`; }
-  else{ const b=blocos[0]; const G=b.G; const ci=G.ciclos.find(x=>x.ym===jan.ym)||G.ciclos[0]; const rotF={ prev:'previsão', apur:'apurado', parcial:'apurado em parte', misto:'misto' }[ci?ci.fonte:'']||'';
+  else{ const b=blocos[0]; const G=b.G; const ci=G.ciclos.find(x=>x.ym===jan.ym)||G.ciclos[0]; let rotF={ prev:'previsão', apur:'apurado', parcial:'apurado em parte', misto:'misto' }[ci?ci.fonte:'']||'';
+    if(ci&&ci.nPre){ rotF=(ci.fonte==='apur'&&ci.nPre===ci.nAp)?'pré-apurado pelo Jira':rotF+' · inclui pré do Jira'; }   // R108: a pré nunca se chama apurado
+    const apTxt=ci?(ci.nPre?(()=>{ const of=Math.round((ci.apur-ci.preH)*100)/100; return (ci.nAp>ci.nPre?`✔ apurado <b>${ptgN(of)}h</b> · `:'')+`◇ pré <b>${ptgN(ci.preH)}h</b>`; })():`✔ apurado <b>${ci.apur!=null?ptgN(ci.apur)+'h':'—'}</b>`):'';
     let rs=''; if(ci&&ptgVeR$()){ let v=0; G.frentes.forEach(f=>{ const x=ci.porFrente[f.id]; if(x) v+=x.h*pcFrVh(b.c,f); }); rs=` · <span class="ptg-rs" title="valor-hora × horas que vão para a nota (só para gestor/negócio)">${esc(fmtBRL(v))}</span>`; }
-    h=ci?`<b>Ciclo ${esc(jan.rot)}</b>${ci.nota?` · nota em ${dataBR(ci.nota).slice(0,5)}`:''}: previsto <b>${ptgN(ci.p)}h</b> · realizado <b>${ptgN(ci.r)}h</b> · ✔ apurado <b>${ci.apur!=null?ptgN(ci.apur)+'h':'—'}</b> · <b>vai para a nota: ${ptgN(ci.vaiNota)}h</b> (${esc(rotF)})${rs}${G.semLanc?` · <span class="ptg-sem-t">⚠ ${G.semLanc} lançamento(s) de dia útil faltando</span>`:''}${ptgDifApurHTML(b,ci)}${ptgBotaoApurarHTML(b,ci)}${ptgBotaoPreHTML(b)}`
+    h=ci?`<b>Ciclo ${esc(jan.rot)}</b>${ci.nota?` · nota em ${dataBR(ci.nota).slice(0,5)}`:''}: previsto <b>${ptgN(ci.p)}h</b> · realizado <b>${ptgN(ci.r)}h</b> · ${apTxt} · <b>vai para a nota: ${ptgN(ci.vaiNota)}h</b> (${esc(rotF)})${rs}${G.semLanc?` · <span class="ptg-sem-t">⚠ ${G.semLanc} lançamento(s) de dia útil faltando</span>`:''}${ptgDifApurHTML(b,ci)}${ptgBotaoApurarHTML(b,ci)}${ptgBotaoPreHTML(b)}`
       :`Sem ciclo de faturamento nesta janela.`;
     if(st.fid&&st.fid!=='todos'){ const todos=pcGradeCalc(b.c,{ de:jan.ini, ate:jan.fim, hoje:hojeSP() },ptgReal(b.c.id),{}); h+=`<br><span class="muted small">Contrato (todos os projetos, neste ciclo): previsto ${ptgN(todos.tot.p)}h · realizado ${ptgN(todos.tot.r)}h</span>`; }
     const pn=ptgParcNome(b.c); const irmaos=pcListaR().filter(x=>ptgParcId(x)===ptgParcId(b.c)).length; if(irmaos>1) h+=`<br><span class="muted small">Parceiro ${esc(pn)}: ${irmaos} contratos — troque o contrato acima para ver os outros.</span>`; }

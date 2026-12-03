@@ -324,11 +324,11 @@ function pcPlanejamentoFrentes(c){
     const porPessoa={}; eq.forEach(p=>{ const h=r2(pcHorasRec(p,P.iniPlano,P.fimPlano)); if(h>0){ porPessoa[p.id]=h; porRec[p.id]+=h; } });
     const porFr={}; let horas=0, valor=0, hAuto=0, vAuto=0, nAp=0, nPr=0, semApur=false;
     frs.forEach(f=>{ const x=pcFrPeriodo(c,f,P); porFr[f.id]=x; horas+=x.h; valor+=x.v; hAuto+=x.prev; vAuto+=x.prev*x.vh;
-      const T=totFr[f.id]; T.h+=x.h; T.v+=x.v; T.prev+=x.prev; if(x.ap){ T.apur+=Number(x.ap.h)||0; T.nApur++; nAp++; if(x.ap.pre) nPr++; }
+      const T=totFr[f.id]; T.h+=x.h; T.v+=x.v; T.prev+=x.prev; if(x.ap){ T.apur+=Number(x.ap.h)||0; T.nApur++; nAp++; if(x.ap.pre){ nPr++; T.pre=(T.pre||0)+(Number(x.ap.h)||0); T.nPre=(T.nPre||0)+1; } }
       if(P.fim<hoje&&x.resto>0) semApur=true; });   // fechou e ainda há parte do período só na previsão
     return { ...P, du:pcDiasUteis(P.iniPlano,P.fimPlano), porPessoa, porFr, horasAuto:r2(hAuto), valorAuto:r2(vAuto), horas:r2(horas), valor:r2(valor), manH:false, manV:false, nApur:nAp, ...(nPr?{ nPre:nPr, ...(P.fim<hoje?{ soPre:true }:{}) }:{}), semApur };
   });
-  Object.keys(porRec).forEach(k=>{ porRec[k]=r2(porRec[k]); }); Object.values(totFr).forEach(T=>{ T.h=r2(T.h); T.v=r2(T.v); T.prev=r2(T.prev); T.apur=r2(T.apur); });
+  Object.keys(porRec).forEach(k=>{ porRec[k]=r2(porRec[k]); }); Object.values(totFr).forEach(T=>{ T.h=r2(T.h); T.v=r2(T.v); T.prev=r2(T.prev); T.apur=r2(T.apur); if(T.pre!=null) T.pre=r2(T.pre); });
   const soma=(fn)=>r2(periodos.reduce((s,P)=>s+fn(P),0));
   return { ...base, periodos, totalH:soma(P=>P.horas), totalV:soma(P=>P.valor), totalHAuto:soma(P=>P.horasAuto), totalVAuto:soma(P=>P.valorAuto),
     nApur:periodos.reduce((s,P)=>s+P.nApur,0), ...(periodos.some(P=>P.nPre)?{ nPre:periodos.reduce((s,P)=>s+(P.nPre||0),0) }:{}), nSemApur:periodos.filter(P=>P.semApur).length, de, ate };
@@ -783,7 +783,7 @@ function pcAbreGrade(cid, fid, ym){
 function pcProjCardHTML(c, f, P, gestor, hoje, opts){
   const st=estado.parcerias||{}; const tipo=pcFrTipo(f); const k=`${escA(c.id)}|${escA(f.id)}`; const T=(P.totFr||{})[f.id]||{ h:0, v:0, apur:0, nApur:0 };
   const cat=(typeof pcCat==='function')?pcCat():null; const anals=(cat&&cat.analiticas)||[]; const vhC=Math.max(0,Number(c.valorHora)||0);
-  const prox=P.periodos.filter(x=>x.fimPlano>=hoje).slice(0,3); const ultAp=Object.keys(pcApur(c)).filter(ym=>pcApurDe(c,ym,f.id)).sort().pop();
+  const prox=P.periodos.filter(x=>x.fimPlano>=hoje).slice(0,3); const ultAp=Object.keys(pcApur(c)).filter(ym=>{ const a=pcApurDe(c,ym,f.id); return a&&!a.pre; }).sort().pop(); const ultPre=Object.keys(pcApur(c)).filter(ym=>{ const a=pcApurDe(c,ym,f.id); return a&&a.pre; }).sort().pop(); const nOf=(T.nApur||0)-(T.nPre||0), hOf=Math.round(((T.apur||0)-(T.pre||0))*100)/100;
   const recs=pcRecsDoProjeto(c,f.id); const nDiaAnt=Object.keys(pcDiario(c)[f.id]||{}).filter(d=>pcDiaMan(c,f.id,d)!=null).length;
   const fld=(rot, html, tip)=>`<div class="campo"${tip?` data-tip="${escA(tip)}"`:''}><label>${rot}</label>${html}</div>`;
   const txt=(campo, val, ph, w)=>gestor?`<input type="text" data-pc-fr="${k}|${campo}" value="${escA(val==null?'':String(val))}" placeholder="${escA(ph||'')}" style="${w||''}">`:esc(val==null||val===''?'—':String(val));
@@ -836,7 +836,7 @@ function pcProjCardHTML(c, f, P, gestor, hoje, opts){
         ${fld('🎯 Objeto de resultado', acSel, 'Conta analítica do Odoo que recebe 100% do item deste projeto; vazio = o rateio padrão do contrato (🧾 Faturamentos)')}
       </div></details>
     ${tipo==='ams'&&typeof ppaLinhaCartaoHTML==='function'?ppaLinhaCartaoHTML(c,f):''}
-    <div class="muted small pc-fr-res">No contrato: <b>${fmtHd(T.h)}</b> · <b>${fmtBRL(T.v)}</b>${T.nApur?` · ✔ apurado em ${T.nApur} período(s) (${fmtHd(T.apur)})${ultAp?`, o último em ${esc(labelMesAbbr(ultAp))}`:''}`:' · nada apurado ainda'}${prox.length?` · próximos: ${prox.map(x=>{ const cel=x.porFr&&x.porFr[f.id]; return `${esc(labelMesAbbr(x.ym))} ${fmtHd(cel?cel.h:0)}`; }).join(' · ')}`:''}</div></div>`;
+    <div class="muted small pc-fr-res">No contrato: <b>${fmtHd(T.h)}</b> · <b>${fmtBRL(T.v)}</b>${nOf>0?` · ✔ apurado em ${nOf} período(s) (${fmtHd(hOf)})${ultAp?`, o último em ${esc(labelMesAbbr(ultAp))}`:''}`:(T.nPre?'':' · nada apurado ainda')}${T.nPre?` · ◇ pré-apuração em ${T.nPre} período(s) (${fmtHd(T.pre)})${ultPre?`, a última em ${esc(labelMesAbbr(ultPre))}`:''}`:''}${prox.length?` · próximos: ${prox.map(x=>{ const cel=x.porFr&&x.porFr[f.id]; return `${esc(labelMesAbbr(x.ym))} ${fmtHd(cel?cel.h:0)}`; }).join(' · ')}`:''}</div></div>`;
 }
 // 🗂 ③ Projetos e equipe: os projetos do contrato (cada um com os seus profissionais dentro) + a grade período × projeto.
 function pcFrentesHTML(c, gestor, plan, hoje){
@@ -1070,6 +1070,8 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
     pcAbreGaveta(st,id,qual,true); renderParcerias(); return; }
   // 🗓 abrir a grade (contrato · projeto · ciclo) e 🗂 abrir o cartão do contrato já em ③ Projetos e equipe — todo mundo
   if(t.hasAttribute('data-pc-grade')){ const [cid,fid,ym]=t.getAttribute('data-pc-grade').split('|'); if(cid) pcAbreGrade(cid,fid||'',ym||''); return; }
+  // 🛠️ ver a pré-apuração é de todo mundo; o próprio modal pede a identidade ao gravar (ppaPedeIdentidade)
+  if(t.hasAttribute('data-pc-pre')){ const [cid,fid,ym]=t.getAttribute('data-pc-pre').split('|'); if(cid&&typeof ppaAbre==='function') ppaAbre(cid,fid||'',ym||''); return; }
   if(t.hasAttribute('data-pc-abre')){ const id=t.getAttribute('data-pc-abre'); pcAbreGaveta(st,id,'proj',false); st.destaque=id; renderParcerias(); return; }
   if(t.hasAttribute('data-pc-tr-exp')){ const k=t.getAttribute('data-pc-tr-exp'); st.trExp=st.trExp||{}; st.trExp[k]=!st.trExp[k]; renderParcerias(); return; }
   if(!gestor) return;
@@ -1119,7 +1121,6 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
     c.frentes=pcFrentes(c).filter(x=>x.id!==fid); pcEquipe(c).forEach(p=>pcRegras(p).forEach(r=>{ if(r.fr===fid) r.fr=''; }));
     Object.keys(pcApur(c)).forEach(ym=>{ if(pcApurDe(c,ym,fid)) pcApurSet(c,ym,fid,null); });
     pcLog(c,'projeto',`projeto removido: ${pcFrNome(f)}`); salvaCfg(); renderParcerias(); return; }
-  if(t.hasAttribute('data-pc-pre')){ const [cid,fid,ym]=t.getAttribute('data-pc-pre').split('|'); if(cid&&typeof ppaAbre==='function') ppaAbre(cid,fid||'',ym||''); return; }
   if(t.hasAttribute('data-pc-apur')){ const [id,ym]=t.getAttribute('data-pc-apur').split('|'); const c=pcDe(id); if(c) pcAbreApurar(c,ym); return; }
   if(t.hasAttribute('data-pc-imp')){ const c=pcDe(t.getAttribute('data-pc-imp')); if(c&&typeof pcImpAbre==='function') pcImpAbre(c); return; }
   if(t.hasAttribute('data-pc-prev-legado')){ const c=pcDe(t.getAttribute('data-pc-prev-legado')); if(!c) return; const yms=Object.keys(pcPrev(c)); if(!yms.length) return;

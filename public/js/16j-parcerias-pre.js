@@ -13,7 +13,7 @@
 // ===========================================================================
 const PPA_TTL_MS=5*60*1000;
 const PPA_MAX_LINHAS=80;
-let _ppa=null;           // estado do modal aberto: { cid, fid, ym, termos, tk:{K:1|0|null}, chave, carregando, erro, gravando }
+let _ppa=null;           // estado do modal aberto: { cid, fid, ym, termos, rasc (digitado e ainda não aplicado), sobreOn (mostra o aviso de chamado que mudou de frente), tk:{K:1|0|null}, chave, carregando, erro, gravando }
 const _ppaVoo={};        // leituras em voo por chave
 const ppaH=(h)=>{ const m=Math.round((Number(h)||0)*60); const H=Math.floor(m/60), M=m%60; return M?`${H}h${String(M).padStart(2,'0')}`:`${H}h`; };
 const ppaSt=()=>{ const st=estado.parcerias=estado.parcerias||{}; if(!st.pre) st.pre={}; return st; };
@@ -75,6 +75,7 @@ function ppaCorpoHTML(X){ const R=X.R; const per=X.per; let h='';
   if(R.motivo==='sem-dados'||R.motivo==='sem-proj') return `<div class="aviso">Não há dados do Jira para este ciclo.</div>`;
   const parcialMsg=R.parcial?`<div class="muted small ppa-parcial" data-ppa-parcial="1">⏳ Ciclo em andamento: a pré-apuração vale <b>até hoje (${dataBR(R.ate)})</b>; o resto do ciclo segue pela estimativa.</div>`:'';
   const atual=X.z.pre?`◇ pré ${ppaH(X.z.h)}`:X.ap?`${X.ap.parcial?'◐':'✔'} apurado ${ppaH(X.z.h)}`:`previsto ${ppaH(X.z.h)}`;
+  if(_ppa.erro) h+=`<div class="aviso" role="alert" data-ppa-erro="1" data-ppa-erro-velho="1">⚠ Não consegui ler o Jira de novo: ${esc(_ppa.erro)}. Os números abaixo são da <b>leitura anterior</b> — gravar fica desligado até o <b>↻</b> funcionar.</div>`;
   h+=`<div class="ppa-tot" data-ppa-tot="1">Jira: <b>${ppaH(R.h)}</b> em <b>${R.n}</b> chamado${R.n===1?'':'s'} · estimativa do ciclo <b>${ppaH(X.est)}</b> · no ciclo hoje: <b>${atual}</b></div>${parcialMsg}`;
   if(R.truncado) h+=`<div class="aviso" data-ppa-trunc="1" role="alert">⚠ O Clockwork cortou a leitura (muitos apontamentos): o total pode estar <b>incompleto</b>. Estreite o período ou confira no Jira antes de gravar.</div>`;
   if(X.oficial){ const o=Number(X.ap.h)||0; const dif=Math.round((R.h-o)*100)/100; const orig=X.ap.fonte==='planilha'?'planilha':X.ap.fonte==='timesheet'?'timesheet':'digitada';
@@ -87,9 +88,15 @@ function ppaCorpoHTML(X){ const R=X.R; const per=X.per; let h='';
   if(R.conflitos.length) h+=`<div class="ppa-bloco" data-ppa-conf="1"><div class="mp-h3">⚠ Em conflito <span class="mp-dim">casam em mais de uma frente — não entram em nenhuma até você decidir</span></div>${ppaTabela(R.conflitos.map(t=>`<tr data-ppa-conf-k="${escA(t.k)}"><td data-l="Chamado">${ppaLinkTk(t.k)}</td><td data-l="Título" class="ppa-tit">${esc(t.resumo||'(sem título)')}<div class="muted small">frentes: ${t.frentes.map(esc).join(' · ')}</div></td><td data-l="Horas" class="num"><b>${ppaH(t.h)}</b></td><td class="ppa-ac"><button class="btn rt-step" type="button" data-ppa-inclui="${escA(t.k)}">é desta frente</button> <button class="btn rt-step" type="button" data-ppa-ignora="${escA(t.k)}">não é</button></td></tr>`))}</div>`;
   if(R.ignorados.length) h+=`<details class="rm-det ppa-bloco" data-ppa-ign="1" ${_ppa.abre.ign?'open':''}><summary>🚫 Ignorados nesta frente <span class="muted small">${R.ignorados.length}</span></summary>${ppaTabela(R.ignorados.map(t=>`<tr data-ppa-ign-k="${escA(t.k)}"><td data-l="Chamado">${ppaLinkTk(t.k)}</td><td data-l="Título" class="ppa-tit">${esc(t.resumo||'(sem título)')}</td><td data-l="Horas" class="num">${ppaH(t.h)}</td><td class="ppa-ac"><button class="btn rt-step" type="button" data-ppa-volta="${escA(t.k)}">↩ voltar</button></td></tr>`))}</details>`;
   if(R.porPessoa.length) h+=`<details class="rm-det ppa-bloco" data-ppa-pessoas="1" ${_ppa.abre.pessoas?'open':''}><summary>👤 Por pessoa <span class="muted small">${R.porPessoa.length}</span></summary><div class="ppa-pessoas">${R.porPessoa.map(p=>`<span class="badge">${esc(p.nome)} <b>${ppaH(p.h)}</b></span>`).join(' ')}</div></details>`;
+  if(_ppa.sobreOn){ const so=ppaSobre(X); if(so.length) h+=`<div class="aviso" role="alert" data-ppa-sobrepoe="1">⚠ ${so.map(s=>`a pré-apuração de <b>${esc(pcFrNome(s.f))}</b> em <b>${esc(labelMesAbbr(s.ym))}</b>${s.c.id!==X.c.id?` (${esc(s.c.consultoria||'')})`:''} usa chamados que mudaram de frente — regrave-a`).join('; ')}.</div>`; }
   if(R.naoFat.n) h+=`<div class="muted small ppa-nf" data-ppa-nf="1">Não faturável, fora da conta: <b>${ppaH(R.naoFat.h)}</b> em ${R.naoFat.n} chamado${R.naoFat.n===1?'':'s'} (tipo ou subtarefa de ticket não faturável).</div>`;
   return h; }
-function ppaPinta(){ const el=document.getElementById('ppa'); if(!el||!_ppa) return; const X=ppaCalc(); if(!X){ el.innerHTML='<div class="aviso">Este projeto não existe mais.</div>'; return; }
+// Chamados que mudaram de frente depois de uma pré gravada (só depois de gravar/salvar; pré antiga sem `ks` nunca avisa) — não bloqueia nada.
+function ppaSobre(X){ try{ if(!X||!X.dados||typeof pcPreSobrepoe!=='function') return []; const perDe=(c2)=>{ const p=ppaPer(c2,X.per.ym); return { ym:p.ym, ini:p.iniPlano, fim:p.fimPlano }; };
+    return pcPreSobrepoe(X.c,X.f,X.per.ym,{ ym:X.per.ym, ini:X.per.iniPlano, fim:X.per.fimPlano },X.dados,{ hoje:X.hoje, perDe }); }catch(e){ return []; } }
+function ppaPinta(){ const el=document.getElementById('ppa'); if(!el||!_ppa) return;
+  const cur=document.getElementById('ppa-termos'); if(cur) _ppa.rasc=(cur.value!==_ppa.termos)?cur.value:null;   // o que a pessoa digitou e ainda não aplicou NÃO se perde em nenhum outro botão
+  const X=ppaCalc(); if(!X){ el.innerHTML='<div class="aviso">Este projeto não existe mais.</div>'; return; }
   const foco=document.activeElement&&document.activeElement.id==='ppa-termos'; const ini=foco?document.activeElement.selectionStart:0, fim=foco?document.activeElement.selectionEnd:0;
   const ams=ppaFrentes(X.c); const podeEd=pcPodeEditar(); const per=X.per; const R=X.R;
   const lido=X.lidoEm?`lido às ${new Date(X.lidoEm).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'})}`:(_ppa.carregando?'lendo…':'não lido');
@@ -97,14 +104,14 @@ function ppaPinta(){ const el=document.getElementById('ppa'); if(!el||!_ppa) ret
   const ymMin=pcData(X.c.inicio)?pcYmDaData(X.c,X.c.inicio):''; const ymMax=pcYmSoma(pcYmDaData(X.c,X.hoje),1);
   const nav=`<span class="ppa-ciclo"><button class="btn rt-step" type="button" data-ppa-ciclo="-1" aria-label="Ciclo anterior" ${ymMin&&_ppa.ym<=ymMin?'disabled':''}>‹</button> <b data-ppa-rot="1">Ciclo ${esc(per.rot)}</b> <button class="btn rt-step" type="button" data-ppa-ciclo="1" aria-label="Próximo ciclo" ${_ppa.ym>=ymMax?'disabled':''}>›</button></span>`;
   const pre=X.ap&&X.ap.pre; const mudou=ppaMudou(X);
-  const podeGravar=!X.oficial&&!X.futuro&&!!R&&R.ok&&R.n>0&&!_ppa.carregando&&!_ppa.gravando&&!per.fora;
-  const termosDif=pcPreNorm(_ppa.termos)!==pcPreNorm((X.f.jira&&X.f.jira.termos)||'');
+  const podeGravar=!X.oficial&&!X.futuro&&!!R&&R.ok&&R.n>0&&!_ppa.carregando&&!_ppa.gravando&&!per.fora&&!_ppa.erro;
+  const termosDif=pcPreNorm(_ppa.termos)!==pcPreNorm((X.f.jira&&X.f.jira.termos)||'')||_ppa.rasc!=null;
   const acoes=`<div class="ppa-acoes">${X.oficial?'':`<button class="btn primario" type="button" data-ppa-gravar="1" ${podeGravar?'':'disabled'} data-tip="${X.futuro?'O ciclo ainda não começou — não há o que gravar':'Grava as horas do Jira como pré-apuração do ciclo (◇) e a regra desta frente'}">✔ Gravar como pré-apuração${R&&R.ok?` (${ppaH(R.h)})`:''}</button>`}
     <button class="btn" type="button" data-ppa-salva="1" ${mudou&&!_ppa.gravando?'':'disabled'} data-tip="Grava só a regra e as escolhas (incluir/ignorar), sem gravar horas">Salvar só as escolhas</button>
     ${pre?`<button class="btn" type="button" data-ppa-limpa="1" data-tip="Apaga a pré-apuração deste ciclo — volta à estimativa">↺ tirar a pré-apuração</button>`:''}
     <button class="btn" type="button" data-ppa-fechar="1">${mudou?'Cancelar':'Fechar'}</button></div>`;
   const regra=`<div class="ppa-regra"><label for="ppa-termos">Reconhecer no Jira <span class="muted small">trechos do título do chamado, separados por <b>;</b></span></label>
-    <div class="ppa-regra-l"><input type="text" id="ppa-termos" value="${escA(_ppa.termos)}" placeholder="ex.: Cast > Axia; INC0" maxlength="300" ${podeEd?'':'aria-readonly="true"'}><button class="btn rt-step" type="button" data-ppa-termos-ok="1">${termosDif?'Aplicar':'Reaplicar'}</button></div></div>`;
+    <div class="ppa-regra-l"><input type="text" id="ppa-termos" value="${escA(_ppa.rasc!=null?_ppa.rasc:_ppa.termos)}" placeholder="ex.: Cast > Axia; INC0" maxlength="300" ${podeEd?'':'aria-readonly="true"'}><button class="btn rt-step" type="button" data-ppa-termos-ok="1">${termosDif?'Aplicar':'Reaplicar'}</button></div></div>`;
   el.innerHTML=`<h3>🛠️ Pré-apuração pelo Jira — ${esc(X.c.consultoria||'')}</h3>
     <div class="muted small">Enquanto a planilha do parceiro não chega, as horas apontadas nos chamados desta frente viram a <b>pré-apuração do ciclo</b> (marcada ◇). A apuração oficial sempre a substitui. <b>Nada é gravado</b> antes do botão.</div>
     <div class="ppa-sel">${frSel} ${nav} <span class="muted small" id="ppa-status" role="status">${esc(lido)}</span> <button class="btn rt-step" type="button" data-ppa-reler="1" aria-label="Ler o Jira de novo" data-tip="Ler o Jira de novo (sem cache)">↻</button></div>
@@ -116,18 +123,22 @@ function ppaAbre(cid, fid, ym){ const c=pcDe(cid); if(!c){ toast('Contrato não 
   if(!ams.length){ toast('Este contrato não tem projeto de AMS sob demanda — a pré-apuração é só para eles.','warn'); return; }
   let f=fid?pcFrente(c,fid):null; if(!f||pcFrTipo(f)!=='ams') f=ams.find(x=>x.proj)||ams[0];
   const ok=/^\d{4}-\d{2}$/.test(ym||''); const y=ok?ym:ppaYmPadrao(c,f);
-  _ppa={ cid:c.id, fid:f.id, ym:y, termos:(f.jira&&f.jira.termos)||'', tk:{}, chave:'', carregando:false, erro:'', gravando:false, abre:{ ign:false, pessoas:false } };
+  _ppa={ cid:c.id, fid:f.id, ym:y, termos:(f.jira&&f.jira.termos)||'', rasc:null, sobreOn:false, tk:{}, chave:'', carregando:false, erro:'', gravando:false, abre:{ ign:false, pessoas:false } };
   abreModal('<div class="ppa" id="ppa" data-ppa-raiz="1"></div>'); ppaPinta(); ppaCarrega(false); }
 // reabre no mesmo ponto (depois de identificar a pessoa, por exemplo) preservando as escolhas ainda não gravadas
-function ppaReabre(snap){ if(!snap) return; ppaAbre(snap.cid,snap.fid,snap.ym); if(_ppa&&snap.termos!=null){ _ppa.termos=snap.termos; _ppa.tk=snap.tk||{}; ppaPinta(); } }
-function ppaPedeIdentidade(motivo){ const snap=_ppa?{ cid:_ppa.cid, fid:_ppa.fid, ym:_ppa.ym, termos:_ppa.termos, tk:Object.assign({},_ppa.tk) }:null; abreIdentidade(motivo,{ depois:()=>ppaReabre(snap) }); }
+function ppaReabre(snap){ if(!snap) return; ppaAbre(snap.cid,snap.fid,snap.ym); if(_ppa&&snap.termos!=null){ _ppa.termos=snap.termos; _ppa.rasc=snap.rasc!=null?snap.rasc:null; _ppa.tk=snap.tk||{}; ppaPinta(); } }
+function ppaPedeIdentidade(motivo){ const snap=_ppa?{ cid:_ppa.cid, fid:_ppa.fid, ym:_ppa.ym, termos:_ppa.termos, rasc:((document.getElementById('ppa-termos')||{}).value!==_ppa.termos&&document.getElementById('ppa-termos'))?document.getElementById('ppa-termos').value:_ppa.rasc, tk:Object.assign({},_ppa.tk) }:null; abreIdentidade(motivo,{ depois:()=>ppaReabre(snap) }); }
 // ---------- gravar ----------
 // A regra e as exceções do rascunho → f (os setters não chamam salvaCfg). Devolve quantas exceções passaram do teto.
 function ppaAplicaRegra(f){ let recusadas=0; pcPreTermosSet(f,_ppa.termos); Object.keys(_ppa.tk).forEach(k=>{ if(!pcPreTkSet(f,k,_ppa.tk[k])) recusadas++; }); return recusadas; }
 function ppaFundo(){ try{ if(estado.vista==='parcerias') renderParcerias(); else if(estado.vista==='parctime'&&typeof renderParcTime==='function') renderParcTime(); }catch(e){} }
+// O que está digitado em "Reconhecer no Jira" e ainda não foi aplicado: reaplica (a lista muda), avisa e NÃO grava. true = parou.
+function ppaReaplicaRasc(verbo){ const campo=document.getElementById('ppa-termos'); const v=campo?campo.value:_ppa.rasc; if(v==null||v===_ppa.termos){ _ppa.rasc=null; return false; }
+  _ppa.termos=v; _ppa.rasc=null; ppaPinta(); toast(`A regra mudou: confira a lista e toque em ${verbo} de novo.`,'warn'); return true; }
 function ppaGravar(){ if(!ppaAberto()||_ppa.gravando) return;
   if(!pcPodeEditar()){ ppaPedeIdentidade('gravar a pré-apuração do AMS pelo Jira'); return; }
-  const campo=document.getElementById('ppa-termos'); if(campo&&campo.value!==_ppa.termos){ _ppa.termos=campo.value; ppaPinta(); toast('A regra mudou: confira a lista e toque em gravar de novo.','warn'); return; }
+  if(ppaReaplicaRasc('gravar')) return;
+  if(_ppa.erro){ toast('A leitura do Jira falhou — toque em ↻ antes de gravar.','warn'); return; }
   const X=ppaCalc(); if(!X||!X.R) return; if(X.oficial){ toast('Este ciclo já tem apuração oficial — a pré não a substitui.','warn'); return; }
   if(X.futuro){ toast('O ciclo ainda não começou — não há o que gravar.','warn'); return; }
   const r=pcPreGrava(X.c,X.f,X.per.ym,X.R,pcQuem());
@@ -135,14 +146,23 @@ function ppaGravar(){ if(!ppaAberto()||_ppa.gravando) return;
   const rec=ppaAplicaRegra(X.f); const n=Object.keys(_ppa.tk).length;
   pcLog(X.c,'apuração',`🛠️ pré-apuração pelo Jira — ${pcFrNome(X.f)} ${labelMesAbbr(X.per.ym)}: ${ppaH(r.ap.h)} em ${r.ap.n} chamado${r.ap.n===1?'':'s'}${r.ap.parcial?' (parcial até '+dataBR(r.ap.ate)+')':''}${n?` · ${n} escolha(s) lembrada(s)`:''}`);
   logAcao({ acao:'parc-pre-apurar', t:'', para:X.c.consultoria||'', motivo:`${pcFrNome(X.f)} ${X.per.ym}: ${ppaH(r.ap.h)} em ${r.ap.n} chamado(s)${r.ap.parcial?' (parcial)':''}` },false);
-  salvaCfg(); _ppa=null; fechaModal(); ppaFundo();
-  toast(`Pré-apuração gravada (◇ ${ppaH(r.ap.h)}) — a oficial, quando chegar, substitui.${rec?` ${rec} escolha(s) passaram do limite e não foram lembradas.`:''}`,'ok'); }
+  salvaCfg(); _ppa.tk={}; _ppa.termos=(X.f.jira&&X.f.jira.termos)||''; _ppa.rasc=null; _ppa.sobreOn=true;
+  const aviso=ppaSobre(ppaCalc()).length>0; if(aviso){ ppaPinta(); } else { _ppa=null; fechaModal(); } ppaFundo();   // com chamado trocado de frente o modal fica aberto para mostrar o aviso
+  toast(`Pré-apuração gravada (◇ ${ppaH(r.ap.h)}) — a oficial, quando chegar, substitui.${rec?` ${rec} escolha(s) passaram do limite e não foram lembradas.`:''}${aviso?' Atenção: outra pré-apuração usa chamados que mudaram de frente.':''}`,'ok'); }
 function ppaSalvaEscolhas(){ if(!ppaAberto()) return; if(!pcPodeEditar()){ ppaPedeIdentidade('salvar a regra do AMS pelo Jira'); return; }
-  const X=ppaCalc(); if(!X||!ppaMudou(X)) return; const rec=ppaAplicaRegra(X.f);
+  if(ppaReaplicaRasc('salvar')) return;
+  const X=ppaCalc(); if(!X||!ppaMudou(X)) return;
+  // a pré deste ciclo já gravada é refeita na MESMA gravação com as escolhas novas (senão guardaria chamados que já não são desta frente)
+  const tinhaPre=!!(X.ap&&X.ap.pre); const recalc=tinhaPre&&!!X.R&&(X.R.motivo===''||X.R.motivo==='sem-regra')&&!_ppa.erro&&!X.oficial; let rePre='';
+  const rec=ppaAplicaRegra(X.f);
+  if(recalc){ if(X.R.ok&&X.R.n>0){ const r=pcPreGrava(X.c,X.f,X.per.ym,X.R,pcQuem()); if(r.ok) rePre=`pré-apuração regravada (◇ ${ppaH(r.ap.h)} em ${r.ap.n} chamado${r.ap.n===1?'':'s'})`; }
+    else { pcApurSet(X.c,X.per.ym,X.f.id,null); rePre='a pré-apuração foi apagada (nenhum chamado entra mais nesta frente)'; } }
+  else if(tinhaPre) rePre='a pré-apuração NÃO foi recalculada (sem leitura do Jira) — regrave-a';
   pcLog(X.c,'projeto',`${pcFrNome(X.f)}: regra do Jira → ${(X.f.jira&&X.f.jira.termos)||'—'}${Object.keys(_ppa.tk).length?` · ${Object.keys(_ppa.tk).length} escolha(s) de chamado`:''}`);
   logAcao({ acao:'parc-pre-regra', t:'', para:X.c.consultoria||'', motivo:`${pcFrNome(X.f)}: regra e escolhas do Jira` },false);
-  salvaCfg(); _ppa.tk={}; _ppa.termos=(X.f.jira&&X.f.jira.termos)||''; ppaPinta(); ppaFundo();
-  toast(`Regra e escolhas salvas.${rec?` ${rec} escolha(s) passaram do limite e não foram lembradas.`:''}`,'ok'); }
+  if(rePre) pcLog(X.c,'apuração',`🛠️ ${pcFrNome(X.f)} ${labelMesAbbr(X.per.ym)}: ${rePre}`);
+  salvaCfg(); _ppa.tk={}; _ppa.termos=(X.f.jira&&X.f.jira.termos)||''; _ppa.rasc=null; _ppa.sobreOn=true; ppaPinta(); ppaFundo();
+  toast(`Regra e escolhas salvas${rePre?' — '+rePre:''}.${rec?` ${rec} escolha(s) passaram do limite e não foram lembradas.`:''}`,'ok'); }
 function ppaLimpa(){ if(!ppaAberto()) return; if(!pcPodeEditar()){ ppaPedeIdentidade('tirar a pré-apuração do AMS'); return; }
   const X=ppaCalc(); if(!X||!X.ap||!X.ap.pre){ toast('Não há pré-apuração neste ciclo (a oficial não é apagada por aqui).','warn'); return; }
   pcApurSet(X.c,X.per.ym,X.f.id,null); pcLog(X.c,'apuração',`🛠️ pré-apuração tirada — ${pcFrNome(X.f)} ${labelMesAbbr(X.per.ym)}`);
@@ -159,9 +179,9 @@ function ppaLinhaCartaoHTML(c, f){ if(pcFrTipo(f)!=='ams') return ''; const k=`$
 // ---------- listeners (delegados, no fim do arquivo) ----------
 document.getElementById('modal-body').addEventListener('click',(e)=>{ if(!ppaAberto()) return; const t=e.target.closest&&e.target.closest('button'); if(!t||!document.getElementById('ppa').contains(t)) return;
   if(t.hasAttribute('data-ppa-fechar')){ _ppa=null; fechaModal(); return; }
-  if(t.hasAttribute('data-ppa-ciclo')){ const d=Number(t.getAttribute('data-ppa-ciclo'))||0; if(!d) return; _ppa.ym=pcYmSoma(_ppa.ym,d); ppaCarrega(false); return; }
+  if(t.hasAttribute('data-ppa-ciclo')){ const d=Number(t.getAttribute('data-ppa-ciclo'))||0; if(!d) return; _ppa.ym=pcYmSoma(_ppa.ym,d); _ppa.sobreOn=false; ppaCarrega(false); return; }
   if(t.hasAttribute('data-ppa-reler')){ ppaCarrega(true); return; }
-  if(t.hasAttribute('data-ppa-termos-ok')){ const i=document.getElementById('ppa-termos'); if(i) _ppa.termos=i.value; ppaPinta(); return; }
+  if(t.hasAttribute('data-ppa-termos-ok')){ const i=document.getElementById('ppa-termos'); if(i) _ppa.termos=i.value; _ppa.rasc=null; ppaPinta(); return; }
   if(t.hasAttribute('data-ppa-inclui')){ ppaDecide(t.getAttribute('data-ppa-inclui'),1); ppaPinta(); return; }
   if(t.hasAttribute('data-ppa-ignora')){ ppaDecide(t.getAttribute('data-ppa-ignora'),0); ppaPinta(); return; }
   if(t.hasAttribute('data-ppa-tira')){ const k=t.getAttribute('data-ppa-tira'); const X=ppaCalc(); const tk=X&&X.R&&X.R.tickets.find(x=>x.k===k);
@@ -172,8 +192,8 @@ document.getElementById('modal-body').addEventListener('click',(e)=>{ if(!ppaAbe
   if(t.hasAttribute('data-ppa-salva')){ ppaSalvaEscolhas(); return; }
   if(t.hasAttribute('data-ppa-limpa')){ ppaLimpa(); return; } });
 document.getElementById('modal-body').addEventListener('change',(e)=>{ if(!ppaAberto()) return; const t=e.target; if(!t||t.id!=='ppa-fr') return;
-  const c=pcDe(_ppa.cid); const f=c&&pcFrente(c,t.value); if(!f) return; _ppa.fid=f.id; _ppa.termos=(f.jira&&f.jira.termos)||''; _ppa.tk={}; ppaCarrega(false); });
-document.getElementById('modal-body').addEventListener('keydown',(e)=>{ if(e.key!=='Enter'||!ppaAberto()) return; const t=e.target; if(!t||t.id!=='ppa-termos') return; e.preventDefault(); _ppa.termos=t.value; ppaPinta(); });
+  const c=pcDe(_ppa.cid); const f=c&&pcFrente(c,t.value); if(!f) return; _ppa.fid=f.id; _ppa.termos=(f.jira&&f.jira.termos)||''; _ppa.rasc=null; _ppa.sobreOn=false; _ppa.tk={}; const ti=document.getElementById('ppa-termos'); if(ti) ti.value=_ppa.termos; ppaCarrega(false); });
+document.getElementById('modal-body').addEventListener('keydown',(e)=>{ if(e.key!=='Enter'||!ppaAberto()) return; const t=e.target; if(!t||t.id!=='ppa-termos') return; e.preventDefault(); _ppa.termos=t.value; _ppa.rasc=null; ppaPinta(); });
 document.getElementById('modal-body').addEventListener('toggle',(e)=>{ const d=e.target; if(!ppaAberto()||!d||!d.hasAttribute) return;   // guarda: o redesenho recria o <details> e dispara toggle de novo
   const k=d.hasAttribute('data-ppa-ign')?'ign':d.hasAttribute('data-ppa-pessoas')?'pessoas':''; if(k&&_ppa.abre[k]!==d.open) _ppa.abre[k]=d.open; },true);
 // ✔ o botão do cartão e da grade por ciclo vive no #conteudo: o 16b delega `[data-pc-pre]` para ppaAbre (com guarda typeof)

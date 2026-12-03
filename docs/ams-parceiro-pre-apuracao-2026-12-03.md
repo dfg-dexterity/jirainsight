@@ -58,7 +58,7 @@ que "não casou com nenhuma frente".
   (`1` = entra nesta frente, `0` = ignorado nesta frente), como mapa — a mescla de três vias da config trabalha campo a campo. Teto `PC_PRE_TK_MAX=300`
   chaves por frente. Os leitores não criam `f.jira`; só os setters (`pcPreTermosSet`, `pcPreTkSet`) criam e quem chama faz `salvaCfg()`. `pcCopia` leva os
   termos e **não** leva as exceções.
-- **A pré gravada** é a mesma estrutura das apurações: `c.apur[ym][fid] = { h, fonte:'jira', pre:true, n, em, por[, parcial:true, ate] }`. Por isso
+- **A pré gravada** é a mesma estrutura das apurações: `c.apur[ym][fid] = { h, fonte:'jira', pre:true, n, em, por, ks[, parcial:true, ate] }` (`ks` = os chamados principais usados, ordenados, teto 300 — é o que deixa avisar quando um chamado muda de frente; pré antiga sem `ks` nunca avisa). Por isso
   a nota, o Odoo e o caixa (que leem a cfg de forma síncrona) não mudam de conta.
 - **Leitura**: só em memória (`estado.parcerias.pre`, TTL de 5 min por ciclo); nada de worklog vai para a cfg.
 
@@ -82,6 +82,8 @@ que "não casou com nenhuma frente".
 - **I3** a oficial sempre vence: planilha (parcial ou completa), ✔ apurar (mesmo digitando o MESMO número) e ✔ timesheet substituem a pré.
 - **I4** pré completa **não** trava o realizado de quem não é gestor (tela e servidor); a oficial continua travando.
 - **I5** ciclo em andamento grava `{parcial:true, ate:hoje}` e `pcFrPeriodo` soma a estimativa do resto.
+- **I7** (revisão) só disputam o chamado as frentes **vigentes** no recorte do ciclo (`pcPreVigente`: contrato que já acabou, que só começa depois ou frente com `f.de` depois do recorte ficam de fora) — o contrato renovado (⧉) não entra em conflito com o antigo; a frente que a tela mostra sempre entra; em conflito entre contratos diferentes o nome leva o código do contrato (`PC-009 · AMS Axia`).
+- **I8** (revisão) na mescla de três vias, pré × oficial nunca vira híbrido: `pcApurMesclaGuarda(local, remoto, mesclado)` (chamada em `cfgAdotaRemoto`) devolve a entrada oficial inteira; duas pré ou ausência seguem a mescla normal.
 - **I6** `Σ chamados.h == h` e `Σ pessoas.h == h`; um chamado nunca conta em duas frentes (o conflito não soma em nenhuma até alguém decidir).
 
 ## Leitura e permissões
@@ -101,12 +103,22 @@ que "não casou com nenhuma frente".
 | `r108-tela-test.mjs` | Playwright (`servidor-r108.mjs` + `dcp-fixture.mjs`) | 97 | quase todos (não existe botão nem modal) |
 | `r108-grade-test.mjs` | Playwright | 72 | botão da grade, dica ▫ filtrada, marcas do Odoo e do caixa, apuração por não gestor sobre a pré |
 | `r108-e2e-test.mjs` | Playwright, 2 pessoas | 75 | o aceite inteiro — 10 passos |
+| `r108-revisao-test.mjs` | Playwright | 34 | 24 (um grupo por achado da revisão de código: contrato renovado, notas, identidade, mescla, ↻, rascunho, ◇ × apurado, `ks`) |
 
 O aceite (`r108-e2e-test`): 1 cadastrar termos → 2 pré-apurar o ciclo fechado (incluir o RITM, ignorar a reunião, gravar) → 3 🧾 por ciclo, próximas notas e 💰 caixa
 (24,67 h × R$ 200 no lugar da estimativa) → 4 Odoo com a marca e o aviso → 5 reabrir no ciclo seguinte, por outra pessoa: o RITM entra sozinho e a reunião segue
 ignorada → 6 📥 planilha oficial, parcial e depois completa → 7 gravar a pré de novo é recusado (tela, função e servidor) → 8 ↺ tirar a oficial no ✔ apurar e regravar a
 pré → 9 duas sessões (mescla de três vias: a pré de uma e outro campo da outra sobrevivem) → 10 o fluxo do passo 2 por toque a 390 px.
 Regressão: `parc-modelo` 148, `parc-servidor` 45, `parc-cadastro` 116, `parc-fontes` 75, `parc-digitado` 10, `ipad-negocio` 379, `contratos-manut` 122, `menus` 186.
+
+## Revisão de código (2026-12-03, 8 achados)
+
+1. contrato renovado (I7) · 2. pré nas 🧾 Próximas notas e no 🏠 Fechamento: `pcNotasPendentes` leva `nPre`/`soPre` e as duas listas mostram o chip `.pc-pre-marca` "◇ pré-apuração — falta a oficial" (sem pré, HTML idêntico) ·
+3. o 🛠️ do cartão e da grade por ciclo abre o modal sem identidade (o `data-pc-pre` ficou antes do `if(!gestor) return`; o modal pede a identidade ao gravar) · 4. mescla (I8) ·
+5. ↻ que falha com dados antigos na tela avisa ("os números são da leitura anterior") e desliga o gravar · 6. o texto digitado em "Reconhecer no Jira" é um rascunho (`_ppa.rasc`) que nenhum outro botão apaga; Gravar e Salvar só as escolhas com rascunho diferente do aplicado reaplicam, avisam e não gravam ·
+7. a 🗓 grade (`ci.preH/nPre/nAp`) e o resumo do cartão (`T.pre/nPre`) separam "◇ pré" de "✔ apurado" ·
+8. `ks` na pré; "Salvar só as escolhas" refaz a pré do ciclo aberto na MESMA gravação (sem chamado = apaga e diz); `pcPreSobrepoe` + `[data-ppa-sobrepoe]` avisam quando a pré de outra frente do projeto usa chamados que mudaram de frente (não bloqueia; depois de gravar com aviso o modal fica aberto).
+Teste: `r108-revisao-test.mjs` (Playwright, 34 casos; 24 falham no código anterior, fd8d62f). `r108-modelo-test` passou a esperar `ks` na pré gravada (129).
 
 ## Riscos conhecidos
 
