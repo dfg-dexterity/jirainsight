@@ -1871,6 +1871,14 @@ A cada commit:
    **reescrever** a descrição do que foi entregue em parte (dizer o que já existe e o que falta).
 3. **Acrescentar** os pedidos novos do usuário e os desdobramentos naturais do que
    acabou de ser feito (o que ficou de fora do escopo, a evolução óbvia).
+   **Sugestão que veio de um issue do GitHub** (o 🐞 Reportar abre issue pela conta `dfg-dexterity`; o nome de quem
+   sugeriu está no corpo, em "Reportado/Relatado por") **começa a descrição com quem sugeriu**:
+   `Sugestão de <Nome> (GitHub #<n>, DD/MM/AAAA): …` (vários: `Sugestões de A (GitHub #1, #2, data) e B (GitHub #3, data)`;
+   sem nome no issue: `Sugestão registrada no GitHub sem nome do autor (GitHub #<n>, data)`) — só o nome, nunca o e-mail
+   (o repositório é público). Issue já entregue não entra no roadmap: vira candidato a fechar no GitHub. Acordo de
+   2026-12-04, a pedido do usuário: *"pegue todos os issues que estão no GitHub e coloque no roadmap; deixe explícito de
+   quem foi a sugestão"* — a 1ª leva entrou como R314–R326 e reescreveu R004, R031, R038, R097, R264 e R267; a base do
+   Notion tem o campo **Sugerido por**.
 4. **Carimbar** `const ROADMAP_REV='AAAA-MM-DD'` com a data do dia — e, se já foi
    carimbado hoje, com o sufixo da revisão do dia (`'AAAA-MM-DD.2'`, `.3`…). Mesmo que
    nada mais mude, o carimbo é a confirmação de que a lista foi relida.
