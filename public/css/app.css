@@ -1805,6 +1805,17 @@
   .modal input[type=password],.lg-box input[type=password],.lg-box input[type=text]{font-family:var(--corpo);padding:7px 10px;border:1px solid var(--linha);border-radius:8px;background:var(--cartao);color:var(--grafite)}
   .lg-acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px} .lg-ov-nota{margin-top:10px}
   .cfgc-sec select#cf-plan-gate{max-width:100%}
+  /* ⏰ Lembretes (31c): cartão da pessoa na ⚙️ Central e bloco do time no cartão do Teams */
+  .lmb-item{border-top:1px solid var(--linha2);padding:8px 0 10px;margin-top:8px}
+  .lmb-item:first-of-type{border-top:none;margin-top:4px}
+  .lmb-tog{align-items:flex-start;min-height:44px;box-sizing:border-box}
+  .lmb-linha{display:flex;gap:10px 14px;align-items:flex-end;flex-wrap:wrap;margin-top:6px}
+  .lmb-hora{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .lmb-hora label{font-size:12px;color:var(--muted)}
+  .lmb-card select,.lmb-time select{min-height:44px;box-sizing:border-box;max-width:100%}
+  .lmb-card .btn,.lmb-time .btn{min-height:44px;box-sizing:border-box}
+  .lmb-aviso,.lmb-msg{margin:8px 0 0}
+  .lmb-nota,.lmb-por{margin-top:8px}
   .cfgc code{font-size:11.5px;background:var(--cartao2);border:1px solid var(--linha2);border-radius:5px;padding:0 4px}
   .arv-def{margin:8px 0 0 4px;font-size:13px}
   /* Qualidade dos tickets (IA) */

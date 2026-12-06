@@ -621,6 +621,8 @@
   #conteudo .vw-reclass .ap-filtros>.campo:last-child>label,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child>label{display:none}
   #conteudo .vw-reclass .ap-filtros>.campo:last-child,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child{flex:0 0 auto}
   #conteudo .vw-reuvinc .ap-filtros>.campo:not(:last-child){flex-basis:120px}
+  #conteudo .vw-config :is(.lmb-card,.lmb-time) :is(.btn,select){min-height:44px;box-sizing:border-box}
+  #conteudo .vw-config .lmb-tog{min-height:44px;box-sizing:border-box}
 }
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){

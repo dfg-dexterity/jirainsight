@@ -1999,6 +1999,12 @@
   #modal .rv-form .campo[style*="align-items"]{align-items:flex-start!important}
   #modal .rv-form .campo[style*="align-items"]>label{display:block!important;line-height:1.5}
   #modal .rv-form .campo[style*="align-items"]>label input{vertical-align:-3px;margin:0 6px 0 0}
+  /* ⏰ Lembretes (31c): hora e botão de exemplo ocupam a linha toda, campos de 16 px (o iOS não dá zoom) */
+  #conteudo .vw-config :is(.lmb-card,.lmb-time) select{width:100%;font-size:16px;min-height:44px}
+  .vw-config .lmb-linha{flex-direction:column;align-items:stretch}
+  .vw-config .lmb-hora{width:100%}
+  .vw-config .lmb-linha .btn{width:100%}
+  .vw-config .lmb-time .mt-form .campo{max-width:none!important;width:100%}
 }
 @media (pointer:coarse){
   /* campos e botões das telas deste grupo com altura de dedo; caixas de marcar maiores */

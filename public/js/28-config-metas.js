@@ -212,6 +212,7 @@ function renderConfig(){
               <input id="cf-sem-parado" type="number" min="1" max="60" step="1" value="${escA(String(s.parado||5))}" data-tip="Ticket em andamento sem nenhuma atualização há N dias conta como parado — na foto e na tela 🧭 Pendências do projeto"></div>
           </div>
         </div>
+        ${typeof lmbTimeHTML==='function'?lmbTimeHTML():''}
         <div class="ap-fb" id="cf-fb" hidden style="margin-top:10px"></div>
       </div>
 
@@ -293,6 +294,8 @@ function renderConfig(){
 
       ${typeof pshCardHTML==='function'?pshCardHTML():''}
 
+      ${typeof lmbCardHTML==='function'?lmbCardHTML():''}
+
       <div class="card cfgc">
         <h2>🔑 Identidade no Jira (apontar/criar)</h2>
         <div class="muted small">${id
@@ -327,6 +330,7 @@ function renderConfig(){
     </div>
   </div>`));
   if(typeof pshGarante==='function') pshGarante();   // 🔔 cartão de notificações: lê o estado do servidor uma vez
+  if(typeof lmbGarante==='function') lmbGarante();   // ⏰ cartão dos lembretes: lê as preferências da pessoa uma vez (nada sem identidade)
 }
 // 🧭 Tabela pessoa × papel (gestor · negócio · diretoria · admin) para a Central de configurações.
 // Consultor é o padrão implícito (não se marca). Chaves de cfg.papeis: accountId; o campo extra aceita
