@@ -154,7 +154,7 @@ function renderConfig(){
   const nMetas=Object.keys(cfg.metasPessoa||{}).length, nAus=(cfg.ausencias||[]).length,
     nOc=(cfg.ocultos||[]).length, nFer=Object.keys(cfg.feriadosExtra||{}).length+(cfg.feriadosRemovidos||[]).length,
     nCat=Object.keys(cfg.projTipos||{}).length, nCusto=Object.keys(cfg.custosPessoa||{}).length,
-    nTravas=Object.keys(cfg.alocTravas||{}).length, nAud=(cfg.auditoria||[]).length,
+    nTravas=Object.keys(cfg.alocTravas||{}).length,
     nPlanejadas=(cfg.pessoasPlanejadas||[]).length, nTpl=(cfg.planTemplates||[]).length;
   const chip=(v,l)=>`<span class="cfgc-chip"><b>${esc(String(v))}</b> ${esc(l)}</span>`;
   const diasSem=[[1,'segunda-feira'],[2,'terça-feira'],[3,'quarta-feira'],[4,'quinta-feira'],[5,'sexta-feira']];
@@ -303,8 +303,8 @@ function renderConfig(){
 
       <div class="card cfgc">
         <h2>🗒 Auditoria &amp; templates</h2>
-        <div class="cfgc-chips">${chip(nAud,'ações registradas')}${chip(nTpl,'templates de planejamento')}</div>
-        <div class="muted small">Histórico das ações feitas pelo painel (compartilhado, últimas 300) e os templates salvos da Criação de Ticket.</div>
+        <div class="cfgc-chips">${chip('🗒','histórico de ações')}${chip(nTpl,'templates de planejamento')}</div>
+        <div class="muted small">Histórico das ações feitas pelo painel (compartilhado, guardado por 180 dias) e os templates salvos da Criação de Ticket.</div>
         <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn" id="cf-abrir-log">Ver histórico de ações</button>
           <button class="btn" data-goto="planejar">Abrir Criação de Ticket</button>

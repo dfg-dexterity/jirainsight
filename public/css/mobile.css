@@ -1793,6 +1793,15 @@
 }
 /* ---- fim: negocio ---- */
 
+/* ---- 🗒 Histórico de ações (R296): o modal é compartilhado, então fica fora dos blocos por tela ---- */
+@media (max-width:600px){
+  .la-modal .la-ctl{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .la-modal .la-ctl .la-per{grid-column:1/-1}
+  .la-modal .la-ctl select,.la-modal .la-ctl input,.la-modal .la-ctl .btn{min-height:44px;font-size:16px}
+  .la-modal .la-ctl input{grid-column:1/-1}
+  .la-modal .ts-wrap{max-height:55vh!important}
+}
+
 /* ---- 📱 grupo: config (Admin, Central de configurações, Criar ticket, Onde crio, Reclassificar, Reuniões) ---- */
 /* Cada tela marca a raiz com .vw-<tela> (classe sem estilo no computador): .ad-top, .ams-dgrid,
    .pl-grid, .ap-id, .rc-tab e companhia são compartilhadas com telas de outros grupos, e aqui

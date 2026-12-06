@@ -4175,3 +4175,9 @@
   .ptg-lf{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-top:8px}
   .ptg-lista{display:none}
   .ptg-cad{cursor:help}
+/* ---- 🗒 Histórico de ações (R296) ---- */
+.la-ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.la-ctl .la-per{display:inline-flex;gap:4px}
+.la-ctl select,.la-ctl input{min-width:0;max-width:100%}
+.la-legado{margin-top:14px}
+.la-legado>summary{cursor:pointer;color:var(--muted)}

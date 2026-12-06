@@ -276,6 +276,7 @@ function salvaCfgRemota(){
     return;
   }
   if(!cfgShared) return;
+  if(!_cfgEmVoo && !_cfgSujo && _cfgBase && cfgIgual(cfg, _cfgBase)) return;   // R296: nada mudou em relação ao que o servidor tem (o histórico de ações não mora mais aqui) — não sobe a config inteira
   if(_cfgEmVoo){ _cfgDeNovo=true; return; }
   _cfgEmVoo=true;
   const fim=()=>{ _cfgEmVoo=false; if(_cfgDeNovo){ _cfgDeNovo=false; salvaCfgRemota(); } };
