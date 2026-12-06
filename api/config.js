@@ -99,6 +99,7 @@ import { leFotos, papeisDe, recorteParaPapel, segundaDe, dataValida, meusProjeto
 import { identidade, loginEntra, entraLimiteExcedido } from './_lib/sessao.js';
 import { parcGrava, parcLe, parcMeus, parcPapel, parcContratoDe, parcIdValido, parcDataValida, parcDiasEntre, PARC_MAX_CELS, PARC_MAX_DIAS } from './_lib/parcerias.js';
 import { entraCfg } from './_lib/entra.js';
+import { acoesAtende } from './_lib/acoes.js';
 import { sincronizaCustos } from './_lib/custosOdoo.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { pushEnviaPara, pushLe, pushInscreve, pushCancela, pushPrefs, pushConfigurado, pushChavePublica, pushIdDe } from './_lib/push.js';
@@ -1930,6 +1931,23 @@ async function parcRota(req, res, base, headers) {
   } catch (e) { return json(res, 502, { ok: false, erro: `Não consegui acessar o banco: ${String(e && e.message ? e.message : e).slice(0, 200)}` }); }
 }
 
+// ============================================================================
+// 🗒 Histórico de ações do painel em linhas próprias (GET/POST /api/config?acoes=…, R296, 2026-12-06) — regras e formato em api/_lib/acoes.js.
+// Identidade SEM `exigeToken`: o envio roda em segundo plano e não pode abrir o pedido de token.
+// ============================================================================
+async function acoesRota(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use GET ou POST' });
+  const b = req.method === 'POST' ? await lerBody(req) : {};
+  const id = await identidade(req, b);
+  if (!id.ok) return json(res, id.status === 502 ? 502 : 401, { ok: false, erro: id.semCredencial ? 'Identifique-se (Microsoft ou e-mail + token do Jira).' : id.erro });
+  const acc = String(id.accountId || '');
+  if (!acc) return json(res, 401, { ok: false, erro: 'Sem accountId no Jira.' });
+  const nome = String(id.nome || String(id.email || '').split('@')[0] || acc);
+  const r = await acoesAtende({ metodo: req.method, query: req.query || {}, corpo: b, quem: { accountId: acc, nome }, ctx: { base, headers }, hoje: spHoje() });
+  return json(res, r.status, r.corpo);
+}
+
 export default async function handler(req, res) {
   if (hostEhPortal(req) && !(req.query && (req.query.pcli || req.query.portal))) {
     res.setHeader('Cache-Control', 'no-store');
@@ -1982,6 +2000,9 @@ export default async function handler(req, res) {
 
     // 🤝 Realizado do timesheet do parceiro (GET público de leitura com identidade / POST lançar|meus).
     if (req.query && req.query.parc) return await parcRota(req, res, base, headers);
+
+    // 🗒 Histórico de ações do painel (uma linha por pessoa e dia; não regrava a config).
+    if (req.query && req.query.acoes) return await acoesRota(req, res, base, headers);
 
     // 📋 Status report: a situação do projeto (GET público / POST com identidade do Jira).
     if (req.query && req.query.sr) return await statusReportRow(req, res, base, headers);
