@@ -1948,11 +1948,11 @@ async function parcRota(req, res, base, headers) {
       if (!de) return json(res, 400, { ok: false, codigo: 'invalida', erro: 'Informe o projeto e a pessoa de origem.' });
       if (acao === 'orfas-mover' && !para) return json(res, 400, { ok: false, codigo: 'invalida', erro: 'Informe o projeto e a pessoa de destino.' });
       const dry = b.dry === true;
-      if (!dry && !Number.isFinite(Number(b.n))) return json(res, 400, { ok: false, codigo: 'invalida', erro: 'Informe quantas células você viu (n).' });
-      const r = await parcOrfasExecuta(ctx, cfg, cid, { acao: acao === 'orfas-mover' ? 'mover' : 'apagar', de, para, n: b.n == null ? null : Number(b.n), dry }, { accountId: acc, ...papel }, spHoje());
+      if (!dry && !(Number.isInteger(b.n) && b.n >= 0)) return json(res, 400, { ok: false, codigo: 'invalida', erro: 'Informe quantas células você viu (n).' });
+      const r = await parcOrfasExecuta(ctx, cfg, cid, { acao: acao === 'orfas-mover' ? 'mover' : 'apagar', de, para, n: b.n, dry }, { accountId: acc, ...papel }, spHoje());
       if (r.naoAchou) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
       if (r.mudou) return json(res, 409, { ok: false, mudou: true, n: r.n, erro: 'Os lançamentos mudaram desde que você abriu a lista — releia e confirme de novo.' });
-      if (r.conflito) return json(res, 409, { ok: false, conflito: true, erro: 'Outra pessoa gravou ao mesmo tempo — tente de novo.' });
+      if (r.conflito) return json(res, 409, { ok: false, conflito: true, erro: 'Outra pessoa gravou ao mesmo tempo — tente de novo.', ...(r.parcial ? { parcial: r.parcial } : {}) });
       if (r.erro) return json(res, r.erro.codigo === 'nao-orfa' ? 409 : (r.erro.codigo === 'permissao' ? 403 : 400), { ok: false, codigo: r.erro.codigo, erro: r.erro.motivo });
       return json(res, 200, r);
     }

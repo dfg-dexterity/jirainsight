@@ -30,6 +30,7 @@ export const ACOES_MAX_PEDIDO = 50;
 export const ACOES_LE_DIAS = 92;
 export const ACOES_LE_MAX = 2000;
 export const ACOES_LINHAS_MES = 1000;
+export const ACOES_CONTA_PAGINAS = 10;   // a contagem pagina (order=id + offset) até 10 mil linhas por mês; além disso devolve truncado:true
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
 export const RE_ID_ACOES = /^acoes_(\d{4}-\d{2}-\d{2})_(.+)$/;
 const RE_I = /^[A-Za-z0-9]{8,16}$/;
@@ -166,18 +167,32 @@ export async function acoesLe(ctx, { de, ate, a } = {}) {
   return { de, ate, ev: ev.slice(0, ACOES_LE_MAX), truncado };
 }
 
-/** Contagem por pessoa em [de, ate] (≤ 180 dias) sem baixar os eventos: projeta `data->n`; se o banco ignora a projeção, refaz o mês lendo `data`. */
+/** Lê TODAS as linhas de um padrão, paginando por `order=id` + `offset` até vir menos que a página (teto ACOES_CONTA_PAGINAS). → { rows, truncado }. */
+async function linhasPaginadas(ctx, base, select, onde) {
+  const rows = [];
+  for (let pg = 0; pg < ACOES_CONTA_PAGINAS; pg += 1) {
+    const r = await rowsDe(await sb(ctx, `${base}&select=${select}&order=id&limit=${ACOES_LINHAS_MES}&offset=${pg * ACOES_LINHAS_MES}`), onde);
+    rows.push(...r);
+    if (r.length < ACOES_LINHAS_MES) return { rows, truncado: false };
+  }
+  return { rows, truncado: true };
+}
+
+/** Contagem por pessoa em [de, ate] (≤ 180 dias) sem baixar os eventos: projeta `data->n`; se o banco ignora a projeção, refaz o mês lendo `data`. Pagina; `truncado:true` se bateu no teto de páginas. */
 export async function acoesConta(ctx, { de, ate } = {}) {
   if (!dataOk(de) || !dataOk(ate) || ate < de) throw new Error('Intervalo inválido.');
   if (diasEntre(de, ate) > ACOES_DIAS - 1) de = addDias(ate, -(ACOES_DIAS - 1));
-  const porPessoa = {}; let total = 0;
+  const porPessoa = {}; let total = 0; let truncado = false;
   await Promise.all(mesesDe(de, ate).map(async (ym) => {
     const base = `${TABELA}?id=like.acoes_${ym}-*`;
-    let rows = await rowsDe(await sb(ctx, `${base}&select=id,n:data->n,nome:data->>nome&limit=${ACOES_LINHAS_MES}`), 'contar ações');
+    let { rows, truncado: tr } = await linhasPaginadas(ctx, base, 'id,n:data->n,nome:data->>nome', 'contar ações');
     const semProjecao = rows.some((r) => r && RE_ID_ACOES.test(String(r.id || '')) && !Number.isFinite(Number(r.n)));
     if (semProjecao) {
-      rows = (await rowsDe(await sb(ctx, `${base}&select=id,data&limit=${ACOES_LINHAS_MES}`), 'contar ações')).map((r) => ({ id: r.id, n: r.data && r.data.n, nome: r.data && r.data.nome }));
+      const l = await linhasPaginadas(ctx, base, 'id,data', 'contar ações');
+      tr = l.truncado;
+      rows = l.rows.map((r) => ({ id: r.id, n: r.data && r.data.n, nome: r.data && r.data.nome }));
     }
+    if (tr) truncado = true;
     rows.forEach((r) => {
       const m = RE_ID_ACOES.exec(String((r && r.id) || ''));
       if (!m || m[1] < de || m[1] > ate) return;
@@ -186,7 +201,7 @@ export async function acoesConta(ctx, { de, ate } = {}) {
       p.n += n; if (r.nome) p.nome = String(r.nome); total += n;
     });
   }));
-  return { de, ate, porPessoa, total };
+  return { de, ate, porPessoa, total, ...(truncado ? { truncado: true } : {}) };
 }
 
 let _podaEm = 0;

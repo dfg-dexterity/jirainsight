@@ -398,6 +398,7 @@ export async function parcOrfasExecuta(ctx, cfg, cid, op, quem, hoje) {
   const c = parcContratoDe(cfg, cid); if (!c) return { ok: false, naoAchou: true };
   const apagar = !(op && op.acao === 'mover');
   const o = { de: op && op.de, para: apagar ? null : (op && op.para) };
+  if (!(op && op.dry) && !(Number.isInteger(op && op.n) && op.n >= 0)) return { ok: false, erro: { codigo: 'invalida', motivo: 'Informe quantas células você viu (n).' } };   // sem `n` a conferência "mudou" seria pulada
   const chaveN = apagar ? 'apagadas' : 'movidas';
   const feito = { n: 0, h: 0, apurados: 0, meses: [] };
   const salvas = new Set(); let plano = null;
@@ -440,5 +441,6 @@ export async function parcOrfasExecuta(ctx, cfg, cid, op, quem, hoje) {
     }
     if (!conflito) return fim();
   }
-  return { ok: false, conflito: true };
+  // Conflito 3× depois de outros meses já gravados: diz o que já foi feito (repetir continua seguro — o que foi não é mais órfão).
+  return { ok: false, conflito: true, ...(feito.n ? { parcial: { [chaveN]: feito.n, h: arred2(feito.h), meses: feito.meses.slice().sort() } } : {}) };
 }

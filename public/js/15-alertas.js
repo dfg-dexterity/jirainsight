@@ -93,44 +93,62 @@ function calcAlertas(){
 // quem tem o histórico antigo em cfg.auditoria continua vendo-o em "Anteriores" (e no ranking), mas nada novo entra lá.
 // ev: { acao, t (ticket), de, para, motivo, ok }  ·  salvar=false adia o salvaCfg (loops em lote) — a guarda "nada mudou" do salvaCfgRemota (01)
 // faz o salvaCfg() sem outra mudança virar no-op, então as chamadas não precisam mudar.
-const ACOES_FILA_KEY='jirainsight_acoes_fila_v1', ACOES_FILA_MAX=200, ACOES_LOTE=50, ACOES_DEBOUNCE_MS=1500, ACOES_RETRY_MS=60000;
+const ACOES_FILA_KEY='jirainsight_acoes_fila_v1', ACOES_FILA_MAX=200, ACOES_LOTE=50, ACOES_DEBOUNCE_MS=1500, ACOES_RETRY_MS=60000, ACOES_FILA_DIAS=7;
 let _acoesFila=null, _acoesEmVoo=false, _acoesT=null, _acoesRetryT=null;
 function acoesNovoId(){ let s=''; try{ const b=new Uint8Array(9); crypto.getRandomValues(b); s=Array.from(b,x=>(x%36).toString(36)).join(''); }catch(e){}
   while(s.length<12) s+=Math.floor(Math.random()*36).toString(36); return s.slice(0,12); }
+// Cada evento guarda `a` = accountId de QUEM FEZ a ação (o servidor carimba quem ENVIA, então o envio só leva o que é da identidade atual);
+// sem `a` (ação sem identidade, ou fila antiga) o evento não tem como ser atribuído e não entra. Mais de 7 dias o servidor regravaria a hora: sai.
+function acoesEu(){ try{ const id=idApontar(); return (id&&id.accountId)?String(id.accountId):''; }catch(e){ return ''; } }
+function acoesValido(e){ if(!(e&&typeof e==='object'&&e.i&&e.acao&&e.a)) return false; const t=Date.parse(e.q); return Number.isFinite(t) && Date.now()-t<=ACOES_FILA_DIAS*86400000; }
+function acoesFilaDoDisco(){ try{ const r=JSON.parse(localStorage.getItem(ACOES_FILA_KEY)||'[]'); return Array.isArray(r)?r.filter(acoesValido):[]; }catch(e){ return []; } }
 function acoesFilaLe(){
   if(_acoesFila) return _acoesFila;
-  try{ const r=JSON.parse(localStorage.getItem(ACOES_FILA_KEY)||'[]'); _acoesFila=Array.isArray(r)?r.filter(e=>e&&typeof e==='object'&&e.i&&e.acao):[]; }catch(e){ _acoesFila=[]; }
+  _acoesFila=acoesFilaDoDisco();
   return _acoesFila;
 }
-function acoesFilaSalva(){ try{ localStorage.setItem(ACOES_FILA_KEY, JSON.stringify(_acoesFila||[])); }catch(e){} }
-function acoesPendentes(){ return acoesFilaLe().slice(); }
+// Grava a fila no localStorage SEM apagar o que outra aba gravou: relê o disco e une por `i` (menos os `i` que esta aba viu confirmados pelo servidor), teto 200.
+function acoesFilaSalva(confirmados){
+  try{
+    const conf=confirmados||new Set(); const mem=(_acoesFila||[]).filter(acoesValido); const ids=new Set(mem.map(x=>x.i));
+    const extra=acoesFilaDoDisco().filter(x=>!ids.has(x.i) && !conf.has(x.i));
+    let u=mem.concat(extra).sort((x,y)=>String(x.q).localeCompare(String(y.q)));
+    if(u.length>ACOES_FILA_MAX) u=u.slice(u.length-ACOES_FILA_MAX);
+    _acoesFila=u;
+    localStorage.setItem(ACOES_FILA_KEY, JSON.stringify(u));
+  }catch(e){}
+}
+function acoesPendentes(){ const eu=acoesEu(); return eu?acoesFilaLe().filter(e=>e.a===eu):[]; }   // só os MEUS: o ranking e o modal não mostram o de outra pessoa
 function logAcao(ev, salvar){ try{
   const e=ev||{}; const txt=(v,n)=>(v==null||v===''?undefined:String(v).slice(0,n));
-  const x={ i:acoesNovoId(), q:new Date().toISOString(), acao:String(e.acao||'').toLowerCase().slice(0,40), ok:e.ok!==false };
+  const x={ i:acoesNovoId(), q:new Date().toISOString(), a:acoesEu(), acao:String(e.acao||'').toLowerCase().slice(0,40), ok:e.ok!==false };
   const t=txt(e.t,30), de=txt(e.de,120), para=txt(e.para,120), motivo=txt(e.motivo,200);
   if(t) x.t=t; if(de) x.de=de; if(para) x.para=para; if(motivo) x.motivo=motivo;
-  if(x.acao){ const f=acoesFilaLe(); f.push(x); if(f.length>ACOES_FILA_MAX) f.splice(0,f.length-ACOES_FILA_MAX); acoesFilaSalva(); acoesAgenda(); acoesModalAtualiza(); }
+  if(x.acao && x.a){ const f=acoesFilaLe(); f.push(x); acoesFilaSalva(); acoesAgenda(); acoesModalAtualiza(); }
   if(salvar!==false) salvaCfg();
 }catch(e){} }
 function acoesAgenda(){ clearTimeout(_acoesT); _acoesT=setTimeout(()=>{ _acoesT=null; acoesEnvia(); }, ACOES_DEBOUNCE_MS); }
-// Envia a fila em lotes de 50. Sem identidade a fila espera; falha (rede, 401, 5xx) deixa tudo na fila e tenta de novo em 60 s (um timer só, sem laço).
+// Envia os MEUS eventos em lotes de 50 (o `a` não vai no corpo: o servidor ignora quem o corpo diz ser). Sem identidade a fila espera; falha (rede, 401, 5xx)
+// deixa tudo na fila e tenta de novo em 60 s (um timer só, sem laço). Evento de outra pessoa fica na fila até ela voltar.
 async function acoesEnvia(keepalive){
   if(_acoesEmVoo) return;
-  const f=acoesFilaLe(); if(!f.length) return;
-  if(!idApontar()) return;
+  const eu=acoesEu(); if(!eu) return;
+  _acoesFila=acoesFilaLe().filter(acoesValido);
+  const meus=_acoesFila.filter(e=>e.a===eu); if(!meus.length) return;
   _acoesEmVoo=true; clearTimeout(_acoesT); _acoesT=null;
-  const lote=f.slice(0,ACOES_LOTE); let ok=false;
+  const lote=meus.slice(0,ACOES_LOTE); let ok=false;
   try{
-    const r=await fetch('/api/config?acoes=1',{ method:'POST', headers:mpHeaders(), body:JSON.stringify({ evs:lote }), keepalive:!!keepalive });
+    const evs=lote.map(x=>{ const y=Object.assign({}, x); delete y.a; return y; });
+    const r=await fetch('/api/config?acoes=1',{ method:'POST', headers:mpHeaders(), body:JSON.stringify({ evs }), keepalive:!!keepalive });
     const j=await r.json().catch(()=>null);
     ok=!!(r.ok && j && j.ok===true);
   }catch(e){ ok=false; }
   _acoesEmVoo=false;
   if(ok){
-    const vai=new Set(lote.map(x=>x.i)); _acoesFila=acoesFilaLe().filter(x=>!vai.has(x.i)); acoesFilaSalva();
+    const vai=new Set(lote.map(x=>x.i)); _acoesFila=acoesFilaLe().filter(x=>!vai.has(x.i)); acoesFilaSalva(vai);
     try{ rkAcoesZera(); }catch(e){}
     acoesModalAtualiza();
-    if(_acoesFila.length) acoesAgenda();
+    if(acoesPendentes().length) acoesAgenda();
   } else {
     clearTimeout(_acoesRetryT); _acoesRetryT=setTimeout(()=>{ _acoesRetryT=null; acoesEnvia(); }, ACOES_RETRY_MS);
   }

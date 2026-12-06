@@ -118,16 +118,24 @@ async function ptoExecuta(modo){ const meu=_pto; if(!meu||meu.ocupado) return; c
   meu.ocupado=true; ptoPinta();
   const corpo=modo==='mover'?{ acao:'orfas-mover', contrato:meu.cid, de:{ f:x.f, p:x.p }, para:{ f:x.df, p:x.dp }, n:o.n }:{ acao:'orfas-apagar', contrato:meu.cid, de:{ f:x.f, p:x.p }, n:o.n };
   let r, j; try{ ({ r, j }=await ptoPost(corpo)); }catch(e){ r=null; j=null; }
-  if(_pto!==meu||!ptoAberto()) return;
-  meu.ocupado=false;
-  if(!r||!j||!j.ok){ meu.resultado=`<div class="erro" role="alert">⚠ ${esc((j&&j.erro)||'Não consegui gravar — tente de novo.')}</div>`; if(r&&(r.status===409)){ meu.mov=null; meu.apg=null; await ptoCarrega(); return; } ptoPinta(); return; }
-  const n=modo==='mover'?j.movidas:j.apagadas; const ficam=j.ficam||[];
-  const por={}; ficam.forEach(f=>{ por[f.codigo]=(por[f.codigo]||0)+1; });
+  // O histórico é registrado ANTES de olhar se o modal ainda está aberto: a operação aconteceu no servidor mesmo que a pessoa tenha fechado o modal.
   const quem=`${ptoNomeProjTxt(c,o.f)} · ${ptoNomePessoaTxt(c,o.p)}`; const para=modo==='mover'?`${ptoNomeProjTxt(c,x.df)} · ${ptoNomePessoaTxt(c,x.dp)}`:'';
-  try{ logAcao({ acao:modo==='mover'?'parc-orfas-mover':'parc-orfas-apagar', t:pcCod(c)||'', de:quem.slice(0,120), ...(para?{ para:para.slice(0,120) }:{}), motivo:`${n} células · ${ptoH(j.h)} h · ${ptoPeriodo(o)}` }); }catch(e){}
+  const chave=modo==='mover'?'movidas':'apagadas';
+  const reg=(n,h,sufixo)=>{ try{ logAcao({ acao:modo==='mover'?'parc-orfas-mover':'parc-orfas-apagar', t:pcCod(c)||'', de:quem.slice(0,120), ...(para?{ para:para.slice(0,120) }:{}), motivo:`${n} células · ${ptoH(h)} h · ${ptoPeriodo(o)}${sufixo||''}` }); }catch(e){} };
+  const ok=!!(r&&j&&j.ok);
+  const parc=(!ok&&j&&j.parcial&&Number(j.parcial[chave])>0)?j.parcial:null;   // conflito depois de alguns meses gravados: a parte feita também vai ao histórico
+  if(ok) reg(j[chave], j.h); else if(parc) reg(parc[chave], parc.h, ' (parcial)');
+  const aberto=_pto===meu&&ptoAberto();
+  if(parc||ok){ try{ if(estado.vista==='parctime'&&typeof ptgPinta==='function'){ const st=ptgSt(); st.rolouHoje=false; ptgPinta(); if(typeof ptgCarrega==='function') ptgCarrega(true); } }catch(e){} }   // a grade aberta é relida mesmo com o modal fechado
+  if(!aberto) return;
+  meu.ocupado=false;
+  if(!ok){ const nParc=parc?Number(parc[chave]):0;
+    meu.resultado=`<div class="erro" role="alert">⚠ ${esc((j&&j.erro)||'Não consegui gravar — tente de novo.')}${nParc?` <b>Parte foi feita: ${nParc} célula${nParc===1?'':'s'}; tente de novo para o resto.</b>`:''}</div>`;
+    if(r&&(r.status===409)){ meu.mov=null; meu.apg=null; await ptoCarrega(); return; } ptoPinta(); return; }
+  const n=j[chave]; const ficam=j.ficam||[];
+  const por={}; ficam.forEach(f=>{ por[f.codigo]=(por[f.codigo]||0)+1; });
   meu.resultado=`<div class="pto-ok">✔ ${n} célula${n===1?'':'s'} ${modo==='mover'?'movida':'apagada'}${n===1?'':'s'} (${esc(ptoH(j.h))} h).${ficam.length?` <b>${ficam.length} ficaram</b> (${Object.keys(por).map(k2=>`${por[k2]} ${esc(PTO_COD_MOTIVO[k2]||k2)}`).join('; ')}).`:''}${j.apurados>0?`<div class="pto-apur">Havia horas em ciclo já apurado: a apuração <b>não mudou</b> — reapure o ciclo na 🗓 grade.</div>`:''}</div>`;
   meu.mov=null; meu.apg=null;
-  try{ if(estado.vista==='parctime'&&typeof ptgPinta==='function'){ const st=ptgSt(); st.rolouHoje=false; ptgPinta(); if(typeof ptgCarrega==='function') ptgCarrega(true); } }catch(e){}
   await ptoCarrega(); }
 // ---------- listeners (delegados, no fim do arquivo) ----------
 document.getElementById('modal-body').addEventListener('click',(e)=>{ if(!ptoAberto()) return; const t=e.target.closest&&e.target.closest('button'); if(!t||!document.getElementById('pto').contains(t)) return;

@@ -161,6 +161,7 @@ export function pushPayload(msg, tipo) {
  */
 export async function pushEnviaPara(pessoas, msg, { tipo, sb, vapid } = {}) {
   const out = { enviados: 0, pessoas: 0, apagadas: 0, semInscricao: 0, falhas: 0 };
+  const okIds = [];   // quem recebeu em PELO MENOS uma inscrição (R210: o lembrete conta como entregue por qualquer canal); só aparece na resposta quando há alguém
   try {
     if (!(vapid ? (vapid.pub && vapid.priv) : pushConfigurado())) return { ...out, naoConfigurado: true };
     const S = sbDe(sb); if (!S) return { ...out, naoConfigurado: true };
@@ -178,7 +179,7 @@ export async function pushEnviaPara(pessoas, msg, { tipo, sb, vapid } = {}) {
         const r = res.map((x) => (x.status === 'fulfilled' ? x.value : { ok: false, status: 0, apagar: false }));
         const ok = r.filter((x) => x.ok).length;
         out.enviados += ok; out.falhas += r.filter((x) => !x.ok && !x.apagar).length;
-        if (ok) out.pessoas += 1;
+        if (ok) { out.pessoas += 1; okIds.push(String(p.accountId)); }
         const mortas = new Set(); const agora = new Date().toISOString();
         const novoSubs = d.subs.map((s, i) => {
           const x = r[i];
@@ -198,5 +199,6 @@ export async function pushEnviaPara(pessoas, msg, { tipo, sb, vapid } = {}) {
       } catch (e) { out.falhas += 1; }
     }));
   } catch (e) { out.falhas += 1; }
+  if (okIds.length) out.okIds = okIds;
   return out;
 }

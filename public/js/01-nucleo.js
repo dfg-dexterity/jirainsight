@@ -262,6 +262,15 @@ async function carregaCfgRemota(){
 // O servidor RECUSOU a gravação (token do Jira inválido, config grande demais…): a pessoa precisa saber na
 // hora — antes ficava só no console e a tela dizia "salvo", mas ao recarregar a mudança sumia.
 function avisaCfgRecusada(erro){ _cfgSujo=true; console.warn('Config não salva no servidor:', erro||'');
+  // ⏰ R210: o servidor recusou uma CHAVE DE PAPEL (`lembretes`) — a tela não pode ficar mostrando o que o servidor não aceitou, nem arrastar a recusa nas gravações seguintes.
+  if(/^Só gestores ou admin do painel alteram\b/.test(String(erro||'')) && /\blembretes\b/.test(String(erro||'')) && _cfgBase){
+    try{
+      if(_cfgBase.lembretes===undefined) delete cfg.lembretes; else cfg.lembretes=JSON.parse(JSON.stringify(_cfgBase.lembretes));
+      _cfgSujo=!cfgIgual(cfg,_cfgBase);
+      try{ if(typeof lmbRepinta==='function') lmbRepinta(); }catch(e){}
+      toast('O servidor recusou: só gestor/admin muda os lembretes do time. Voltei ao que estava.','err'); return;
+    }catch(e){}
+  }
   try{ toast('⚠ Não foi possível gravar no servidor: '+humanizaErro(erro||'')+' A mudança ficou só neste navegador — corrija e salve de novo.','err'); }catch(e){} }
 // Salva no servidor (quando compartilhado). Dispara junto com o salvar local.
 // Exige credenciais do Jira (a gravação não é anônima); envia-as por cabeçalho.

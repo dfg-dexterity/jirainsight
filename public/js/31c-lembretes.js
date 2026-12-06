@@ -88,7 +88,10 @@ async function lmbPref(k, patch){
     if(seq===s.seq&&s.cfg) s.cfg.prefs=Object.assign({}, s.cfg.prefs, j.prefs||{});
     lmbRepinta(); return true;
   }catch(err){
-    if(seq===s.seq&&s.cfg){ s.cfg.prefs=antes; lmbMsg(k,'Não consegui salvar a preferência (voltei ao que estava): '+String(err&&err.message||err),'err'); lmbRepinta(); }
+    if(seq===s.seq&&s.cfg){   // desfaz SÓ o que esta chamada mudou (um 2º clique que gravou — outro campo ou outro lembrete — não some da tela)
+      const cur=Object.assign({}, (s.cfg.prefs||{})[k]||{}); const ant=antes[k]||{};
+      Object.keys(patch||{}).forEach(f=>{ if(Object.prototype.hasOwnProperty.call(ant,f)) cur[f]=ant[f]; else delete cur[f]; });
+      s.cfg.prefs=Object.assign({}, s.cfg.prefs, { [k]:cur }); lmbMsg(k,'Não consegui salvar a preferência (voltei ao que estava): '+String(err&&err.message||err),'err'); lmbRepinta(); }
     return false;
   }
 }

@@ -13,6 +13,7 @@ const RK_ACOES_TTL_MS=5*60000, RK_ACOES_FALHA_MS=60000;
 let _rkAc={ k:'', dados:null, em:0, falhouEm:0, emVoo:false };
 function rkAcoesChave(de,ate){ return `${de}|${ate}|${(idApontar()||{}).accountId||''}`; }
 function rkAcoesDe(de,ate){ return (_rkAc.dados&&_rkAc.k===rkAcoesChave(de,ate))?_rkAc.dados:null; }
+function rkAcoesPer(){ const m=(estado.tempo&&estado.tempo.meta)||{}; return [m.startDate||'', m.endDate||'']; }
 function rkAcoesZera(){ _rkAc.em=0; _rkAc.falhouEm=0; }
 function rkAcoesGarante(de,ate){
   if(!de||!ate||!idApontar()||_rkAc.emVoo) return;
@@ -24,7 +25,7 @@ function rkAcoesGarante(de,ate){
   fetch(`/api/config?acoes=1&conta=1&de=${de}&ate=${ate}`,{ headers:mpHeaders() }).then(r=>r.json().catch(()=>null).then(j=>({r,j}))).then(({r,j})=>{
     if(!r.ok||!j||j.ok!==true||!j.porPessoa){ falha(); return; }
     const antes=(_rkAc.k===k&&_rkAc.dados)?JSON.stringify(_rkAc.dados.porPessoa):null;
-    _rkAc={ k, dados:{ porPessoa:j.porPessoa, total:j.total }, em:Date.now(), falhouEm:0, emVoo:false };
+    _rkAc={ k, dados:{ porPessoa:j.porPessoa, total:j.total, truncado:j.truncado===true }, em:Date.now(), falhouEm:0, emVoo:false };
     if(antes!==JSON.stringify(j.porPessoa) && estado.vista==='ranking' && ((estado.ranking&&estado.ranking.aba)||'apontamento')==='uso') renderRankingUso();
   }).catch(()=>{ falha(); });
 }
@@ -179,13 +180,14 @@ function renderRankingUso(){
   const nomes=pessoasUnidas();
   const nomeDe=(a)=>((nomes[a]||{}).nome)||a;
   const tot=(fn)=>rows.reduce((s,r)=>s+fn(r),0);
+  const acTr=!!(rkAcoesDe(...rkAcoesPer())||{}).truncado;   // a contagem de ações do servidor pode vir cortada (R296)
   const kpis=`<div class="kpis ts-kpis">
     <div class="kpi t"><div class="v">${fmtH(tot(r=>r.seg))}</div><div class="l">Horas apontadas</div></div>
     <div class="kpi t"><div class="v">${tot(r=>r.tkHoras)}</div><div class="l">Tickets com horas</div></div>
     <div class="kpi t"><div class="v">${tot(r=>r.alter+r.trans)}</div><div class="l">Atualizações em tickets</div></div>
     <div class="kpi t"><div class="v">${tot(r=>r.criado)}</div><div class="l">Tickets criados</div></div>
     <div class="kpi ${tot(r=>r.concl)>=tot(r=>r.criado)?'t':'w'}"><div class="v">${tot(r=>r.concl)}</div><div class="l">Tickets concluídos</div></div>
-    <div class="kpi t"><div class="v">${tot(r=>r.acoes)}</div><div class="l">Ações no painel</div></div>
+    <div class="kpi t"><div class="v">${tot(r=>r.acoes)}</div><div class="l"${acTr?' data-tip="O servidor contou só parte do histórico deste período"':''}>Ações no painel${acTr?' ⚠ contagem parcial':''}</div></div>
   </div>`;
   const serSem=[
     { nome:'Horas apontadas', cor:RK_PAL.azul, vals:eng.semanas.map(s=>({x:s, v:+((eng.semTot[s]||0)/3600).toFixed(1)})) },

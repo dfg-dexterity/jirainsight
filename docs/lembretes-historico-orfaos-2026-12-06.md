@@ -159,6 +159,25 @@ registros {nota}/100" (ou "Nenhum apontamento nesta semana (meta: {Meta})."), `u
 - O **atraso do cron do GitHub**: por isso o lembrete tem janela de 150 minutos depois da hora da pessoa, e não um instante.
 - O **webhook de DM do Teams** (`TEAMS_DM_WEBHOOK_URL`): o código foi testado contra um falso.
 
+## 10b. Limites conhecidos
+
+- **Resumo semanal em time muito grande:** a leitura das horas do time na semana (uma chamada ao Clockwork) pode passar de ~25 s; nesse caso NENHUM grupo é enviado
+  naquele tique e a leitura se repete a cada tique até caber. Desdobramento: **R332** (ler por pessoa/em lotes ou guardar a leitura entre tiques).
+- **Ausente no dia do envio:** quem está ausente no dia em que o resumo sai fica sem o resumo daquela semana — de propósito (a regra de dia útil/ausência vale para
+  todos os lembretes), não é defeito.
+
+## 10c. Revisão independente (mesmo dia, 9 achados corrigidos)
+
+(1) cada evento do histórico guarda `a` = accountId de quem fez; o envio só leva os da identidade atual (os de outra pessoa esperam na fila), ação sem identidade não entra,
+a fila descarta eventos com mais de 7 dias e o ranking/modal só mostram os pendentes meus; o `a` nunca vai no corpo do POST · (2) o `localStorage` da fila é gravado
+unindo por `i` com o que outra aba gravou (menos os confirmados por esta) · (3) o histórico do órfão é registrado ANTES de conferir se o modal ainda está aberto e,
+num conflito 3× depois de meses já gravados, a rota devolve `parcial:{movidas|apagadas,h,meses}` e a tela diz "Parte foi feita: N células; tente de novo para o resto" ·
+(4) `orfas-mover/apagar` sem `dry` exigem `n` inteiro ≥ 0 (antes `n:null` pulava a conferência) · (5) o lembrete conta como entregue se o Teams chegou OU o push chegou
+a ao menos uma inscrição (`pushEnviaPara` ganhou `okIds`, só quando alguém recebeu) · (6) a recusa do servidor à chave `lembretes` desfaz `cfg.lembretes`, tira a
+sujeira e avisa "O servidor recusou: só gestor/admin muda os lembretes do time" · (7) preferência que falha desfaz SÓ o campo dela · (8) `acoesConta` pagina
+(`order=id` + `offset`, até 10 páginas por mês) e devolve `truncado:true` ao bater no teto — o ranking mostra "⚠ contagem parcial" · (9) a recuperação de segunda do resumo só
+vale com resumo anterior (cursor não vazio) e o limite de 2 tentativas vale para a semana inteira (a marca da sexta continua a contagem).
+
 ## 11. [Manual step]s
 
 1. Ligar os lembretes do time na ⚙️ Central (⏰ Lembretes do time) e escolher as horas — eles nascem desligados.
@@ -173,14 +192,14 @@ Fora do repositório (scratchpad `r296-r210-r103/`; fixtures `fixture-base.mjs` 
 
 | Teste | Tipo | Casos | Falham no código anterior |
 |---|---|---|---|
-| `acoes-servidor-test` | `node --test` | 32 | 32 |
-| `acoes-tela-test` | Playwright | 53 asserções | 51 |
-| `lemb-servidor-test` | `node --test` | 57 | 57 |
-| `lemb-tela-test` | Playwright | 93 | o código anterior aborta no 1º elemento ausente |
-| `resumo-servidor-test` | `node --test` | 32 | 32 |
+| `acoes-servidor-test` | `node --test` | 35 | 32 + 3 da revisão |
+| `acoes-tela-test` | Playwright | 67 asserções | 51 + 10 da revisão |
+| `lemb-servidor-test` | `node --test` | 62 | 57 + 5 da revisão |
+| `lemb-tela-test` | Playwright | 106 (+7 da revisão falham antes) | o código anterior aborta no 1º elemento ausente |
+| `resumo-servidor-test` | `node --test` | 35 | 32 + 3 da revisão |
 | `meutempo-invar-test` | node | 18 | 12 |
-| `orfas-servidor-test` | `node --test` | 53 | 49 |
-| `orfas-tela-test` | Playwright | 57 | 17 falham + blocos abortados |
+| `orfas-servidor-test` | `node --test` | 57 | 49 + 3 da revisão |
+| `orfas-tela-test` | Playwright | 64 | 17 falham + blocos abortados; +3 da revisão |
 | `scripts/check-meutempo-paridade.mjs` | gate no `npm run check` | 13 conjuntos | 2 mutações reprovadas de propósito |
 
 ## 13. Fica de fora (roadmap)

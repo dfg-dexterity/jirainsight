@@ -264,10 +264,12 @@ export async function lembReivindica(ctx, dia, tipo, accs, extra) {
     const atual = rows[0] || null;
     const d = atual ? clonaDia(atual.data, dia) : diaVazio(dia);
     const marcas = marcasDe(d, tipo, ex.sem);
-    const aceitos = lista.filter((a) => marcavel(marcas[a]));
+    const prev = objeto(ex.previas);   // resumo: a marca da MESMA semana gravada noutro dia (a sexta) — o limite de tentativas vale para a semana inteira
+    const base = (a) => marcas[a] || prev[a];
+    const aceitos = lista.filter((a) => marcavel(base(a)));
     if (!aceitos.length) return [];
     const em = new Date().toISOString();
-    aceitos.forEach((a) => { marcas[a] = { em, n: (Number((marcas[a] || {}).n) || 0) + 1, ok: null, ...objeto(objeto(ex.dados)[a]) }; });
+    aceitos.forEach((a) => { marcas[a] = { em, n: (Number((base(a) || {}).n) || 0) + 1, ok: null, ...objeto(objeto(ex.dados)[a]) }; });
     if ((await escreve(ctx, id, atual, d)) === true) return aceitos;
   }
   return [];
@@ -336,7 +338,7 @@ export async function lembPlanoRoda({ cfg, hoje, agora, sb, dry = false, t0 = Da
     const t = r ? r.teams : null;
     const falhou = new Set((t && t.falhasIds) || []);
     const resultados = {};
-    aceitos.forEach((p) => { resultados[p.accountId] = (t === null || t === undefined) ? canais.push : (!falhou.has(p.accountId) && RE_EMAIL.test(p.email || '')); });
+    aceitos.forEach((p) => { resultados[p.accountId] = lembEntregue(p, t, r && r.push, canais, falhou); });
     await lembConfirma(sb, hoje, 'plano', resultados);
     await lembPoda(sb, hoje);
     const enviados = Object.values(resultados).filter(Boolean).length;
@@ -344,6 +346,14 @@ export async function lembPlanoRoda({ cfg, hoje, agora, sb, dry = false, t0 = Da
   } catch (e) {
     return { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) };
   }
+}
+
+/** Entregue = o Teams chegou à pessoa OU o push chegou a pelo menos uma inscrição dela. Push sem a lista `okIds` (resposta antiga) = o palpite de sempre: canal ligado. */
+function lembEntregue(p, t, push, canais, falhou) {
+  const teams = t !== null && t !== undefined && !falhou.has(p.accountId) && RE_EMAIL.test(p.email || '');
+  const real = !!push && typeof push === 'object' && (Array.isArray(push.okIds) || 'semInscricao' in push);   // a resposta do pushEnviaPara (sem okIds = ninguém recebeu)
+  const pushOk = real ? (push.okIds || []).includes(p.accountId) : ((t === null || t === undefined) ? !!canais.push : false);
+  return !!(teams || pushOk);
 }
 
 // ------------------------------------------------------------------------------------------------ resumo semanal (R103, T4)
@@ -354,7 +364,7 @@ const LEMB_RESUMO_LINHAS = 12;         // as últimas lbdia_ lidas para achar a 
 /**
  * Qual semana o resumo cobre AGORA? (PURA) → { sem:'<segunda>', ate:'AAAA-MM-DD' } | null.
  *   · último dia útil da semana (diaFotoSemana — quinta quando a sexta é feriado) e agora ≥ hora do time → a semana corrente, ate = hoje;
- *   · recuperação: 1º dia útil da semana, agora < 12:00 e a semana anterior ainda não foi concluída (ultimo ≠ segunda anterior) → a semana anterior, ate = o domingo dela.
+ *   · recuperação (só com `ultimo` não vazio): 1º dia útil da semana, agora < 12:00 e a semana anterior ainda não foi concluída (ultimo ≠ segunda anterior) → a semana anterior, ate = o domingo dela.
  * `ultimo` = a semana (segunda) do último resumo CONCLUÍDO (o cursor do cron); a semana igual a `ultimo` nunca volta.
  */
 export function lembResumoJanela({ cfg, hoje, agora, ultimo }) {
@@ -364,7 +374,7 @@ export function lembResumoJanela({ cfg, hoje, agora, ultimo }) {
   if (hoje === diaFotoSemana(seg, 5, cfg) && ag >= hora && ultimo !== seg) return { sem: seg, ate: hoje };
   const ant = addDias(seg, -7);
   const uteis = uteisSemana(seg, cfg, addDias(seg, 4));
-  if (uteis[0] === hoje && ag < 12 * 60 && ultimo !== ant && ultimo !== seg) {
+  if (ultimo && uteis[0] === hoje && ag < 12 * 60 && ultimo !== ant && ultimo !== seg) {   // só recupera quem já teve um resumo: ligar numa segunda de manhã não manda a semana anterior na hora
     if (!diaFotoSemana(ant, 5, cfg)) return null;
     return { sem: ant, ate: addDias(ant, 6) };
   }
@@ -430,7 +440,7 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
     while (i < fila.length && Date.now() - t0 < LEMB_RESUMO_ORC_MS) {
       const grupo = fila.slice(i, i + LEMB_RESUMO_LOTE); i += LEMB_RESUMO_LOTE;
       const dados = {}; grupo.forEach((f) => { dados[f.p.accountId] = { h: Math.round(f.r.segundos / 360) / 10, nota: f.r.nota }; });
-      const ids = new Set(await lembReivindica(sb, hoje, 'resumo', grupo.map((f) => f.p.accountId), { sem, dados }));
+      const ids = new Set(await lembReivindica(sb, hoje, 'resumo', grupo.map((f) => f.p.accountId), { sem, dados, previas: marcadas }));
       const aceitos = grupo.filter((f) => ids.has(f.p.accountId));
       if (!aceitos.length) continue;
       const msgs = new Map(aceitos.map((f) => [f.p.accountId, f.msg]));
@@ -439,7 +449,7 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
       catch (e) { rn = { teams: { falhasIds: aceitos.map((f) => f.p.accountId) }, push: null }; }
       const t = rn ? rn.teams : null; const falhou = new Set((t && t.falhasIds) || []);
       const resultados = {};
-      aceitos.forEach((f) => { resultados[f.p.accountId] = (t === null || t === undefined) ? canais.push : (!falhou.has(f.p.accountId) && RE_EMAIL.test(f.p.email || '')); });
+      aceitos.forEach((f) => { resultados[f.p.accountId] = lembEntregue(f.p, t, rn && rn.push, canais, falhou); });
       await lembConfirma(sb, hoje, 'resumo', resultados, { sem });
       const ok = Object.values(resultados).filter(Boolean).length; enviados += ok; falhas += aceitos.length - ok;
     }
