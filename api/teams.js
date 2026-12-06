@@ -49,6 +49,7 @@
 // ela pode desligar). A marca do dia (`lbdia_<dia>`) é gravada ANTES do envio — dois tiques não mandam em dobro; falha do Teams tenta uma vez mais. O cartão do
 // ranking do dia seguinte leva só a CONTAGEM ("enviado a N; M planejaram depois"). Formato e regras em api/_lib/lembretes.js; a resposta traz SÓ contagens.
 // Manual: ?tipo=lembretes&qual=plano[&dry=1][&confirmar=1][&agora=HH:MM] (exige CRON_SECRET; sem dry marca e envia; não carimba o agendador).
+// ⏳ R103: a fase `resumoPessoal` (faseResumoPessoal, depois do relatório de sexta) manda o resumo semanal do Meu tempo; manual com &qual=resumo (mesmas regras).
 //
 // 📘 AJUDA (2026-11-22): no cron a fase `ajuda` copia a documentação dos processos do Notion (TI-14-0NN) para o banco do painel (linhas
 // ajuda_indice / ajuda_p_*, formato em api/_lib/ajuda.js) — 1 rodada por dia de SP, no 1º tique com orçamento (o tique noturno ?so=disciplina também a
@@ -73,7 +74,7 @@ import { alertaFimDoDia } from './_lib/agenda.js';
 import { sincronizaCustos, odooEnv, CUSTOS_ODOO_HORA } from './_lib/custosOdoo.js';
 import { fotosKpi, kpisPendentes, leIdsKpi, KPI_HORA, KPI_MAX_TIQUE } from './_lib/kpi.js';
 import { bqEscalaRoda, BQ_ESCALA_HORA } from './_lib/bloqueios.js';
-import { lembCfg, lembPlanoRoda, lembLeDia, LEMB_ORCAMENTO_MS } from './_lib/lembretes.js';
+import { lembCfg, lembPlanoRoda, lembResumoRoda, lembLeDia, LEMB_ORCAMENTO_MS } from './_lib/lembretes.js';
 import { ajudaSincroniza, fonteDeAjuda } from './_lib/ajuda.js';
 import { rjValidaCorpo, rjSincroniza, rjAvisa } from './_lib/roadmapJira.js';
 import { discPublico, discAlvo, discEhUtil, fotoDisc, leIdsDisc, leDisc, discCompara, discDiaSP, discHoraSP, discPendentesRetro, DISC_RETRO_TIQUE, DISC_NOITE_ATE, DISC_MEDIA_DIAS } from './_lib/disciplina.js';
@@ -459,6 +460,22 @@ async function faseLembretes({ cfg, hoje, agora, semSupabase, t0, painel }) {
     if (Date.now() - t0 > LEMB_ORCAMENTO_MS) return { plano: { feito: false, motivo: 'adiado para o próximo tique (orçamento de tempo)' } };
     return { plano: await lembPlanoRoda({ cfg, hoje, agora, sb: sbTeams(), dry: false, t0, painel }) };
   } catch (e) { return { plano: { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) } }; }
+}
+
+// ⏳ RESUMO SEMANAL DO MEU TEMPO (R103, T4): no último dia útil da semana, a partir da hora do time (padrão 16:30), manda por DM + push "Sua semana" (horas × meta,
+// onde foi o tempo, nota de qualidade dos registros). Roda DEPOIS do relatório semanal de sexta; pula com `pesado` ou com o tique já gasto (a leitura do /api/tempo é
+// pesada). O cursor teams_estado.ultimoResumoPessoal = a semana (segunda) só avança quando TODOS foram atendidos (restam 0, sem falha) — senão o tique seguinte retoma.
+// Nunca lança e nunca muda o resto do tique. Só CONTAGENS na resposta.
+export async function faseResumoPessoal({ cfg, hoje, agora, estado, semSupabase, t0, pesado, painel }) {
+  try {
+    if (semSupabase) return { feito: false, motivo: 'Supabase não configurado (as marcas moram nele)' };
+    if (!lembCfg(cfg).resumo.ativo) return { feito: false, motivo: 'desligado para o time' };
+    if (pesado || Date.now() - t0 > LEMB_ORCAMENTO_MS) return { feito: false, motivo: 'adiado para o próximo tique (este já gastou o orçamento)' };
+    const ultimo = String((estado || {}).ultimoResumoPessoal || '');
+    const r = await lembResumoRoda({ cfg, hoje, agora, sb: sbTeams(), dry: false, t0, painel, ultimo });
+    if (r.feito && r.sem && !r.restam && !r.falhas && !r.semCanal) await gravaTeamsEstado({ ultimoResumoPessoal: r.sem }, estado);
+    return r;
+  } catch (e) { return { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) }; }
 }
 
 // ---------------------------------------------------------------------------
@@ -1292,12 +1309,12 @@ export default async function handler(req, res) {
       if (!segredo) return json(res, 503, { erro: 'CRON_SECRET não configurado — os lembretes têm nomes e e-mails por pessoa e só rodam com o segredo do cron (defina a env na Vercel).' });
       const qualL = String(q.qual || 'plano');
       if (qualL !== 'plano' && qualL !== 'resumo') return json(res, 400, { erro: 'qual inválido — use plano ou resumo.' });
-      if (qualL === 'resumo') return json(res, 400, { erro: 'O resumo semanal ainda não tem rodada manual nesta versão.' });
       if (!dry && q.confirmar !== '1') return json(res, 400, { erro: 'Sem dry=1 esta chamada MARCA e ENVIA os lembretes (Teams + push) — repita com &confirmar=1, ou use &dry=1 para a prévia.' });
       const agoraQ = String(q.agora || '').trim();
       if (agoraQ && !/^([01]\d|2[0-3]):[0-5]\d$/.test(agoraQ)) return json(res, 400, { erro: 'agora inválido — use HH:MM.' });
       const agoraL = agoraQ || new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
-      const rL = await lembPlanoRoda({ cfg: await configCompartilhada(), hoje: spDate(new Date()), agora: agoraL, sb: sbTeams(), dry, t0: Date.now(), painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+      const roda = qualL === 'resumo' ? lembResumoRoda : lembPlanoRoda;
+      const rL = await roda({ cfg: await configCompartilhada(), hoje: spDate(new Date()), agora: agoraL, sb: sbTeams(), dry, t0: Date.now(), painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
       return json(res, rL.erro ? 502 : 200, { dry, qual: qualL, ...rL });
     }
 
@@ -1487,6 +1504,8 @@ export default async function handler(req, res) {
           } else out.semanal = { enviado: false, motivo: `já enviado nesta semana (${segSem})` };
         } catch (e) { out.semanal = { enviado: false, erro: String(e && e.message ? e.message : e) }; }
       }
+      // ⏳ Resumo semanal do Meu tempo (R103): depois do relatório de sexta, antes do que for mais pesado.
+      out.resumoPessoal = await faseResumoPessoal({ cfg, hoje, agora, estado, semSupabase, t0, pesado, painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
       // ⏰ Reunião sem ticket — alerta ao ORGANIZADOR no fim do dia (2026-10-27): uma vez por dia útil, a partir de
       // AGENDA_ALERTA_HORA. A janela vai do fim da varredura anterior (teams_estado.agendaAlertaAte, até 3 dias
       // atrás) até agora — a reunião das 18h30 de ontem entra na varredura de hoje. Só contagens na resposta do cron

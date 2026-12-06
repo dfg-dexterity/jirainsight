@@ -46,6 +46,37 @@ function mtpGarante(){
   }
 }
 function mtpClasse(txt){ for(const [nome,re] of MTP_CLASSES){ if(re.test(txt)) return nome; } return ''; }
+// ---- qualidade dos registros (0–100): função PURA, sem `estado` nem helpers globais. A MESMA conta mora em api/_lib/meuTempo.js (resumo semanal no Teams);
+// o gate scripts/check-meutempo-paridade.mjs prende os dois — mexeu aqui, mexa lá. wl = worklogs da pessoa [{s,d,k,p,t,e,c}], resumos = { CHAVE: título }.
+function mtpQualidade(wl,resumos){
+  wl=wl||[]; resumos=resumos||{};
+  let seg=0,segSemEpico=0,nCom=0,chars=0,genericos=0; const porHora={}, horasDistintas=new Set(), porTicket={};
+  wl.forEach(w=>{
+    const s=Number(w.s)||0; const hh=(w.d||'').length>=13?+w.d.slice(11,13):NaN;
+    seg+=s; if(!w.e) segSemEpico+=s;
+    if(!isNaN(hh)){ porHora[hh]=(porHora[hh]||0)+s; horasDistintas.add(hh); }
+    if(w.k) porTicket[w.k]=(porTicket[w.k]||0)+s;
+    const c=String(w.c||'').trim();
+    if(c.length>=3){ nCom++; chars+=c.length; if(MTP_RE_GENERICO.test(c)||c.length<8) genericos++; }
+  });
+  const nSem=wl.length-nCom;
+  const horarioDisponivel=horasDistintas.size>=3&&!(Object.entries(porHora).some(([,v])=>v/seg>0.85));
+  const oitoHoras=wl.filter(w=>Math.abs((Number(w.s)||0)-28800)<1).length; const maisDe8=wl.filter(w=>(Number(w.s)||0)>28800).length;
+  const genericTickets=Object.entries(porTicket).filter(([k])=>{ const r=resumos[k]||''; return r.length<12||MTP_RE_GENERICO.test(r); }).reduce((s,[,v])=>s+v,0);
+  const nW=wl.length||1; const pctCom=nCom/nW; const mediaChars=nCom?chars/nCom:0;
+  const q={ problemas:[], recs:[] };
+  const notaCom=Math.round(30*Math.min(1,pctCom/0.9)); if(pctCom<0.6){ q.problemas.push(`${Math.round((1-pctCom)*100)}% dos apontamentos não têm comentário (${nSem} de ${nW}).`); q.recs.push('Escreva uma frase em cada apontamento: o que foi feito e para quem — é o que permite ler o dia depois.'); }
+  const notaRiq=Math.round(15*Math.min(1,mediaChars/45)); if(nCom&&mediaChars<25){ q.problemas.push(`Comentários curtos demais: média de ${Math.round(mediaChars)} caracteres.`); q.recs.push('Prefira "Ajuste da regra X do relatório Y após teste com o cliente" a "ajustes".'); }
+  const notaGen=Math.round(10*(1-(nCom?genericos/nCom:0))); if(nCom&&genericos/nCom>0.25){ q.problemas.push(`${genericos} comentário(s) genérico(s) ("reunião", "ajustes", "diversos"…).`); q.recs.push('Diga qual reunião, com quem e o resultado; qual ajuste e em quê.'); }
+  const pctEp=seg?1-segSemEpico/seg:0; const notaEp=Math.round(15*Math.min(1,pctEp/0.8)); if(seg&&pctEp<0.5){ q.problemas.push(`${Math.round((1-pctEp)*100)}% das horas estão em tickets sem épico.`); q.recs.push('Vincule os tickets aos épicos: é o que permite ver o tempo por frente de trabalho.'); }
+  const pctGenT=seg?genericTickets/seg:0; const notaTk=Math.round(10*(1-Math.min(1,pctGenT/0.5))); if(pctGenT>0.2){ q.problemas.push(`${Math.round(pctGenT*100)}% das horas caem em tickets genéricos ou com título curto.`); q.recs.push('Abra tickets específicos (um por entrega/assunto) em vez de acumular horas em "Reunião"/"Diversos".'); }
+  const pct8=oitoHoras/nW; const notaGr=Math.round(10*(1-Math.min(1,pct8/0.6)))-(maisDe8?2:0); if(pct8>0.3){ q.problemas.push(`${Math.round(pct8*100)}% dos apontamentos são blocos de 8h fechados — o dia inteiro num ticket só.`); q.recs.push('Quebre o dia em blocos por assunto (2–4 apontamentos): a análise por tipo e por hora passa a fazer sentido.'); }
+  if(maisDe8) q.problemas.push(`${maisDe8} apontamento(s) com mais de 8h.`);
+  const notaHr=horarioDisponivel?10:0; if(!horarioDisponivel) q.problemas.push('O horário de início não é registrado (todos os apontamentos caem na mesma hora) — a visão "hora do dia" fica sem valor.');
+  if(!horarioDisponivel) q.recs.push('Aponte pelo Clockwork/Jira informando a hora de início, ou use o 📍 Meu dia para gerar os blocos com horário.');
+  const nota=Math.max(0,Math.min(100,notaCom+notaRiq+notaGen+notaEp+notaTk+Math.max(0,notaGr)+notaHr));
+  return { nota, problemas:q.problemas, recs:q.recs, partes:{ comentarios:notaCom, riqueza:notaRiq, especificidade:notaGen, epico:notaEp, tickets:notaTk, granularidade:Math.max(0,notaGr), horario:notaHr } };
+}
 function mtpDados(){
   const m=estado.meutempo; const t=m.tempo[m.chave]; if(!t||!m.a) return null;
   const all=t.worklogs||[]; const wl=all.filter(w=>w.a===m.a); const projMeta=t.projetos||{}; const resumos=t.resumos||{};
@@ -56,7 +87,7 @@ function mtpDados(){
   const classes={}; let nCom=0,nSem=0,chars=0,genericos=0; const textos={}; const amostras=[]; const palavras={};
   wl.forEach(w=>{
     const s=Number(w.s)||0; const h=s/3600; const dia=(w.d||'').slice(0,10); const hh=(w.d||'').length>=13?+w.d.slice(11,13):NaN;
-    seg+=s; if(wFat(w,(projMeta[w.p]||{}).categoria)) segFat+=s;   // 💰 pela categoria do projeto (a base da tela tem a categoria) if(!w.e) segSemEpico+=s;
+    seg+=s; if(wFat(w,(projMeta[w.p]||{}).categoria)) segFat+=s; if(!w.e) segSemEpico+=s;   // 💰 faturável pela categoria do projeto (a base da tela tem a categoria)
     const tp=w.t||'—'; porTipo[tp]=(porTipo[tp]||0)+s;
     porProj[w.p]=(porProj[w.p]||0)+s; projetos.add(w.p);
     const cat=(projMeta[w.p]&&projMeta[w.p].categoria)||'Sem categoria'; porCat[cat]=(porCat[cat]||0)+s;
@@ -93,23 +124,11 @@ function mtpDados(){
   const oitoHoras=wl.filter(w=>Math.abs((Number(w.s)||0)-28800)<1).length; const maisDe8=wl.filter(w=>(Number(w.s)||0)>28800).length;
   const repetidos=Object.values(textos).filter(n=>n>=3).reduce((s,n)=>s+n,0);
   const genericTickets=Object.values(porTicket).filter(K=>{ const r=resumos[K.k]||''; return r.length<12||MTP_RE_GENERICO.test(r); }).reduce((s,K)=>s+K.seg,0);
-  // qualidade dos dados (0–100)
-  const nW=wl.length||1; const pctCom=nCom/nW; const mediaChars=nCom?chars/nCom:0;
-  const q={ problemas:[], recs:[] };
-  const notaCom=Math.round(30*Math.min(1,pctCom/0.9)); if(pctCom<0.6){ q.problemas.push(`${Math.round((1-pctCom)*100)}% dos apontamentos não têm comentário (${nSem} de ${nW}).`); q.recs.push('Escreva uma frase em cada apontamento: o que foi feito e para quem — é o que permite ler o dia depois.'); }
-  const notaRiq=Math.round(15*Math.min(1,mediaChars/45)); if(nCom&&mediaChars<25){ q.problemas.push(`Comentários curtos demais: média de ${Math.round(mediaChars)} caracteres.`); q.recs.push('Prefira "Ajuste da regra X do relatório Y após teste com o cliente" a "ajustes".'); }
-  const notaGen=Math.round(10*(1-(nCom?genericos/nCom:0))); if(nCom&&genericos/nCom>0.25){ q.problemas.push(`${genericos} comentário(s) genérico(s) ("reunião", "ajustes", "diversos"…).`); q.recs.push('Diga qual reunião, com quem e o resultado; qual ajuste e em quê.'); }
-  const pctEp=seg?1-segSemEpico/seg:0; const notaEp=Math.round(15*Math.min(1,pctEp/0.8)); if(seg&&pctEp<0.5){ q.problemas.push(`${Math.round((1-pctEp)*100)}% das horas estão em tickets sem épico.`); q.recs.push('Vincule os tickets aos épicos: é o que permite ver o tempo por frente de trabalho.'); }
-  const pctGenT=seg?genericTickets/seg:0; const notaTk=Math.round(10*(1-Math.min(1,pctGenT/0.5))); if(pctGenT>0.2){ q.problemas.push(`${Math.round(pctGenT*100)}% das horas caem em tickets genéricos ou com título curto.`); q.recs.push('Abra tickets específicos (um por entrega/assunto) em vez de acumular horas em "Reunião"/"Diversos".'); }
-  const pct8=oitoHoras/nW; const notaGr=Math.round(10*(1-Math.min(1,pct8/0.6)))-(maisDe8?2:0); if(pct8>0.3){ q.problemas.push(`${Math.round(pct8*100)}% dos apontamentos são blocos de 8h fechados — o dia inteiro num ticket só.`); q.recs.push('Quebre o dia em blocos por assunto (2–4 apontamentos): a análise por tipo e por hora passa a fazer sentido.'); }
-  if(maisDe8) q.problemas.push(`${maisDe8} apontamento(s) com mais de 8h.`);
-  const notaHr=horarioDisponivel?10:0; if(!horarioDisponivel) q.problemas.push('O horário de início não é registrado (todos os apontamentos caem na mesma hora) — a visão "hora do dia" fica sem valor.');
-  if(!horarioDisponivel) q.recs.push('Aponte pelo Clockwork/Jira informando a hora de início, ou use o 📍 Meu dia para gerar os blocos com horário.');
-  const nota=Math.max(0,Math.min(100,notaCom+notaRiq+notaGen+notaEp+notaTk+Math.max(0,notaGr)+notaHr));
+  const qualidade=mtpQualidade(wl,resumos);
   const sortSeg=(o)=>Object.entries(o).sort((a,b)=>b[1]-a[1]);
   return { a:m.a, wl, all, projMeta, resumos, dias, diasUteis, seg, segFat, segFds, segSemEpico, tickets, projetos, porTipo, porProj, porCat, porEpico, porHora, porDS, porSem, porMes, porDia, porTicket,
     tam, classes, nCom, nSem, chars, genericos, repetidos, amostras, palavras, colab, ticketsCompartilhados, coocor, tPorDia, pPorDia, tMax, fragment, horarioDisponivel, iniMedio, fimMedio,
-    oitoHoras, maisDe8, genericTickets, qualidade:{ nota, problemas:q.problemas, recs:q.recs, partes:{ comentarios:notaCom, riqueza:notaRiq, especificidade:notaGen, epico:notaEp, tickets:notaTk, granularidade:Math.max(0,notaGr), horario:notaHr } },
+    oitoHoras, maisDe8, genericTickets, qualidade,
     sortSeg, pessoasMeta:t.pessoas||{} };
 }
 // ---- payload para a IA ----

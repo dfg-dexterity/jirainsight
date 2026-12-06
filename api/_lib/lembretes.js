@@ -19,7 +19,9 @@
 // Cron (api/teams.js › faseLembretes) e manual (?tipo=lembretes&qual=plano|resumo[&dry=1][&confirmar=1]) chamam `lembPlanoRoda`.
 // Só CONTAGENS na resposta (nenhum nome). Texto de push: sem link, e-mail nem R$.
 import { discPublico, discPlanoPessoa, discEhUtil, leLinhasDia } from './disciplina.js';
-import { foraVigencia } from './semanal.js';
+import { foraVigencia, segundaDe, diaFotoSemana, uteisSemana } from './semanal.js';
+import { addDias } from './rentab.js';
+import { mtpResumoSemana, mtpResumoMsg } from './meuTempo.js';
 import { jiraUsuariosAtivos, worklogsEnriquecidos } from './util.js';
 import { notificaPessoas } from './notifica.js';
 import { pushConfigurado } from './push.js';
@@ -168,7 +170,13 @@ export function lembPlanoMsg(p, painel, dia) {
   };
 }
 /** Quem faz o exemplo de cada tipo (o "testar" da tela). O resumo semanal (R103) se registra aqui: LEMB_MSGS.resumo = (p, painel) → { teams, push }. */
-export const LEMB_MSGS = { plano: (p, painel) => lembPlanoMsg({ nome: p && p.nome, usou: false }, painel, 'teste'), resumo: null };
+export const LEMB_MSGS = {
+  plano: (p, painel) => lembPlanoMsg({ nome: p && p.nome, usou: false }, painel, 'teste'),
+  // Exemplo do resumo semanal (o "testar" da tela): uma semana inventada, só para a pessoa ver o formato.
+  resumo: (p, painel) => mtpResumoMsg({ seg: '2026-12-01', ate: '2026-12-05', segundos: 124200, metaSeg: 144000, pct: 86, diasUteis: 5, diasCom: 5, nApont: 12,
+    topProj: [{ k: 'ACME', nome: '', seg: 50400, pct: 41 }, { k: 'RDF', nome: '', seg: 32400, pct: 26 }, { k: 'COP', nome: '', seg: 21600, pct: 17 }],
+    nota: 71, problemas: [], recs: ['Vincule os tickets aos épicos: é o que permite ver o tempo por frente de trabalho.'] }, p && p.nome, painel, 62),
+};
 
 // ------------------------------------------------------------------------------------------------ rede
 async function sbf(ctx, caminho, opts) {
@@ -333,6 +341,110 @@ export async function lembPlanoRoda({ cfg, hoje, agora, sb, dry = false, t0 = Da
     await lembPoda(sb, hoje);
     const enviados = Object.values(resultados).filter(Boolean).length;
     return { feito: true, alvos: alvos.length, enviados, falhas: aceitos.length - enviados, ...(aceitos.length < alvos.length ? { jaMarcados: alvos.length - aceitos.length } : {}) };
+  } catch (e) {
+    return { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) };
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ resumo semanal (R103, T4)
+const LEMB_RESUMO_LOTE = 5;            // pessoas por grupo (marca → envio → confirma)
+const LEMB_RESUMO_ORC_MS = 45000;      // depois disto não pega grupo novo: os não marcados ficam para o próximo tique
+const LEMB_RESUMO_LINHAS = 12;         // as últimas lbdia_ lidas para achar a semana anterior e as marcas de outros dias
+
+/**
+ * Qual semana o resumo cobre AGORA? (PURA) → { sem:'<segunda>', ate:'AAAA-MM-DD' } | null.
+ *   · último dia útil da semana (diaFotoSemana — quinta quando a sexta é feriado) e agora ≥ hora do time → a semana corrente, ate = hoje;
+ *   · recuperação: 1º dia útil da semana, agora < 12:00 e a semana anterior ainda não foi concluída (ultimo ≠ segunda anterior) → a semana anterior, ate = o domingo dela.
+ * `ultimo` = a semana (segunda) do último resumo CONCLUÍDO (o cursor do cron); a semana igual a `ultimo` nunca volta.
+ */
+export function lembResumoJanela({ cfg, hoje, agora, ultimo }) {
+  const seg = segundaDe(hoje); const ag = minutos(agora);
+  if (!seg || !Number.isFinite(ag)) return null;
+  const hora = minutos(lembCfg(cfg).resumo.hora);
+  if (hoje === diaFotoSemana(seg, 5, cfg) && ag >= hora && ultimo !== seg) return { sem: seg, ate: hoje };
+  const ant = addDias(seg, -7);
+  const uteis = uteisSemana(seg, cfg, addDias(seg, 4));
+  if (uteis[0] === hoje && ag < 12 * 60 && ultimo !== ant && ultimo !== seg) {
+    if (!diaFotoSemana(ant, 5, cfg)) return null;
+    return { sem: ant, ate: addDias(ant, 6) };
+  }
+  return null;
+}
+
+/** As últimas `lbdia_` com resumo: [{ dia, sem, p }] da mais nova para a mais velha. Lança se o banco falha. */
+async function lembResumosRecentes(ctx) {
+  const rows = await rowsDe(await sbf(ctx, `${TABELA}?id=like.lbdia_*&select=id,data&order=id.desc&limit=${LEMB_RESUMO_LINHAS}`), 'ler os resumos anteriores');
+  const out = [];
+  rows.forEach((r) => { const m = RE_LBDIA.exec(String((r && r.id) || '')); const rs = r && r.data && r.data.resumo;
+    if (m && rs && typeof rs === 'object' && rs.sem) out.push({ dia: m[1], sem: String(rs.sem), p: objeto(rs.p) }); });
+  return out;
+}
+/** O último resumo gravado de uma semana ANTERIOR a `antesDe` (padrão: qualquer): { dia, sem, p } ou null. A nota da semana passada vem de `p[a].nota`. */
+export async function lembUltimoResumo(ctx, antesDe) {
+  const lim = antesDe || '9999-99-99';
+  const rs = (await lembResumosRecentes(ctx)).filter((r) => r.sem < lim).sort((a, b) => (a.sem < b.sem ? 1 : a.sem > b.sem ? -1 : (a.dia < b.dia ? 1 : -1)));
+  if (!rs.length) return null;
+  const sem = rs[0].sem; const p = {};
+  rs.filter((r) => r.sem === sem).reverse().forEach((r) => Object.assign(p, r.p));
+  return { dia: rs[0].dia, sem, p };
+}
+
+/**
+ * A rodada do resumo semanal. → só CONTAGENS { feito, alvos, enviados, falhas, restam, semMeta, motivo?, erro?, previa?, sem? } — nenhum nome.
+ *   ultimo (opcional) = a semana do último resumo concluído (o cursor do cron); sem ele, a semana do resumo mais recente gravado.
+ * UMA leitura de horas por rodada (LEMB_DEPS.tempo). Marca ANTES de enviar, em grupos de 5; passou de 45 s não pega grupo novo (`restam` > 0 → o cursor não avança).
+ * Nunca lança.
+ */
+export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = Date.now(), painel, ultimo } = {}) {
+  try {
+    const L = lembCfg(cfg);
+    if (!L.resumo.ativo) return { feito: false, motivo: 'desligado para o time (⚙️ Central › ⏰ Lembretes do time)' };
+    if (!sb || !sb.base) return { feito: false, motivo: 'Supabase não configurado (as marcas do dia moram nele)' };
+    if (Date.now() - t0 > LEMB_ORCAMENTO_MS) return { feito: false, motivo: 'adiado para o próximo tique (orçamento de tempo)' };
+    const recentes = await lembResumosRecentes(sb);
+    const ult = ultimo !== undefined ? String(ultimo || '') : String((recentes.slice().sort((a, b) => (a.sem < b.sem ? 1 : -1))[0] || {}).sem || '');
+    const jan = lembResumoJanela({ cfg, hoje, agora, ultimo: ult });
+    if (!jan) return { feito: false, motivo: 'fora da janela do resumo (último dia útil da semana, a partir da hora do time)' };
+    const { sem, ate } = jan;
+    const [pessoas, prefs] = await Promise.all([LEMB_DEPS.usuarios(), lembLePrefs(sb)]);
+    const marcadas = {};   // o que qualquer dia já gravou desta semana (a recuperação de segunda enxerga as marcas de sexta)
+    recentes.filter((r) => r.sem === sem).reverse().forEach((r) => Object.assign(marcadas, r.p));
+    const publico = discPublico(cfg, pessoas, hoje).filter((p) => !lembForaVigencia(cfg, p.a, hoje)
+      && lembPrefsLimpa(objeto(prefs)[p.a]).resumo.on !== false && marcavel(marcadas[p.a]));
+    if (dry) return { feito: true, dry: true, sem, alvos: publico.length, enviados: 0, falhas: 0, restam: 0, previa: LEMB_MSGS.resumo({ nome: 'Pessoa Exemplo' }, painel).teams };
+    if (!publico.length) return { feito: true, sem, alvos: 0, enviados: 0, falhas: 0, restam: 0, semMeta: 0 };
+    const canais = LEMB_DEPS.canais();
+    if (!canais.teams && !canais.push) return { feito: false, sem, semCanal: true, alvos: publico.length, enviados: 0, falhas: 0, restam: publico.length, motivo: 'nenhum canal configurado (TEAMS_DM_WEBHOOK_URL e VAPID) — ninguém foi marcado' };
+    const tempo = await LEMB_DEPS.tempo(sem, ate, { comentarios: true });
+    const wls = (tempo && Array.isArray(tempo.worklogs)) ? tempo.worklogs : [];
+    const porPessoa = {}; wls.forEach((w) => { if (w && w.a) (porPessoa[w.a] = porPessoa[w.a] || []).push(w); });
+    const anterior = (await lembUltimoResumo(sb, sem).catch(() => null)) || { p: {} };
+    const fila = []; let semMeta = 0;
+    publico.forEach((p) => {
+      const r = mtpResumoSemana({ a: p.a, worklogs: porPessoa[p.a] || [], projetos: (tempo && tempo.projetos) || {}, resumos: (tempo && tempo.resumos) || {}, cfg, seg: sem, ate });
+      if (r.metaSeg <= 0) { semMeta += 1; return; }
+      const ant = (anterior.p[p.a] || {}).nota;
+      fila.push({ p: { accountId: p.a, nome: p.nome, email: String(((pessoas || {})[p.a] || {}).email || '').toLowerCase() }, r, ant, msg: mtpResumoMsg(r, p.nome, painel, ant) });
+    });
+    let enviados = 0; let falhas = 0; let i = 0;
+    while (i < fila.length && Date.now() - t0 < LEMB_RESUMO_ORC_MS) {
+      const grupo = fila.slice(i, i + LEMB_RESUMO_LOTE); i += LEMB_RESUMO_LOTE;
+      const dados = {}; grupo.forEach((f) => { dados[f.p.accountId] = { h: Math.round(f.r.segundos / 360) / 10, nota: f.r.nota }; });
+      const ids = new Set(await lembReivindica(sb, hoje, 'resumo', grupo.map((f) => f.p.accountId), { sem, dados }));
+      const aceitos = grupo.filter((f) => ids.has(f.p.accountId));
+      if (!aceitos.length) continue;
+      const msgs = new Map(aceitos.map((f) => [f.p.accountId, f.msg]));
+      let rn;
+      try { rn = await LEMB_DEPS.notifica(aceitos.map((f) => ({ ...f.p })), (p) => msgs.get(p.accountId).teams, { tipo: 'lembretes', push: (p) => msgs.get(p.accountId).push, sb }); }
+      catch (e) { rn = { teams: { falhasIds: aceitos.map((f) => f.p.accountId) }, push: null }; }
+      const t = rn ? rn.teams : null; const falhou = new Set((t && t.falhasIds) || []);
+      const resultados = {};
+      aceitos.forEach((f) => { resultados[f.p.accountId] = (t === null || t === undefined) ? canais.push : (!falhou.has(f.p.accountId) && RE_EMAIL.test(f.p.email || '')); });
+      await lembConfirma(sb, hoje, 'resumo', resultados, { sem });
+      const ok = Object.values(resultados).filter(Boolean).length; enviados += ok; falhas += aceitos.length - ok;
+    }
+    await lembPoda(sb, hoje);
+    return { feito: true, sem, alvos: fila.length, enviados, falhas, restam: Math.max(0, fila.length - i), semMeta };
   } catch (e) {
     return { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) };
   }
