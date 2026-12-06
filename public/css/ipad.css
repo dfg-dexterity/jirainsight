@@ -590,6 +590,13 @@
   #ppa details>summary{min-height:var(--ipad-alvo);display:flex;align-items:center;box-sizing:border-box}
   .ptg-pre{min-height:var(--ipad-alvo)}
 }
+/* 🧹 Horas órfãs da grade (16k, modal #pto) e botão da 🗓 grade: alvos de dedo e campos de 16 px no iPad */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #pto :is(.btn,.rt-step){min-height:var(--ipad-alvo);min-width:var(--ipad-alvo);box-sizing:border-box}
+  #pto select{min-height:var(--ipad-alvo);font-size:16px;box-sizing:border-box}
+  #pto .pto-ciente{min-height:var(--ipad-alvo)}
+  .pto-btn,.pto-selo{min-height:var(--ipad-alvo)}
+}
 /* ---- fim: negocio ---- */
 
 /* ---- 🍎 grupo: config (Criar ticket, Onde crio, Meus tickets, Reclassificar, Reuniões) ---- */
@@ -614,6 +621,8 @@
   #conteudo .vw-reclass .ap-filtros>.campo:last-child>label,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child>label{display:none}
   #conteudo .vw-reclass .ap-filtros>.campo:last-child,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child{flex:0 0 auto}
   #conteudo .vw-reuvinc .ap-filtros>.campo:not(:last-child){flex-basis:120px}
+  #conteudo .vw-config :is(.lmb-card,.lmb-time) :is(.btn,select){min-height:44px;box-sizing:border-box}
+  #conteudo .vw-config .lmb-tog{min-height:44px;box-sizing:border-box}
 }
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){

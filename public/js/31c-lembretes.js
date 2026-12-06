@@ -1,0 +1,189 @@
+// Jira Insights · 31c · ⏰ LEMBRETES (R210, 2026-12-06, prefixo lmb) — a tela dos lembretes por pessoa.
+// O servidor (api/config.js ?lemb=1 + api/_lib/lembretes.js) guarda a preferência de cada pessoa na linha lemb_<accountId> de
+// jirainsight_config (nunca na cfg) e o que o TIME liga em cfg.lembretes = {plano:{ativo,hora}, resumo:{ativo,hora}, por, em}
+// (chave de papel: só gestor/admin muda; ausente = tudo desligado). Aqui: o cartão ⏰ Meus lembretes da ⚙️ Central (cada pessoa liga/desliga,
+// muda a hora do lembrete de planejar o dia e pede um exemplo) e o bloco ⏰ Lembretes do time do cartão do Teams (gestor/admin).
+// Regras: o LEITOR lmbCfgTela() nunca cria cfg.lembretes (criar {} no render marcaria a chave como mexida por esta sessão e ela venceria o
+// remoto na mescla); só o setter lembCfgSet(patch) cria, e faz UMA salvaCfg(). Estados do cartão: sem-id (nenhuma chamada) · carregando · erro · ok.
+// Lembrete novo = uma linha em LEMB_TIPOS (servidor) + a fase do cron; esta tela desenha o que vier em `tipos`.
+const LMB_ORDEM=['plano','resumo'];
+const LMB_FAIXA={ plano:[7*60,12*60], resumo:[14*60,18*60] };       // só a rede de segurança quando o servidor ainda não respondeu
+const LMB_PADRAO={ plano:'09:30', resumo:'16:30' };
+const LMB_DESC={ plano:'Aviso no Teams e notificação se você ainda não planejou o dia no 📆 Hoje.',
+  resumo:'Um resumo da sua semana do ⏳ Meu tempo: horas, onde foi o tempo e a qualidade dos registros.' };
+
+function lmbS(){ return estado.lembretes||(estado.lembretes={ cfg:null, carregou:false, carregando:false, erro:'', ocupado:'', msgs:{}, idk:'', seq:0 }); }
+function lmbHoras(k){
+  const s=lmbS(); const t=s.cfg&&s.cfg.tipos&&s.cfg.tipos[k];
+  if(t&&Array.isArray(t.horas)&&t.horas.length) return t.horas;
+  const f=LMB_FAIXA[k]||[0,0]; const out=[];
+  for(let m=f[0]; m<=f[1]; m+=30) out.push(String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'));
+  return out;
+}
+// LEITOR do que o time ligou (cfg.lembretes): normaliza e NUNCA cria a chave.
+function lembCfgTela(){ return lmbCfgTela(); }
+function lmbCfgTela(){
+  const L=(cfg&&cfg.lembretes&&typeof cfg.lembretes==='object'&&!Array.isArray(cfg.lembretes))?cfg.lembretes:{};
+  const out={ por:String(L.por||''), em:String(L.em||'') };
+  LMB_ORDEM.forEach(k=>{ const x=(L[k]&&typeof L[k]==='object')?L[k]:{}; out[k]={ ativo:x.ativo===true, hora:lmbHoras(k).includes(x.hora)?x.hora:LMB_PADRAO[k] }; });
+  return out;
+}
+function lmbPodeEditarTime(){ try{ return !!idApontar()&&(souAprovador()||temPapel('admin')); }catch(e){ return false; } }
+// SETTER: grava o que o gestor mudou em cfg.lembretes (patch = {plano:{ativo?,hora?}, resumo:{…}}), com por/em, histórico e UMA salvaCfg().
+function lembCfgSet(patch){
+  if(!lmbPodeEditarTime()){ toast('Só gestores ou admin do painel ligam os lembretes do time.','warn'); return false; }
+  const p=(patch&&typeof patch==='object')?patch:{}; const id=idApontar()||{};
+  const L=(cfg.lembretes&&typeof cfg.lembretes==='object'&&!Array.isArray(cfg.lembretes))?cfg.lembretes:{};
+  const nova=Object.assign({}, L); const mudou=[];
+  LMB_ORDEM.forEach(k=>{ if(!p[k]||typeof p[k]!=='object') return;
+    const x=(L[k]&&typeof L[k]==='object')?L[k]:{}; const a=Object.assign({ ativo:false, hora:LMB_PADRAO[k] }, x);
+    if(typeof p[k].ativo==='boolean'&&a.ativo!==p[k].ativo){ a.ativo=p[k].ativo; mudou.push(k+(a.ativo?' ligado':' desligado')); }
+    if(typeof p[k].hora==='string'&&lmbHoras(k).includes(p[k].hora)&&a.hora!==p[k].hora){ a.hora=p[k].hora; mudou.push(k+' às '+a.hora); }
+    nova[k]=a; });
+  if(!mudou.length) return false;
+  nova.por=String(id.nome||id.email||'').slice(0,80); nova.em=new Date().toISOString();
+  cfg.lembretes=nova;
+  logAcao({ acao:'lembretes-config', para:mudou.join(' · '), motivo:'Lembretes do time' }, false);
+  salvaCfg();
+  return true;
+}
+
+// ---------- leitura (uma vez por pessoa, só com identidade) ----------
+function lmbEstado(){
+  if(!idApontar()) return 'sem-id';
+  const s=lmbS(); if(!s.carregou||s.carregando) return 'carregando';
+  return s.cfg?'ok':'erro';
+}
+async function lmbCarrega(){
+  const s=lmbS(); const id=idApontar(); if(!id) return;
+  const k=id.email||''; const seq=++s.seq; s.idk=k; s.carregando=true; s.erro='';
+  try{
+    const r=await fetch('/api/config?lemb=1',{ headers:pshHeaders() });
+    const j=await r.json().catch(()=>({}));
+    if(seq!==s.seq) return;                                         // outra leitura (ou outra pessoa) já tomou o lugar
+    if(r.ok&&j&&j.ok) s.cfg=j; else { s.cfg=null; s.erro=(j&&j.erro)||('HTTP '+r.status); }
+  }catch(err){ if(seq!==s.seq) return; s.cfg=null; s.erro=String(err&&err.message||err); }
+  s.carregando=false; s.carregou=true; lmbRepinta();
+}
+// Seguro para chamar em todo render da ⚙️: não repete leitura em voo, relê se a pessoa trocou e nunca lê sem identidade.
+function lmbGarante(forca){
+  const s=lmbS(); const id=idApontar(); const k=id?(id.email||''):'';
+  if(forca||(s.idk!==k&&(s.carregou||s.carregando))){ s.seq++; s.carregou=false; s.carregando=false; s.cfg=null; s.erro=''; s.msgs={}; s.ocupado=''; s.idk=k; }
+  if(!id||s.carregou||s.carregando) return;
+  lmbCarrega();
+}
+
+// ---------- ações da pessoa ----------
+function lmbMsg(k, txt, tipo){ const s=lmbS(); if(txt) s.msgs[k]={ txt:String(txt), tipo:tipo||'' }; else delete s.msgs[k]; }
+async function lmbPref(k, patch){
+  const s=lmbS(); if(!s.cfg||!LMB_ORDEM.includes(k)) return false;
+  const antes=JSON.parse(JSON.stringify(s.cfg.prefs||{}));
+  const atual=Object.assign({ on:true, hora:'' }, antes[k]||{});
+  s.cfg.prefs=Object.assign({}, antes, { [k]:Object.assign(atual, patch) }); lmbMsg(k,''); lmbRepinta();
+  const seq=s.seq;
+  try{
+    const r=await fetch('/api/config?lemb=1',{ method:'POST', headers:pshHeaders(), body:JSON.stringify({ acao:'prefs', prefs:{ [k]:patch } }) });
+    const j=await r.json().catch(()=>({}));
+    if(!(r.ok&&j&&j.ok)) throw new Error((j&&j.erro)||('HTTP '+r.status));
+    if(seq===s.seq&&s.cfg) s.cfg.prefs=Object.assign({}, s.cfg.prefs, j.prefs||{});
+    lmbRepinta(); return true;
+  }catch(err){
+    if(seq===s.seq&&s.cfg){   // desfaz SÓ o que esta chamada mudou (um 2º clique que gravou — outro campo ou outro lembrete — não some da tela)
+      const cur=Object.assign({}, (s.cfg.prefs||{})[k]||{}); const ant=antes[k]||{};
+      Object.keys(patch||{}).forEach(f=>{ if(Object.prototype.hasOwnProperty.call(ant,f)) cur[f]=ant[f]; else delete cur[f]; });
+      s.cfg.prefs=Object.assign({}, s.cfg.prefs, { [k]:cur }); lmbMsg(k,'Não consegui salvar a preferência (voltei ao que estava): '+String(err&&err.message||err),'err'); lmbRepinta(); }
+    return false;
+  }
+}
+async function lmbTestar(k){
+  const s=lmbS(); if(s.ocupado||!s.cfg||!LMB_ORDEM.includes(k)) return false;
+  s.ocupado=k; lmbMsg(k,''); lmbRepinta(); const seq=s.seq;
+  try{
+    const r=await fetch('/api/config?lemb=1',{ method:'POST', headers:pshHeaders(), body:JSON.stringify({ acao:'testar', qual:k }) });
+    const j=await r.json().catch(()=>({}));
+    if(seq!==s.seq) return false;
+    if(r.ok&&j&&j.ok){
+      const partes=[]; if(j.teams) partes.push('Teams: '+(j.teams.enviados||0)); if(j.push) partes.push('notificação: '+(j.push.enviados||0));
+      lmbMsg(k,'🧪 Exemplo enviado'+(partes.length?' ('+partes.join(' · ')+')':'')+' — deve chegar em instantes.','ok'); return true;
+    }
+    if(r.status===429) lmbMsg(k,(j&&j.erro)||'Um teste por minuto — aguarde um instante.','warn');
+    else if(r.status===400) lmbMsg(k,'Este lembrete ainda não tem mensagem de exemplo'+(j&&j.erro&&!/mensagem de exemplo/i.test(j.erro)?' ('+j.erro+')':'')+'.','warn');
+    else lmbMsg(k,(j&&j.erro)||('Não consegui enviar o exemplo (HTTP '+r.status+').'),'err');
+    return false;
+  }catch(err){ if(seq===s.seq) lmbMsg(k,'Não deu para enviar o exemplo: '+String(err&&err.message||err),'err'); return false; }
+  finally{ if(seq===s.seq){ s.ocupado=''; lmbRepinta(); } }
+}
+
+// ---------- desenho ----------
+function lmbItemHTML(k, tp, prefs, tm){
+  const s=lmbS(); const p=Object.assign({ on:true, hora:'' }, prefs[k]||{}); const on=p.on!==false; const ocup=!!s.ocupado;
+  let hora='';
+  if(tp.horaPessoa){
+    const opts=(Array.isArray(tp.horas)?tp.horas:lmbHoras(k)).map(h=>`<option value="${escA(h)}" ${p.hora===h?'selected':''}>${esc(h)}</option>`).join('');
+    hora=`<div class="campo lmb-hora"><label for="lmb-hora-${escA(k)}">Hora do lembrete</label>
+      <select id="lmb-hora-${escA(k)}" data-lmb-hora="${escA(k)}" ${on?'':'disabled'}><option value="" ${p.hora?'':'selected'}>padrão do time (${esc(tm.hora)})</option>${opts}</select></div>`;
+  } else hora=`<div class="muted small lmb-fixo">Chega no último dia útil da semana, a partir das ${esc(tm.hora)} (hora do time).</div>`;
+  const aviso=tm.ativo?'':'<div class="aviso lmb-aviso" role="note">O gestor ainda não ligou este lembrete para o time.</div>';
+  const m=s.msgs[k]; const msg=m?`<div class="aviso lmb-msg ${m.tipo==='ok'?'ok':''}" role="status">${esc(m.txt)}</div>`:'';
+  return `<div class="lmb-item" data-lmb-tipo="${escA(k)}">
+    <label class="cfgc-tog lmb-tog"><input type="checkbox" data-lmb-on="${escA(k)}" ${on?'checked':''}> <span><strong>${esc(tp.rot||k)}</strong><br><span class="muted small">${esc(LMB_DESC[k]||'')}</span></span></label>
+    ${aviso}
+    <div class="lmb-linha">${hora}<button class="btn lmb-testar" data-lmb-testar="${escA(k)}" ${ocup?'disabled':''}>${s.ocupado===k?'⏳ Enviando…':'🧪 Enviar um exemplo'}</button></div>${msg}</div>`;
+}
+function lmbCorpoHTML(){
+  const st=lmbEstado(); const s=lmbS();
+  if(st==='sem-id') return `<div class="muted small">Os lembretes são por pessoa — o painel precisa saber quem você é. Identifique-se com o seu e-mail e o token do Jira (o mesmo do ⏱ Apontar).</div>
+    <div style="margin-top:10px"><button class="btn primario" data-ap-act="config-id">Identificar-se</button></div>`;
+  if(st==='carregando') return '<div class="muted small">Carregando os seus lembretes…</div>';
+  if(st==='erro') return `<div class="muted small">Não consegui consultar o servidor${s.erro?': '+esc(s.erro):''}.</div><div style="margin-top:10px"><button class="btn" data-lmb-retry>↻ Tentar de novo</button></div>`;
+  const j=s.cfg; const tm=lmbCfgTela(); const tipos=(j.tipos&&typeof j.tipos==='object')?j.tipos:{}; const prefs=(j.prefs&&typeof j.prefs==='object')?j.prefs:{};
+  const ks=LMB_ORDEM.filter(k=>tipos[k]);
+  const c=j.canais||{}; const semCanal=c.teams===false&&c.push===false;
+  const canais=semCanal?'<div class="aviso lmb-aviso" role="note">Nenhum canal configurado no servidor — os lembretes não têm como chegar até você (faltam o fluxo de mensagem direta do Teams e as chaves de notificação).</div>'
+    :`<div class="muted small">Chegam por ${c.teams===false?'':'mensagem direta no <strong>Teams</strong>'}${c.teams!==false&&c.push!==false?' e ':''}${c.push===false?'':'<strong>notificação</strong> do aparelho (ative em 🔔 Notificações)'}. Só título e uma linha — nunca valores em R$.</div>`;
+  return canais+ks.map(k=>lmbItemHTML(k,tipos[k],prefs,tm[k])).join('')+'<div class="muted small lmb-nota">O lembrete só sai em dia útil, fora de ausência e férias, e some sozinho depois que você planeja o dia.</div>';
+}
+function lmbCardHTML(){
+  return `<div class="card cfgc lmb-card" id="lmb-card"><h2>⏰ Meus lembretes <span>por mensagem no Teams e notificação</span></h2><div class="lmb-corpo" aria-live="polite">${lmbCorpoHTML()}</div></div>`;
+}
+function lmbTimeHTML(){
+  const L=lmbCfgTela(); const pode=lmbPodeEditarTime(); const dis=pode?'':'disabled';
+  const sel=(k)=>`<select id="cf-lemb-${k}-hora" ${(pode&&L[k].ativo)?'':'disabled'}>${lmbHoras(k).map(h=>`<option value="${escA(h)}" ${L[k].hora===h?'selected':''}>${esc(h)}</option>`).join('')}</select>`;
+  const por=L.por?`<div class="muted small lmb-por">Última mudança: <strong>${esc(L.por)}</strong>${/^\d{4}-\d{2}-\d{2}/.test(L.em)?' em '+esc(L.em.slice(8,10)+'/'+L.em.slice(5,7)+'/'+L.em.slice(0,4)):''}.</div>`:'';
+  return `<div class="cfgc-sec lmb-time" id="lmb-time"><h3>⏰ Lembretes do time</h3>
+    <div class="muted small">Mensagem direta no Teams e notificação para <strong>cada pessoa</strong> (não vai ao canal). Nascem <strong>desligados</strong>; cada pessoa pode mudar a própria hora ou desligar em ⚙️ Central › ⏰ Meus lembretes. Só dia útil, fora de ausência e férias.</div>
+    <label class="cfgc-tog lmb-tog"><input type="checkbox" id="cf-lemb-plano-ativo" ${L.plano.ativo?'checked':''} ${dis}> <span><strong>🌅 Lembrar quem ainda não planejou o dia</strong><br><span class="muted small">No 📆 Hoje, até 2h30 depois da hora escolhida.</span></span></label>
+    <div class="mt-form"><div class="campo" style="max-width:200px"><label for="cf-lemb-plano-hora">Hora padrão do time</label>${sel('plano')}</div></div>
+    <label class="cfgc-tog lmb-tog"><input type="checkbox" id="cf-lemb-resumo-ativo" ${L.resumo.ativo?'checked':''} ${dis}> <span><strong>⏳ Resumo semanal do Meu tempo</strong><br><span class="muted small">No último dia útil da semana: horas, onde foi o tempo e a qualidade dos registros.</span></span></label>
+    <div class="mt-form"><div class="campo" style="max-width:200px"><label for="cf-lemb-resumo-hora">A partir das</label>${sel('resumo')}</div></div>
+    ${pode?'':'<div class="muted small">Só gestores ou admin do painel ligam os lembretes do time — aqui você vê como está.</div>'}${por}</div>`;
+}
+// Repinta só o cartão da pessoa e o bloco do time; devolve o foco ao controle que estava ativo (a mudança acabou de acontecer nele).
+function lmbRepinta(){
+  try{
+    const f=document.activeElement; let sel='';
+    if(f&&f.getAttribute){ ['data-lmb-on','data-lmb-hora','data-lmb-testar'].forEach(a=>{ if(!sel&&f.hasAttribute(a)) sel=`[${a}="${f.getAttribute(a)}"]`; }); if(!sel&&f.id&&/^cf-lemb-/.test(f.id)) sel='#'+f.id; }
+    document.querySelectorAll('.lmb-corpo').forEach(n=>{ n.innerHTML=lmbCorpoHTML(); });
+    document.querySelectorAll('#lmb-time').forEach(n=>{ n.outerHTML=lmbTimeHTML(); });
+    if(sel){ const n=document.querySelector(sel); if(n&&!n.disabled&&n.focus) n.focus(); }
+  }catch(e){}
+}
+
+document.addEventListener('click', (e)=>{
+  const t=e.target.closest&&e.target.closest('[data-lmb-testar],[data-lmb-retry]'); if(!t) return;
+  if(t.hasAttribute('data-lmb-retry')) lmbGarante(true);
+  else lmbTestar(t.getAttribute('data-lmb-testar'));
+});
+document.addEventListener('change', (e)=>{
+  const t=e.target; if(!t||!t.getAttribute) return;
+  if(t.hasAttribute('data-lmb-on')){ lmbPref(t.getAttribute('data-lmb-on'), { on:!!t.checked }); return; }
+  if(t.hasAttribute('data-lmb-hora')){ lmbPref(t.getAttribute('data-lmb-hora'), { hora:String(t.value||'') }); return; }
+  const m=/^cf-lemb-(plano|resumo)-(ativo|hora)$/.exec(t.id||''); if(!m) return;
+  const k=m[1];
+  const ok=m[2]==='ativo'?lembCfgSet({ [k]:{ ativo:!!t.checked } }):lembCfgSet({ [k]:{ hora:String(t.value||'') } });
+  if(ok){
+    const L=lmbCfgTela(); const rot=k==='plano'?'🌅 Lembrete de planejar o dia':'⏳ Resumo semanal';
+    toast(m[2]==='ativo'?(L[k].ativo?`${rot}: LIGADO para o time — a partir das ${L[k].hora}.`:`${rot}: desligado.`):`${rot}: hora do time às ${L[k].hora}.`,'ok');
+  }
+  lmbRepinta();
+});

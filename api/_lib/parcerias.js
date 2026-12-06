@@ -18,6 +18,17 @@
 //   4 0 ≤ h ≤ 24; Σ da pessoa no dia (todos os projetos do contrato: gravado + lote) > 24 → recusa, > 12 → aviso
 //   7 ciclo de faturamento com ✔ apuração fechada (c.apur[ym][frente] existe e não é parcial) → só gestor/admin
 //   Permissão: célula de `p === accountId` do chamador sempre; de outra pessoa ou `rc:*` → gestor/admin/negócio.
+//
+// 🧹 ÓRFÃOS (R299, 2026-12-06) — horas lançadas que a grade já não enxerga (projeto removido do contrato, recurso removido da equipe ou
+// pessoa sem trecho no projeto). Quem pode (gestor/admin/negócio) as MOVE para outro projeto/pessoa alocados ou as APAGA:
+//   • a célula movida mantém h, o e obs; ganha por/em de quem moveu e `de:"<fid>|<pid>"` (de onde veio). Mover NUNCA soma sobre um dia que o
+//     destino já tem (essas ficam órfãs: ficam[].codigo = 'ocupado'); fora da vigência, Σ do dia > 24 e ciclo apurado (sem gestor/admin)
+//     também ficam. Pré-apuração (`pre`) não fecha o ciclo (parcApurFechada).
+//   • apagar guarda ANTES uma cópia na lixeira: linha `pcrx_<contratoId>` = { v:1, ops:[ { em, por, f, p, cel:{ "<f>|<p>|<dia>": célula } } ] }
+//     — as últimas 30 operações e ~2000 células (uma operação sozinha pode passar disso, até 6000; acima o apagar é recusado).
+//     Falhou a lixeira = nada é apagado (502). Sem tela de restaurar (R300).
+//   • a apuração `c.apur` (na cfg) NÃO muda quando as horas mudam: o resultado diz `apurados` e a tela manda reapurar.
+//   • `lancar`/parcValidaCels NÃO mudam: continuam recusando frente inexistente e pessoa sem trecho.
 import { pcPeriodo, pcYmSoma } from './rentab.js';
 
 export const PARC_DEPS = { fetch: (...a) => globalThis.fetch(...a) };
@@ -249,3 +260,187 @@ export async function parcMeus(ctx, cfg, accountId, de, ate) {
   return { cel, contratos: contratos.map((c) => c.id) };
 }
 export { addDias as parcAddDias };
+
+// ================================================================================================ 🧹 órfãos (R299)
+export const PARC_ORFAS_OPS = 30;
+export const PARC_ORFAS_CELS = 2000;
+export const PARC_ORFAS_MAX_OP = 6000;
+export const parcLixeiraId = (cid) => `pcrx_${cid}`;
+const arred2 = (n) => Math.round(n * 100) / 100;
+const celH = (v) => { const n = Number(v && typeof v === 'object' ? v.h : v); return Number.isFinite(n) ? n : 0; };
+const frentesDe = (c) => new Set((Array.isArray(c && c.frentes) ? c.frentes : []).filter((f) => f && f.id).map((f) => f.id));
+/** Por que a célula (projeto f, pessoa p) está órfã — 'frente' | 'pessoa' | 'aloc' — ou '' quando está sã. */
+function motivoOrfa(c, f, p, frentes) {
+  if (!frentes.has(f)) return 'frente';
+  const reco = parcRecDoPid(c, p);
+  if (!reco) return 'pessoa';
+  if (!regras(reco).some((r) => r.fr === f)) return 'aloc';
+  return '';
+}
+const partesChave = (k) => { const a = String(k).split('|'); return { f: a[0] || '', p: a[1] || '', d: a[2] || '' }; };
+
+/** Os grupos (projeto × pessoa) com horas órfãs. `cel` = mapa chave → célula de TODOS os meses (pura). */
+export function parcOrfas(c, cel) {
+  const frentes = frentesDe(c); const grupos = new Map();
+  Object.keys(cel && typeof cel === 'object' ? cel : {}).forEach((k) => {
+    const { f, p, d } = partesChave(k);
+    if (!f || !p || !dataOk(d)) return;
+    const motivo = motivoOrfa(c, f, p, frentes); if (!motivo) return;
+    const gk = `${f}|${p}`;
+    const g = grupos.get(gk) || { f, p, motivo, n: 0, h: 0, de: d, ate: d, meses: [], apurados: 0 };
+    g.n += 1; g.h += celH(cel[k]);
+    if (d < g.de) g.de = d;
+    if (d > g.ate) g.ate = d;
+    const ym = d.slice(0, 7); if (!g.meses.includes(ym)) g.meses.push(ym);
+    if (motivo !== 'frente' && parcApurFechada(c, f, d)) g.apurados += 1;
+    grupos.set(gk, g);
+  });
+  return [...grupos.values()].map((g) => ({ ...g, h: arred2(g.h), meses: g.meses.sort() })).sort((a, b) => (a.f + a.p).localeCompare(b.f + b.p));
+}
+
+/** Lê TODAS as linhas pcr_<cid>_AAAA-MM do contrato (≤ 240 meses). Só o id EXATO vale: o `_` do LIKE é curinga e um contrato pode ser prefixo de outro. */
+export async function parcLeTudo(ctx, cid) {
+  if (!parcIdValido(cid)) throw new Error('Contrato inválido.');
+  const r = await sb(ctx, `${TABELA}?id=like.${encodeURIComponent(`pcr_${cid}_*`)}&select=id,data,updated_at&limit=240`);
+  if (!r.ok) throw new Error(`Supabase ${r.status}`);
+  const rows = await r.json();
+  const re = new RegExp(`^pcr_${String(cid).replace(/[^A-Za-z0-9_-]/g, '\\$&')}_(\\d{4}-\\d{2})$`);
+  const linhas = {};
+  (Array.isArray(rows) ? rows : []).forEach((l) => { const m = l && re.exec(String(l.id || '')); if (m) linhas[m[1]] = { id: l.id, data: l.data, updated_at: l.updated_at }; });
+  return { linhas };
+}
+
+/**
+ * O que um mover/apagar faria AGORA (pura). op = { de:{f,p}, para?:{f,p} } (sem `para` = apagar). quem = { accountId, todos, apurado }.
+ * Devolve { vao:[chaves de origem], ficam:[{d,codigo,motivo}], h, apurados, n (as células do grupo de origem), erro? }.
+ * `hoje` fica reservado (mover não cria dia novo: não há regra de futuro).
+ */
+export function parcOrfasPlano(c, cel, op, quem, hoje) {
+  const vazio = (codigo, motivo) => ({ vao: [], ficam: [], h: 0, apurados: 0, n: 0, erro: { codigo, motivo } });
+  const q = quem || {}; void hoje;
+  if (!q.todos) return vazio('permissao', 'Só gestor, admin ou negócio movem ou apagam horas órfãs.');
+  const de = op && op.de; const para = op && op.para ? op.para : null;
+  if (!de || !de.f || !de.p) return vazio('invalida', 'Informe o projeto e a pessoa de origem.');
+  const mapa = cel && typeof cel === 'object' ? cel : {};
+  const orf = parcOrfas(c, mapa).find((o) => o.f === de.f && o.p === de.p);
+  if (!orf) return vazio('nao-orfa', 'Esses lançamentos já não estão órfãos — releia a lista.');
+  const frentes = frentesDe(c);
+  if (para) {
+    if (!para.f || !para.p || !frentes.has(para.f)) return vazio('destino', 'O projeto de destino não existe neste contrato.');
+    if (para.f === de.f && para.p === de.p) return vazio('igual', 'O destino é o mesmo da origem.');
+    const reco = parcRecDoPid(c, para.p);
+    if (!reco || !regras(reco).some((r) => r.fr === para.f)) return vazio('alocacao', 'A pessoa de destino não está alocada nesse projeto — aloque primeiro.');
+  }
+  const soma = new Map();
+  Object.keys(mapa).forEach((k) => { const x = partesChave(k); if (x.p && dataOk(x.d)) soma.set(`${x.p}|${x.d}`, (soma.get(`${x.p}|${x.d}`) || 0) + celH(mapa[k])); });
+  const vao = []; const ficam = []; let h = 0; let apurados = 0;
+  const origem = Object.keys(mapa).filter((k) => { const x = partesChave(k); return x.f === de.f && x.p === de.p && dataOk(x.d); }).sort();
+  const origemExiste = frentes.has(de.f);
+  for (const k of origem) {
+    const d = partesChave(k).d; const hh = celH(mapa[k]);
+    const fecOrig = origemExiste && parcApurFechada(c, de.f, d);
+    if (para) {
+      const kd = parcChave(para.f, para.p, d);
+      if (kd in mapa) { ficam.push({ d, codigo: 'ocupado', motivo: 'O destino já tem horas neste dia.' }); continue; }
+      if ((dataOk(c.inicio) && d < c.inicio) || (dataOk(c.fim) && d > c.fim)) { ficam.push({ d, codigo: 'vigencia', motivo: 'Fora da vigência do contrato.' }); continue; }
+      const base = (soma.get(`${para.p}|${d}`) || 0) - (para.p === de.p ? hh : 0);
+      if (arred2(base + hh) > 24) { ficam.push({ d, codigo: 'soma', motivo: 'A soma do dia da pessoa de destino passaria de 24 h.' }); continue; }
+      const fecDest = parcApurFechada(c, para.f, d);
+      if ((fecOrig || fecDest) && !q.apurado) { ficam.push({ d, codigo: 'apurado', motivo: 'Ciclo já apurado: só gestor ou admin.' }); continue; }
+      if (fecOrig || fecDest) apurados += 1;
+    } else {
+      if (fecOrig && !q.apurado) { ficam.push({ d, codigo: 'apurado', motivo: 'Ciclo já apurado: só gestor ou admin.' }); continue; }
+      if (fecOrig) apurados += 1;
+    }
+    vao.push(k); h += hh;
+  }
+  return { vao, ficam, h: arred2(h), apurados, n: orf.n };
+}
+
+/** Grava `data` na linha: INSERT quando não existe, senão PATCH condicional ao `updated_at` lido. CONFLITO quando outro gravou no meio. */
+async function gravaCondicional(ctx, id, atual, data) {
+  const agora = new Date(Math.max(Date.now(), emMs(atual && atual.updated_at) + 1)).toISOString();
+  if (atual) {
+    const filtro = atual.updated_at ? `&updated_at=eq.${encodeURIComponent(atual.updated_at)}` : '&updated_at=is.null';
+    const r = await sb(ctx, `${TABELA}?id=eq.${encodeURIComponent(id)}${filtro}`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ data, updated_at: agora }) });
+    if (!r.ok) throw new Error(`Supabase ${r.status}`);
+    const rows = await r.json();
+    return (Array.isArray(rows) && rows[0]) ? { updated_at: agora } : CONFLITO;
+  }
+  const r = await sb(ctx, `${TABELA}?on_conflict=id`, { method: 'POST', headers: { Prefer: 'return=representation,resolution=ignore-duplicates' }, body: JSON.stringify([{ id, data, updated_at: agora }]) });
+  if (!r.ok) throw new Error(`Supabase ${r.status}`);
+  const rows = await r.json();
+  return (Array.isArray(rows) && rows[0]) ? { updated_at: agora } : CONFLITO;
+}
+
+/** Acrescenta uma operação à lixeira do contrato (últimas 30 operações / 2000 células). Lança se não conseguir — quem chama NÃO apaga. */
+async function parcLixeiraGuarda(ctx, cid, op) {
+  const id = parcLixeiraId(cid);
+  for (let t = 0; t < 3; t += 1) {
+    const atual = await lerLinha(ctx, id);
+    const ops0 = atual && atual.data && Array.isArray(atual.data.ops) ? atual.data.ops.filter((x) => x && typeof x === 'object') : [];
+    const ops = [...ops0, op];
+    while (ops.length > PARC_ORFAS_OPS) ops.shift();
+    const tot = () => ops.reduce((s, x) => s + Object.keys(x.cel || {}).length, 0);
+    while (tot() > PARC_ORFAS_CELS && ops.length > 1) ops.shift();
+    const r = await gravaCondicional(ctx, id, atual, { v: 1, ops });
+    if (r !== CONFLITO) return;
+  }
+  throw new Error('Não consegui guardar a cópia na lixeira (conflito) — nada foi apagado.');
+}
+
+/**
+ * Mover/apagar (ou só a prévia, com op.dry). op = { acao:'mover'|'apagar', de:{f,p}, para?:{f,p}, n, dry? }; `n` = o nº de células do grupo que a pessoa viu
+ * (diferente = { ok:false, mudou:true } sem gravar). Não é atômico entre meses: repetir é seguro (o que já foi não é mais órfão).
+ * Devolve { ok, movidas|apagadas, h, ficam, apurados, meses } | { ok:false, naoAchou|erro:{codigo,motivo}|mudou|conflito }. Lança só quando o Supabase falha.
+ */
+export async function parcOrfasExecuta(ctx, cfg, cid, op, quem, hoje) {
+  const c = parcContratoDe(cfg, cid); if (!c) return { ok: false, naoAchou: true };
+  const apagar = !(op && op.acao === 'mover');
+  const o = { de: op && op.de, para: apagar ? null : (op && op.para) };
+  if (!(op && op.dry) && !(Number.isInteger(op && op.n) && op.n >= 0)) return { ok: false, erro: { codigo: 'invalida', motivo: 'Informe quantas células você viu (n).' } };   // sem `n` a conferência "mudou" seria pulada
+  const chaveN = apagar ? 'apagadas' : 'movidas';
+  const feito = { n: 0, h: 0, apurados: 0, meses: [] };
+  const salvas = new Set(); let plano = null;
+  const fim = () => ({ ok: true, [chaveN]: feito.n, h: arred2(feito.h), ficam: plano.ficam, apurados: feito.apurados, meses: feito.meses.sort() });
+  for (let tent = 0; tent < 3; tent += 1) {
+    const { linhas } = await parcLeTudo(ctx, cid);
+    const cel = {};
+    Object.keys(linhas).forEach((ym) => { const cl = linhas[ym].data && linhas[ym].data.cel; if (cl && typeof cl === 'object') Object.assign(cel, cl); });
+    plano = parcOrfasPlano(c, cel, o, quem, hoje);
+    if (plano.erro) { if (tent > 0 && plano.erro.codigo === 'nao-orfa') return fim(); return { ok: false, erro: plano.erro }; }   // depois de uma volta parcial, "já não é órfã" = terminou
+    if (tent === 0 && op && op.n != null && Number(op.n) !== plano.n) return { ok: false, mudou: true, n: plano.n };
+    if (op && op.dry) return { ok: true, dry: true, vao: plano.vao.length, h: plano.h, ficam: plano.ficam, apurados: plano.apurados, n: plano.n };
+    if (!plano.vao.length) return fim();
+    const porMes = {};
+    plano.vao.forEach((k) => { const ym = partesChave(k).d.slice(0, 7); (porMes[ym] = porMes[ym] || []).push(k); });
+    if (apagar) {
+      const novas = plano.vao.filter((k) => !salvas.has(k));
+      if (novas.length > PARC_ORFAS_MAX_OP) return { ok: false, erro: { codigo: 'grande', motivo: `São ${novas.length} células de uma vez — acima do limite de ${PARC_ORFAS_MAX_OP}. Fale com o suporte.` } };
+      if (novas.length) {
+        const copia = {}; novas.forEach((k) => { copia[k] = cel[k]; });
+        await parcLixeiraGuarda(ctx, cid, { em: new Date().toISOString(), por: String(quem.accountId || ''), f: o.de.f, p: o.de.p, cel: copia });
+        novas.forEach((k) => salvas.add(k));
+      }
+    }
+    let conflito = false;
+    for (const ym of Object.keys(porMes).sort()) {
+      const linha = linhas[ym];
+      const agora = new Date().toISOString();
+      const nova = { ...((linha.data && linha.data.cel) || {}) };
+      let hMes = 0; let apMes = 0;
+      porMes[ym].forEach((k) => {
+        const v = nova[k]; const d = partesChave(k).d; hMes += celH(v);
+        if ((frentesDe(c).has(o.de.f) && parcApurFechada(c, o.de.f, d)) || (o.para && parcApurFechada(c, o.para.f, d))) apMes += 1;
+        delete nova[k];
+        if (o.para) nova[parcChave(o.para.f, o.para.p, d)] = { h: celH(v), o: PARC_ORIGENS.includes(v && v.o) ? v.o : 'man', ...(v && v.obs ? { obs: String(v.obs).slice(0, 200) } : {}), por: String(quem.accountId || ''), em: agora, de: `${o.de.f}|${o.de.p}` };
+      });
+      const r = await gravaCondicional(ctx, linha.id, { updated_at: linha.updated_at }, { v: 1, cid, ym, cel: nova });
+      if (r === CONFLITO) { conflito = true; break; }
+      feito.n += porMes[ym].length; feito.h += hMes; feito.apurados += apMes; if (!feito.meses.includes(ym)) feito.meses.push(ym);
+    }
+    if (!conflito) return fim();
+  }
+  // Conflito 3× depois de outros meses já gravados: diz o que já foi feito (repetir continua seguro — o que foi não é mais órfão).
+  return { ok: false, conflito: true, ...(feito.n ? { parcial: { [chaveN]: feito.n, h: arred2(feito.h), meses: feito.meses.slice().sort() } } : {}) };
+}

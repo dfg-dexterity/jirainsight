@@ -87,30 +87,166 @@ function calcAlertas(){
 // --- Central de ação dos tickets atrasados (reprogramação rápida com rastreabilidade) ---
 // Os motivos padrão funcionam como CATEGORIA OBRIGATÓRIA da reprogramação (governança:
 // permite depois analisar a causa-raiz dos atrasos). O último item é texto livre.
-// ---- Auditoria: registra as ações feitas pelo painel (compartilhada via config; últimas 300) ----
-// ev: { acao, t (ticket), de, para, motivo, ok }  ·  salvar=false adia o salvaCfg (loops em lote)
+// ---- 🗒 Histórico de ações do painel (R296, 2026-12-06): uma linha por pessoa e dia no servidor, NUNCA na config ----
+// Antes cada logAcao empilhava em cfg.auditoria (as 300 últimas do time) e regravava a configuração inteira — e, sem `id`, a mescla de três vias
+// apagava as ações de quem gravou primeiro. Agora o evento vai para uma fila (memória + localStorage) e sobe em lotes para POST /api/config?acoes=1;
+// quem tem o histórico antigo em cfg.auditoria continua vendo-o em "Anteriores" (e no ranking), mas nada novo entra lá.
+// ev: { acao, t (ticket), de, para, motivo, ok }  ·  salvar=false adia o salvaCfg (loops em lote) — a guarda "nada mudou" do salvaCfgRemota (01)
+// faz o salvaCfg() sem outra mudança virar no-op, então as chamadas não precisam mudar.
+const ACOES_FILA_KEY='jirainsight_acoes_fila_v1', ACOES_FILA_MAX=200, ACOES_LOTE=50, ACOES_DEBOUNCE_MS=1500, ACOES_RETRY_MS=60000, ACOES_FILA_DIAS=7;
+let _acoesFila=null, _acoesEmVoo=false, _acoesT=null, _acoesRetryT=null;
+function acoesNovoId(){ let s=''; try{ const b=new Uint8Array(9); crypto.getRandomValues(b); s=Array.from(b,x=>(x%36).toString(36)).join(''); }catch(e){}
+  while(s.length<12) s+=Math.floor(Math.random()*36).toString(36); return s.slice(0,12); }
+// Cada evento guarda `a` = accountId de QUEM FEZ a ação (o servidor carimba quem ENVIA, então o envio só leva o que é da identidade atual);
+// sem `a` (ação sem identidade, ou fila antiga) o evento não tem como ser atribuído e não entra. Mais de 7 dias o servidor regravaria a hora: sai.
+function acoesEu(){ try{ const id=idApontar(); return (id&&id.accountId)?String(id.accountId):''; }catch(e){ return ''; } }
+function acoesValido(e){ if(!(e&&typeof e==='object'&&e.i&&e.acao&&e.a)) return false; const t=Date.parse(e.q); return Number.isFinite(t) && Date.now()-t<=ACOES_FILA_DIAS*86400000; }
+function acoesFilaDoDisco(){ try{ const r=JSON.parse(localStorage.getItem(ACOES_FILA_KEY)||'[]'); return Array.isArray(r)?r.filter(acoesValido):[]; }catch(e){ return []; } }
+function acoesFilaLe(){
+  if(_acoesFila) return _acoesFila;
+  _acoesFila=acoesFilaDoDisco();
+  return _acoesFila;
+}
+// Grava a fila no localStorage SEM apagar o que outra aba gravou: relê o disco e une por `i` (menos os `i` que esta aba viu confirmados pelo servidor), teto 200.
+function acoesFilaSalva(confirmados){
+  try{
+    const conf=confirmados||new Set(); const mem=(_acoesFila||[]).filter(acoesValido); const ids=new Set(mem.map(x=>x.i));
+    const extra=acoesFilaDoDisco().filter(x=>!ids.has(x.i) && !conf.has(x.i));
+    let u=mem.concat(extra).sort((x,y)=>String(x.q).localeCompare(String(y.q)));
+    if(u.length>ACOES_FILA_MAX) u=u.slice(u.length-ACOES_FILA_MAX);
+    _acoesFila=u;
+    localStorage.setItem(ACOES_FILA_KEY, JSON.stringify(u));
+  }catch(e){}
+}
+function acoesPendentes(){ const eu=acoesEu(); return eu?acoesFilaLe().filter(e=>e.a===eu):[]; }   // só os MEUS: o ranking e o modal não mostram o de outra pessoa
 function logAcao(ev, salvar){ try{
-  const id=idApontar()||{};
-  cfg.auditoria=Array.isArray(cfg.auditoria)?cfg.auditoria:[];
-  cfg.auditoria.unshift(Object.assign({ q:new Date().toISOString(), u:id.nome||id.email||'—' }, ev));
-  if(cfg.auditoria.length>300) cfg.auditoria.length=300;
+  const e=ev||{}; const txt=(v,n)=>(v==null||v===''?undefined:String(v).slice(0,n));
+  const x={ i:acoesNovoId(), q:new Date().toISOString(), a:acoesEu(), acao:String(e.acao||'').toLowerCase().slice(0,40), ok:e.ok!==false };
+  const t=txt(e.t,30), de=txt(e.de,120), para=txt(e.para,120), motivo=txt(e.motivo,200);
+  if(t) x.t=t; if(de) x.de=de; if(para) x.para=para; if(motivo) x.motivo=motivo;
+  if(x.acao && x.a){ const f=acoesFilaLe(); f.push(x); acoesFilaSalva(); acoesAgenda(); acoesModalAtualiza(); }
   if(salvar!==false) salvaCfg();
 }catch(e){} }
-function abreLogAcoes(){
-  const lst=(Array.isArray(cfg.auditoria)?cfg.auditoria:[]).slice(0,120);
-  const fmtQ=(iso)=>{ try{ return new Date(iso).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}); }catch(e){ return iso; } };
-  const rows=lst.map(e=>`<tr>
-    <td style="white-space:nowrap">${esc(fmtQ(e.q))}</td><td>${esc(e.u||'—')}</td>
-    <td>${e.t?`<a href="${jiraBase()}/browse/${encodeURIComponent(e.t)}" target="_blank" rel="noopener">${esc(e.t)}</a>`:'—'}</td>
+function acoesAgenda(){ clearTimeout(_acoesT); _acoesT=setTimeout(()=>{ _acoesT=null; acoesEnvia(); }, ACOES_DEBOUNCE_MS); }
+// Envia os MEUS eventos em lotes de 50 (o `a` não vai no corpo: o servidor ignora quem o corpo diz ser). Sem identidade a fila espera; falha (rede, 401, 5xx)
+// deixa tudo na fila e tenta de novo em 60 s (um timer só, sem laço). Evento de outra pessoa fica na fila até ela voltar.
+async function acoesEnvia(keepalive){
+  if(_acoesEmVoo) return;
+  const eu=acoesEu(); if(!eu) return;
+  _acoesFila=acoesFilaLe().filter(acoesValido);
+  const meus=_acoesFila.filter(e=>e.a===eu); if(!meus.length) return;
+  _acoesEmVoo=true; clearTimeout(_acoesT); _acoesT=null;
+  const lote=meus.slice(0,ACOES_LOTE); let ok=false;
+  try{
+    const evs=lote.map(x=>{ const y=Object.assign({}, x); delete y.a; return y; });
+    const r=await fetch('/api/config?acoes=1',{ method:'POST', headers:mpHeaders(), body:JSON.stringify({ evs }), keepalive:!!keepalive });
+    const j=await r.json().catch(()=>null);
+    ok=!!(r.ok && j && j.ok===true);
+  }catch(e){ ok=false; }
+  _acoesEmVoo=false;
+  if(ok){
+    const vai=new Set(lote.map(x=>x.i)); _acoesFila=acoesFilaLe().filter(x=>!vai.has(x.i)); acoesFilaSalva(vai);
+    try{ rkAcoesZera(); }catch(e){}
+    acoesModalAtualiza();
+    if(acoesPendentes().length) acoesAgenda();
+  } else {
+    clearTimeout(_acoesRetryT); _acoesRetryT=setTimeout(()=>{ _acoesRetryT=null; acoesEnvia(); }, ACOES_RETRY_MS);
+  }
+}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='hidden') acoesEnvia(true); });
+window.addEventListener('pagehide',()=>{ acoesEnvia(true); });
+if(acoesFilaLe().length) setTimeout(()=>{ acoesEnvia(); }, 4000);   // F5 com fila: tenta enviar logo que a página carrega
+
+// ---- 🗒 Modal do histórico: lê do servidor (7/30/90 dias), mostra o que ainda está na fila e o formato antigo em "Anteriores" ----
+let _la=null;   // {per, pessoa, acao, busca, seq, estado:'sem-id'|'carregando'|'erro'|'ok', ev, truncado}
+function laAberto(){ const m=document.getElementById('modal'); return !!(_la && m && !m.hidden && m.querySelector('.la-modal')); }
+const laFmtQ=(iso)=>{ try{ return new Date(iso).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}); }catch(e){ return iso; } };
+function laLinhas(){   // servidor + pendentes que ainda não voltaram (casa por `i`)
+  const L=_la; if(!L) return [];
+  const id=idApontar()||{}; const de=voltaDias(hojeSP(),L.per-1);
+  const vistos=new Set((L.ev||[]).map(e=>e.i));
+  const pend=acoesPendentes().filter(e=>!vistos.has(e.i) && String(e.q).slice(0,10)>=de).map(e=>Object.assign({}, e, { nome:id.nome||id.email||'você', a:id.accountId||'', _pend:true }));
+  return pend.concat(L.ev||[]).sort((x,y)=>String(y.q).localeCompare(String(x.q)));
+}
+function laFiltra(lst){
+  const L=_la; const b=String(L.busca||'').trim().toLowerCase();
+  return lst.filter(e=>(!L.pessoa||(e.a||e.nome)===L.pessoa) && (!L.acao||e.acao===L.acao) && (!b||String(e.t||'').toLowerCase().includes(b)));
+}
+function laLinhaHTML(e){
+  return `<tr><td style="white-space:nowrap">${esc(laFmtQ(e.q))}</td><td>${esc(e.nome||e.u||'—')}</td>
+    <td>${e.t?`<a href="${escA(jiraBase()+'/browse/'+encodeURIComponent(e.t))}" target="_blank" rel="noopener">${esc(e.t)}</a>`:'—'}</td>
     <td><span class="badge">${esc(e.acao||'—')}</span></td>
     <td class="muted small">${e.de||e.para?`${esc(e.de||'—')} → ${esc(e.para||'—')}`:'—'}</td>
     <td class="muted small">${esc(e.motivo||'—')}</td>
-    <td>${e.ok===false?'<span class="aloc-badge crit">falhou</span>':'<span class="aloc-badge saud">ok</span>'}</td></tr>`).join('');
-  abreModal(`<h2>🗒 Histórico de ações</h2>
-    <div class="muted small">As ações feitas pelo painel (reprogramar, atribuir, status, comentar, excluir, vincular, apontar, tratado) — compartilhado com o time, últimas 300.</div>
-    ${lst.length?`<div class="ts-wrap" style="max-height:420px;overflow:auto;margin-top:10px"><table class="rc-tab"><thead><tr><th>Quando</th><th>Quem</th><th>Ticket</th><th>Ação</th><th>De → Para</th><th>Motivo</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
-      :'<div class="estado">Nenhuma ação registrada ainda.</div>'}`);
+    <td>${e._pend?'<span class="aloc-badge atenc" data-la-pend>enviando…</span>':e.ok===false?'<span class="aloc-badge crit">falhou</span>':'<span class="aloc-badge saud">ok</span>'}</td></tr>`;
 }
+function laTabela(lst){ return `<div class="ts-wrap" style="max-height:420px;overflow:auto;margin-top:10px"><table class="rc-tab"><thead><tr><th>Quando</th><th>Quem</th><th>Ticket</th><th>Ação</th><th>De → Para</th><th>Motivo</th><th></th></tr></thead><tbody>${lst.map(laLinhaHTML).join('')}</tbody></table></div>`; }
+function laPintaCorpo(){
+  const c=document.getElementById('la-corpo'); if(!c||!laAberto()) return;
+  const L=_la; let h='';
+  if(L.estado==='sem-id') h=`<div class="estado">Identifique-se para ler o histórico do time (e-mail + token do Jira, ou entrar com a Microsoft). <button class="btn" data-la-id>Identificar-se</button></div>`+(acoesPendentes().length?laTabela(laLinhas()):'');
+  else if(L.estado==='carregando') h='<div class="estado" data-la-carregando>Carregando o histórico…</div>';
+  else if(L.estado==='erro') h=`<div class="erro"><strong>Não consegui ler o histórico.</strong> ${esc(L.erro||'')} <button class="btn" data-la-retry>Tentar de novo</button></div>`+(acoesPendentes().length?laTabela(laLinhas()):'');
+  else { const lst=laFiltra(laLinhas());
+    h=(L.truncado?'<div class="muted small">⚠ Há mais ações no período do que a tela mostra — filtre por pessoa, ação ou ticket, ou diminua o período.</div>':'')
+      +(lst.length?laTabela(lst):'<div class="estado">Nenhuma ação registrada neste filtro.</div>'); }
+  c.innerHTML=h;
+}
+function laPintaFiltros(){
+  const L=_la; if(!L||!laAberto()) return;
+  const pessoas=new Map(), acoes=new Set();
+  laLinhas().forEach(e=>{ pessoas.set(e.a||e.nome, e.nome||e.u||'—'); if(e.acao) acoes.add(e.acao); });
+  const sp=document.getElementById('la-pessoa'), sa=document.getElementById('la-acao');
+  if(sp) sp.innerHTML='<option value="">Todas as pessoas</option>'+[...pessoas].sort((x,y)=>String(x[1]).localeCompare(String(y[1]),'pt')).map(([k,n])=>`<option value="${escA(k)}"${k===L.pessoa?' selected':''}>${esc(n)}</option>`).join('');
+  if(sa) sa.innerHTML='<option value="">Todas as ações</option>'+[...acoes].sort().map(k=>`<option value="${escA(k)}"${k===L.acao?' selected':''}>${esc(k)}</option>`).join('');
+  document.querySelectorAll('#modal [data-la-per]').forEach(b=>b.classList.toggle('primario', Number(b.getAttribute('data-la-per'))===L.per));
+}
+function acoesModalAtualiza(){ try{ if(laAberto()&&_la.estado==='ok'){ laPintaFiltros(); laPintaCorpo(); } }catch(e){} }
+async function laCarrega(){
+  const L=_la; if(!L) return; const seq=++L.seq;
+  if(!idApontar()){ L.estado='sem-id'; L.ev=[]; laPintaFiltros(); laPintaCorpo(); return; }
+  L.estado='carregando'; laPintaCorpo();
+  const ate=hojeSP(), de=voltaDias(ate,L.per-1);
+  try{
+    const r=await fetch(`/api/config?acoes=1&de=${de}&ate=${ate}`,{ headers:mpHeaders() });
+    const j=await r.json().catch(()=>null);
+    if(_la!==L||seq!==L.seq||!laAberto()) return;   // modal fechado/outro período pedido: descarta
+    if(!r.ok||!j||j.ok!==true){ L.estado='erro'; L.erro=(j&&j.erro)?humanizaErro(j.erro):('Resposta '+r.status+'.'); }
+    else { L.estado='ok'; L.ev=Array.isArray(j.ev)?j.ev:[]; L.truncado=!!j.truncado; }
+  }catch(e){ if(_la!==L||seq!==L.seq||!laAberto()) return; L.estado='erro'; L.erro='Sem conexão com o servidor.'; }
+  laPintaFiltros(); laPintaCorpo();
+}
+function abreLogAcoes(){
+  _la={ per:7, pessoa:'', acao:'', busca:'', seq:0, estado:'carregando', ev:[], truncado:false, erro:'' };
+  const leg=(Array.isArray(cfg.auditoria)?cfg.auditoria:[]);
+  abreModal(`<div class="la-modal"><h2>🗒 Histórico de ações</h2>
+    <div class="muted small">As ações feitas pelo painel (reprogramar, atribuir, status, comentar, excluir, vincular, apontar, tratado) — guardadas por 180 dias, em linhas próprias (não regravam a configuração).</div>
+    <div class="la-ctl">
+      <span class="la-per"><button class="btn primario" data-la-per="7">7 dias</button><button class="btn" data-la-per="30">30 dias</button><button class="btn" data-la-per="90">90 dias</button></span>
+      <select id="la-pessoa" aria-label="Pessoa"><option value="">Todas as pessoas</option></select>
+      <select id="la-acao" aria-label="Ação"><option value="">Todas as ações</option></select>
+      <input id="la-busca" type="search" placeholder="Ticket (ex.: ACME-1)" aria-label="Buscar por ticket" autocomplete="off">
+      <button class="btn" data-la-recarrega title="Ler de novo">↻</button>
+    </div>
+    <div id="la-corpo"></div>
+    ${leg.length?`<details id="la-legado" class="la-legado"><summary>Anteriores a 06/12/2026 (formato antigo) — ${leg.length}</summary>${laTabela(leg.map(e=>Object.assign({}, e, { nome:e.u })))}</details>`:''}
+  </div>`);
+  laCarrega();
+}
+(function(){
+  const m=document.getElementById('modal'); if(!m) return;
+  m.addEventListener('click',(e)=>{
+    if(!laAberto()) return;
+    const per=e.target.closest('[data-la-per]');
+    if(per){ _la.per=Number(per.getAttribute('data-la-per'))||7; _la.pessoa=''; _la.acao=''; laCarrega(); return; }
+    if(e.target.closest('[data-la-recarrega],[data-la-retry]')){ laCarrega(); return; }
+    if(e.target.closest('[data-la-id]')){ abreIdentidade('ler o histórico de ações do time',{ leitura:true, depois:()=>{ try{ abreLogAcoes(); }catch(x){} } }); return; }
+  });
+  m.addEventListener('input',(e)=>{ if(laAberto()&&e.target.id==='la-busca'){ _la.busca=e.target.value; laPintaCorpo(); } });
+  m.addEventListener('change',(e)=>{ if(!laAberto()) return;
+    if(e.target.id==='la-pessoa'){ _la.pessoa=e.target.value; laPintaCorpo(); }
+    else if(e.target.id==='la-acao'){ _la.acao=e.target.value; laPintaCorpo(); } });
+})();
 const ALX_MOTIVOS=[
   ['repri','Repriorização operacional','Data reprogramada devido à repriorização operacional da fila de atendimento.'],
   ['valid','Dependência de validação','Data reprogramada porque a execução depende de validação ou retorno de terceiro.'],

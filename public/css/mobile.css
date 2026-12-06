@@ -1772,7 +1772,35 @@
   #ppa .ppa-acoes .btn{flex:1 1 100%}
   #ppa .ppa-regra-l input{flex:1 1 100%}
 }
+/* 🧹 Horas órfãs da grade (16k, modal #pto): a tabela vira cartão por grupo, alvos de 44 px, campos de 16 px, sem rolagem lateral */
+@media (max-width:560px){
+  #pto{max-width:100%;min-width:0;overflow-x:hidden}
+  #pto .scroll-x{overflow-x:visible}
+  #pto table.pto-tab,#pto table.pto-tab tbody,#pto table.pto-tab tr,#pto table.pto-tab td{display:block;width:100%;min-width:0;box-sizing:border-box}
+  #pto table.pto-tab thead{display:none}
+  #pto table.pto-tab tr.pto-l{border:1px solid var(--linha);border-radius:8px;padding:8px 10px;margin:0 0 8px;background:var(--cartao)}
+  #pto table.pto-tab tr.pto-form{margin:-4px 0 10px}
+  #pto table.pto-tab td{padding:3px 0;border:0;text-align:left;min-width:0}
+  #pto table.pto-tab td.num{text-align:left}
+  #pto table.pto-tab td[data-l]::before{content:attr(data-l);display:block;font-size:11px;letter-spacing:.3px;text-transform:uppercase;color:var(--muted)}
+  #pto table.pto-tab .pto-ac{display:flex;flex-wrap:wrap;gap:8px;padding-top:6px;text-align:left;white-space:normal}
+  #pto :is(.btn,.rt-step){min-height:44px;min-width:44px;box-sizing:border-box}
+  #pto select{min-height:44px;font-size:16px;box-sizing:border-box;max-width:100%;width:100%}
+  #pto .pto-sel label{flex:1 1 100%}
+  #pto .pto-acoes .btn{flex:1 1 100%}
+  #pto .pto-ciente{min-height:44px}
+  #pto .pto-ciente input{width:24px;height:24px}
+}
 /* ---- fim: negocio ---- */
+
+/* ---- 🗒 Histórico de ações (R296): o modal é compartilhado, então fica fora dos blocos por tela ---- */
+@media (max-width:600px){
+  .la-modal .la-ctl{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .la-modal .la-ctl .la-per{grid-column:1/-1}
+  .la-modal .la-ctl select,.la-modal .la-ctl input,.la-modal .la-ctl .btn{min-height:44px;font-size:16px}
+  .la-modal .la-ctl input{grid-column:1/-1}
+  .la-modal .ts-wrap{max-height:55vh!important}
+}
 
 /* ---- 📱 grupo: config (Admin, Central de configurações, Criar ticket, Onde crio, Reclassificar, Reuniões) ---- */
 /* Cada tela marca a raiz com .vw-<tela> (classe sem estilo no computador): .ad-top, .ams-dgrid,
@@ -1971,6 +1999,12 @@
   #modal .rv-form .campo[style*="align-items"]{align-items:flex-start!important}
   #modal .rv-form .campo[style*="align-items"]>label{display:block!important;line-height:1.5}
   #modal .rv-form .campo[style*="align-items"]>label input{vertical-align:-3px;margin:0 6px 0 0}
+  /* ⏰ Lembretes (31c): hora e botão de exemplo ocupam a linha toda, campos de 16 px (o iOS não dá zoom) */
+  #conteudo .vw-config :is(.lmb-card,.lmb-time) select{width:100%;font-size:16px;min-height:44px}
+  .vw-config .lmb-linha{flex-direction:column;align-items:stretch}
+  .vw-config .lmb-hora{width:100%}
+  .vw-config .lmb-linha .btn{width:100%}
+  .vw-config .lmb-time .mt-form .campo{max-width:none!important;width:100%}
 }
 @media (pointer:coarse){
   /* campos e botões das telas deste grupo com altura de dedo; caixas de marcar maiores */

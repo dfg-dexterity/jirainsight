@@ -1805,6 +1805,17 @@
   .modal input[type=password],.lg-box input[type=password],.lg-box input[type=text]{font-family:var(--corpo);padding:7px 10px;border:1px solid var(--linha);border-radius:8px;background:var(--cartao);color:var(--grafite)}
   .lg-acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px} .lg-ov-nota{margin-top:10px}
   .cfgc-sec select#cf-plan-gate{max-width:100%}
+  /* ⏰ Lembretes (31c): cartão da pessoa na ⚙️ Central e bloco do time no cartão do Teams */
+  .lmb-item{border-top:1px solid var(--linha2);padding:8px 0 10px;margin-top:8px}
+  .lmb-item:first-of-type{border-top:none;margin-top:4px}
+  .lmb-tog{align-items:flex-start;min-height:44px;box-sizing:border-box}
+  .lmb-linha{display:flex;gap:10px 14px;align-items:flex-end;flex-wrap:wrap;margin-top:6px}
+  .lmb-hora{display:flex;flex-direction:column;gap:2px;min-width:0}
+  .lmb-hora label{font-size:12px;color:var(--muted)}
+  .lmb-card select,.lmb-time select{min-height:44px;box-sizing:border-box;max-width:100%}
+  .lmb-card .btn,.lmb-time .btn{min-height:44px;box-sizing:border-box}
+  .lmb-aviso,.lmb-msg{margin:8px 0 0}
+  .lmb-nota,.lmb-por{margin-top:8px}
   .cfgc code{font-size:11.5px;background:var(--cartao2);border:1px solid var(--linha2);border-radius:5px;padding:0 4px}
   .arv-def{margin:8px 0 0 4px;font-size:13px}
   /* Qualidade dos tickets (IA) */
@@ -2384,6 +2395,25 @@
   .ppa-nf{margin-top:10px}
   .ppa-dif{color:var(--amarelo)}
   .ppa-acoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  /* 🧹 Horas órfãs da 🗓 grade do parceiro (16k, modal #pto) */
+  .pto{min-width:0;max-width:980px}
+  .pto h3{margin:0 0 4px}
+  .pto-tab{width:100%;border-collapse:collapse;margin-top:8px}
+  .pto-tab th{text-align:left;font-size:12px;color:var(--muted);padding:5px 8px;border-bottom:1px solid var(--linha)}
+  .pto-tab td{vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--linha)}
+  .pto-tab .num{text-align:right;white-space:nowrap}
+  .pto-tab .pto-ac{white-space:nowrap;text-align:right}
+  .pto-foco td{background:color-mix(in srgb,var(--amarelo) 14%,var(--cartao))}
+  .pto-form>td{background:var(--cartao2);padding:10px 12px}
+  .pto-sel{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+  .pto-sel select{font-size:13px;padding:5px 8px;border:1px solid var(--linha);border-radius:6px;background:var(--cartao);color:var(--grafite);max-width:100%}
+  .pto-previa{margin:6px 0;font-size:13.5px;line-height:1.5}
+  .pto-apur{margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid var(--amarelo);font-size:13px;line-height:1.5}
+  .pto-ok{margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid var(--musgo);font-size:13.5px;line-height:1.5}
+  .pto-vazio{margin:12px 0;padding:12px;border-radius:8px;background:var(--cartao2)}
+  .pto-ciente{display:flex;align-items:center;gap:8px;margin:8px 0}
+  .pto-acoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+  .pto-selo{border:0;cursor:pointer;font:inherit;font-size:11px;line-height:1.4}
   tr.pc-sem-apur td:first-child{box-shadow:inset 3px 0 0 var(--err)}
   .pc-eq-tab select.pc-sem-fr{border-color:var(--err)}
   .pc-fat-tab tr.pc-fr-sub td{background:var(--cartao2);font-size:12.5px}
@@ -4156,3 +4186,9 @@
   .ptg-lf{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-top:8px}
   .ptg-lista{display:none}
   .ptg-cad{cursor:help}
+/* ---- 🗒 Histórico de ações (R296) ---- */
+.la-ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+.la-ctl .la-per{display:inline-flex;gap:4px}
+.la-ctl select,.la-ctl input{min-width:0;max-width:100%}
+.la-legado{margin-top:14px}
+.la-legado>summary{cursor:pointer;color:var(--muted)}
