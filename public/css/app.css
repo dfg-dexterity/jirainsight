@@ -2384,6 +2384,25 @@
   .ppa-nf{margin-top:10px}
   .ppa-dif{color:var(--amarelo)}
   .ppa-acoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+  /* 🧹 Horas órfãs da 🗓 grade do parceiro (16k, modal #pto) */
+  .pto{min-width:0;max-width:980px}
+  .pto h3{margin:0 0 4px}
+  .pto-tab{width:100%;border-collapse:collapse;margin-top:8px}
+  .pto-tab th{text-align:left;font-size:12px;color:var(--muted);padding:5px 8px;border-bottom:1px solid var(--linha)}
+  .pto-tab td{vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--linha)}
+  .pto-tab .num{text-align:right;white-space:nowrap}
+  .pto-tab .pto-ac{white-space:nowrap;text-align:right}
+  .pto-foco td{background:color-mix(in srgb,var(--amarelo) 14%,var(--cartao))}
+  .pto-form>td{background:var(--cartao2);padding:10px 12px}
+  .pto-sel{display:flex;gap:12px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+  .pto-sel select{font-size:13px;padding:5px 8px;border:1px solid var(--linha);border-radius:6px;background:var(--cartao);color:var(--grafite);max-width:100%}
+  .pto-previa{margin:6px 0;font-size:13.5px;line-height:1.5}
+  .pto-apur{margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid var(--amarelo);font-size:13px;line-height:1.5}
+  .pto-ok{margin:8px 0;padding:8px 10px;border-radius:8px;border:1px solid var(--musgo);font-size:13.5px;line-height:1.5}
+  .pto-vazio{margin:12px 0;padding:12px;border-radius:8px;background:var(--cartao2)}
+  .pto-ciente{display:flex;align-items:center;gap:8px;margin:8px 0}
+  .pto-acoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:10px}
+  .pto-selo{border:0;cursor:pointer;font:inherit;font-size:11px;line-height:1.4}
   tr.pc-sem-apur td:first-child{box-shadow:inset 3px 0 0 var(--err)}
   .pc-eq-tab select.pc-sem-fr{border-color:var(--err)}
   .pc-fat-tab tr.pc-fr-sub td{background:var(--cartao2);font-size:12.5px}

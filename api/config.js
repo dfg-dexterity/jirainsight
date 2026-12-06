@@ -97,7 +97,7 @@ import {
 import { ajudaLeIndice, ajudaLeProc, ajudaLeBusca, ajudaRecorteIndice, ajudaSincroniza, RE_ARQ_AJUDA } from './_lib/ajuda.js';
 import { leFotos, papeisDe, recorteParaPapel, segundaDe, dataValida, meusProjetos } from './_lib/semanal.js';
 import { identidade, loginEntra, entraLimiteExcedido } from './_lib/sessao.js';
-import { parcGrava, parcLe, parcMeus, parcPapel, parcContratoDe, parcIdValido, parcDataValida, parcDiasEntre, PARC_MAX_CELS, PARC_MAX_DIAS } from './_lib/parcerias.js';
+import { parcGrava, parcLe, parcLeTudo, parcOrfas, parcOrfasExecuta, parcMeus, parcPapel, parcContratoDe, parcIdValido, parcDataValida, parcDiasEntre, PARC_MAX_CELS, PARC_MAX_DIAS } from './_lib/parcerias.js';
 import { entraCfg } from './_lib/entra.js';
 import { acoesAtende } from './_lib/acoes.js';
 import { lembAtende } from './_lib/lembretes.js';
@@ -1927,6 +1927,34 @@ async function parcRota(req, res, base, headers) {
         return json(res, 403, { ok: false, erro: negadas[0].motivo, cel: {}, recusadas: r.recusadas, avisos: r.avisos });
       }
       return json(res, 200, { ok: true, cel: r.cel, recusadas: r.recusadas, avisos: r.avisos, rev: r.rev });
+    }
+    // 🧹 Órfãos da grade (R299): listar / mover / apagar horas sem projeto, sem recurso ou sem alocação. Só gestor/admin/negócio.
+    if (acao === 'orfas' || acao === 'orfas-mover' || acao === 'orfas-apagar') {
+      const cid = String(b.contrato || '');
+      if (!parcIdValido(cid)) return json(res, 400, { ok: false, erro: 'Contrato inválido.' });
+      const contrato = parcContratoDe(cfg, cid);
+      if (!contrato) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
+      const papel = parcPapel(papeisDe(cfg, id));
+      if (!papel.todos) return json(res, 403, { ok: false, erro: 'Só gestor, admin ou negócio veem e tratam as horas órfãs.' });
+      if (acao === 'orfas') {
+        const { linhas } = await parcLeTudo(ctx, cid);
+        const cel = {};
+        Object.keys(linhas).forEach((ym) => { const cl = linhas[ym].data && linhas[ym].data.cel; if (cl && typeof cl === 'object') Object.assign(cel, cl); });
+        const orfas = parcOrfas(contrato, cel);
+        return json(res, 200, { ok: true, orfas, total: { n: orfas.reduce((s, o) => s + o.n, 0), h: Math.round(orfas.reduce((s, o) => s + o.h, 0) * 100) / 100 } });
+      }
+      const par = (x) => ((x && typeof x === 'object' && String(x.f || '') && String(x.p || '')) ? { f: String(x.f).slice(0, 120), p: String(x.p).slice(0, 120) } : null);
+      const de = par(b.de); const para = acao === 'orfas-mover' ? par(b.para) : null;
+      if (!de) return json(res, 400, { ok: false, codigo: 'invalida', erro: 'Informe o projeto e a pessoa de origem.' });
+      if (acao === 'orfas-mover' && !para) return json(res, 400, { ok: false, codigo: 'invalida', erro: 'Informe o projeto e a pessoa de destino.' });
+      const dry = b.dry === true;
+      if (!dry && !Number.isFinite(Number(b.n))) return json(res, 400, { ok: false, codigo: 'invalida', erro: 'Informe quantas células você viu (n).' });
+      const r = await parcOrfasExecuta(ctx, cfg, cid, { acao: acao === 'orfas-mover' ? 'mover' : 'apagar', de, para, n: b.n == null ? null : Number(b.n), dry }, { accountId: acc, ...papel }, spHoje());
+      if (r.naoAchou) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
+      if (r.mudou) return json(res, 409, { ok: false, mudou: true, n: r.n, erro: 'Os lançamentos mudaram desde que você abriu a lista — releia e confirme de novo.' });
+      if (r.conflito) return json(res, 409, { ok: false, conflito: true, erro: 'Outra pessoa gravou ao mesmo tempo — tente de novo.' });
+      if (r.erro) return json(res, r.erro.codigo === 'nao-orfa' ? 409 : (r.erro.codigo === 'permissao' ? 403 : 400), { ok: false, codigo: r.erro.codigo, erro: r.erro.motivo });
+      return json(res, 200, r);
     }
     return json(res, 400, { ok: false, erro: 'Ação desconhecida.' });
   } catch (e) { return json(res, 502, { ok: false, erro: `Não consegui acessar o banco: ${String(e && e.message ? e.message : e).slice(0, 200)}` }); }

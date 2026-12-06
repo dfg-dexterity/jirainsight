@@ -149,14 +149,14 @@ function ptgHTML(blocos){
       ${ciclo}</div>
     ${chips?`<div class="ptg-chips" role="group" aria-label="Projeto">${chips}</div>`:''}
     <div class="ptg-ctl2"><span class="seg ptg-ver" role="group" aria-label="O que mostrar">${[['pr','Previsto + realizado'],['p','Só previsto'],['r','Só realizado']].map(([v,r])=>`<button type="button" data-ptg-ver="${v}" aria-pressed="${st.ver===v}">${r}</button>`).join('')}</span>
-      <label class="check"><input type="checkbox" id="ptg-fds"${st.fds?' checked':''}> fins de semana e feriados</label><span class="spacer"></span><span id="ptg-status" class="muted small" aria-live="polite"></span><button type="button" class="btn" data-ptg-recarrega="1" title="Ler de novo o realizado do servidor">↻</button></div>
+      <label class="check"><input type="checkbox" id="ptg-fds"${st.fds?' checked':''}> fins de semana e feriados</label><span class="spacer"></span><span id="ptg-status" class="muted small" aria-live="polite"></span>${(!st.eu&&c&&typeof ptoBotaoHTML==='function')?ptoBotaoHTML(c,ptgReal(c.id)):''}<button type="button" class="btn" data-ptg-recarrega="1" title="Ler de novo o realizado do servidor">↻</button></div>
     <div id="ptg-erro" class="erro" role="alert" hidden></div>${aviso}</div>`;
   if(!jan||(!st.eu&&c&&!pcFrentes(c).length)) return cab+`<div class="card full"><div class="muted">${st.eu?'Você ainda não está alocado em nenhum projeto de parceiro. Quem cadastra a alocação é o gestor, em <button class="btn" data-goto="parcerias">🤝 Parceiros</button> › projeto › ＋ Alocar profissional.':'Este contrato ainda não tem <b>projetos</b>. Cadastre-os (e aloque os profissionais) em <button class="btn" data-goto="parcerias">🤝 Parceiros</button> — a grade nasce sozinha.'}</div></div>`;
   if(st.eu&&!blocos.length) return cab+`<div class="card full"><div class="muted">${id?'Você ainda não está alocado em nenhum projeto de parceiro. Quem cadastra a alocação é o gestor, em <button class="btn" data-goto="parcerias">🤝 Parceiros</button> › projeto › ＋ Alocar profissional.':'Identifique-se para ver a sua alocação.'}</div></div>`;
   return cab+`<div class="card full ptg-grade-c"><div class="ptg-scroll" tabindex="-1">${ptgTabelaHTML(blocos,jan)}</div>${ptgListaHTML(blocos,jan)}
       <div id="ptg-faixa" class="ptg-faixa" role="status"></div>${ptgLoteHTML(blocos,jan)}</div>`; }
 function ptgNomeLinhaHTML(b,L){ const pode=ptgPodeEd(L.pid); const tr=L.trechos.slice(0,2).map(t=>pcRegraRot(t)).join(' · ')+(L.trechos.length>2?` · +${L.trechos.length-2}`:'');
-  return `<b>${esc(L.nome)}</b>${L.eu?' <span class="badge">você</span>':''}${pode?'':' <span class="ptg-cad" title="Só leitura: você edita as suas linhas; gestor edita todas">🔒</span>'}${L.orfa?' <span class="badge ms-b-atra" title="Há horas lançadas, mas a pessoa não está alocada neste projeto">fora da equipe</span>':''}<br><span class="muted small">${esc(tr||'sem trecho')}</span>`; }
+  return `<b>${esc(L.nome)}</b>${L.eu?' <span class="badge">você</span>':''}${pode?'':' <span class="ptg-cad" title="Só leitura: você edita as suas linhas; gestor edita todas">🔒</span>'}${L.orfa?' '+((typeof ptoSeloHTML==='function')?ptoSeloHTML(b.c.id,L):'<span class="badge ms-b-atra" title="Há horas lançadas, mas a pessoa não está alocada neste projeto">fora da equipe</span>'):''}<br><span class="muted small">${esc(tr||'sem trecho')}</span>`; }
 function ptgTabelaHTML(blocos,jan){
   const st=ptgSt(); const hoje=hojeSP(); const dias=blocos.length?blocos[0].G.dias:[]; const ver=st.ver; const P=ver!=='r', R=ver!=='p', J=ver!=='p';
   const nu=new Set(); blocos.forEach(b=>b.G.linhas.forEach(L=>dias.forEach(x=>{ if(x.util) return; const q=L.cel[x.d]; if(q&&(q.r!=null||q.pMan!=null||q.p>0)) nu.add(x.d); })));
@@ -505,6 +505,8 @@ async function ptgInicioCarrega(acc,alocs){
     if(t.closest('[data-ptg-apurar]')){ ptgApurar(); return; }
     if(t.closest('[data-ptg-pre]')){ const jn=ptgJanela(); const cc=ptgContrato(); if(jn&&cc&&typeof ppaAbre==='function') ppaAbre(cc.id,'',jn.ym); return; }
     if(t.closest('[data-ptg-recarrega]')){ recarregaTudo(true); return; }
+    if(t.closest('[data-ptg-orfas]')){ const oc=ptgContrato(); if(oc&&typeof ptoAbre==='function') ptoAbre(oc.id); return; }
+    const po=t.closest('[data-pto-abre]'); if(po&&typeof ptoAbre==='function'){ const q=String(po.getAttribute('data-pto-abre')).split('|'); ptoAbre(q[0],q[1]+'|'+q[2]); return; }
     if(t.closest('[data-ptg-id]')){ abreIdentidade('lançar as suas horas em projeto de parceiro',{ depois:()=>{ recarregaTudo(true); } }); return; }
     const al=t.closest('[data-ptg-aloca]'); if(al){ ptgAbreAloca(al.getAttribute('data-ptg-aloca')); return; }
     const lt=t.closest('[data-ptg-lt]'); if(lt){ ptgLoteBarra(lt.getAttribute('data-ptg-lt')); return; }
