@@ -100,6 +100,7 @@ import { identidade, loginEntra, entraLimiteExcedido } from './_lib/sessao.js';
 import { parcGrava, parcLe, parcMeus, parcPapel, parcContratoDe, parcIdValido, parcDataValida, parcDiasEntre, PARC_MAX_CELS, PARC_MAX_DIAS } from './_lib/parcerias.js';
 import { entraCfg } from './_lib/entra.js';
 import { acoesAtende } from './_lib/acoes.js';
+import { lembAtende } from './_lib/lembretes.js';
 import { sincronizaCustos } from './_lib/custosOdoo.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { pushEnviaPara, pushLe, pushInscreve, pushCancela, pushPrefs, pushConfigurado, pushChavePublica, pushIdDe } from './_lib/push.js';
@@ -152,7 +153,7 @@ const T_PLAN = 'jirainsight_plan_semana';
 const T_ITENS = 'jirainsight_plan_itens';
 const T_HIST = 'jirainsight_plan_hist';
 // Chaves da config que definem PAPEL (e, por isso, permissão no servidor): só gestor/admin mudam.
-const CHAVES_PAPEL = ['papeis', 'gestores', 'projGerentes', 'planGate'];   // planGate = 🚧 trava do planejamento ao apontar (2026-10-20)
+const CHAVES_PAPEL = ['papeis', 'gestores', 'projGerentes', 'planGate', 'lembretes'];   // planGate = 🚧 trava do planejamento ao apontar (2026-10-20) · lembretes = ⏰ o que o time liga (R210, 2026-12-06)
 // JSON canônico (chaves de objeto ordenadas) para comparar "mudou?" sem falso positivo por ordem.
 function canonJson(v) {
   const ord = (x) => (Array.isArray(x) ? x.map(ord) : (x && typeof x === 'object') ? Object.keys(x).sort().reduce((o, k) => { o[k] = ord(x[k]); return o; }, {}) : x);
@@ -1759,7 +1760,7 @@ async function ajudaRota(req, res, base, headers) {
 // 🔔 Web Push (2026-11-09, camada iPad) — /api/config?push=1
 //   GET  [&e=<sha256(endpoint).slice(0,16)>] -> { ok, configurado, chave, inscrito, n, prefs, podeSexta }   (+ motivo quando faltam as envs VAPID)
 //   POST {acao:'inscrever', sub:{endpoint,keys:{p256dh,auth}}, ua} -> { ok, id, n, prefs }
-//        {acao:'cancelar', endpoint} -> { ok, n }   ·  {acao:'prefs', prefs:{convites,reunioes,sexta,plano,bloqueios}} -> { ok, prefs }
+//        {acao:'cancelar', endpoint} -> { ok, n }   ·  {acao:'prefs', prefs:{convites,reunioes,sexta,plano,bloqueios,lembretes}} -> { ok, prefs }
 //        {acao:'testar'} -> { ok, enviados }  (1 por minuto por pessoa, em memória; só as inscrições da PRÓPRIA pessoa)
 // Identidade pelo Jira (planAuth); 401 sem ela; 503 + motivo sem VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY. Nunca devolve endpoint (nem de outra pessoa:
 // o GET só diz se o `e` pedido está entre as inscrições da própria pessoa). As inscrições moram em `push_<accountId>` (api/_lib/push.js).
@@ -1948,6 +1949,33 @@ async function acoesRota(req, res, base, headers) {
   return json(res, r.status, r.corpo);
 }
 
+// ============================================================================
+// ⏰ Lembretes individuais (GET/POST /api/config?lemb=…, R210, 2026-12-06) — regras, formato e textos em api/_lib/lembretes.js.
+// GET → as preferências da PRÓPRIA pessoa + o que o time ligou + a tabela de tipos + os canais; POST {acao:'prefs'|'testar'}. Identidade SEM `exigeToken`.
+// ============================================================================
+async function lembRota(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use GET ou POST' });
+  const b = req.method === 'POST' ? await lerBody(req) : {};
+  const id = await identidade(req, b);
+  if (!id.ok) return json(res, id.status === 502 ? 502 : 401, { ok: false, erro: id.semCredencial ? 'Identifique-se (Microsoft ou e-mail + token do Jira).' : id.erro });
+  const acc = String(id.accountId || '');
+  if (!acc) return json(res, 401, { ok: false, erro: 'Sem accountId no Jira.' });
+  let cfg = {};
+  if (req.method === 'GET') {
+    try {
+      const rc = await fetch(`${base}/rest/v1/${TABELA}?id=eq.${ID}&select=data`, { headers });
+      if (!rc.ok) return json(res, 502, { ok: false, erro: 'Não consegui ler a configuração do time.' });
+      const rows = await rc.json();
+      cfg = (Array.isArray(rows) && rows[0] && rows[0].data) || {};
+    } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui ler a configuração do time.' }); }
+  }
+  const nome = String(id.nome || String(id.email || '').split('@')[0] || acc);
+  const r = await lembAtende({ metodo: req.method, corpo: b, quem: { accountId: acc, nome, email: id.email || '' }, ctx: { base, headers }, cfg,
+    painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+  return json(res, r.status, r.corpo);
+}
+
 export default async function handler(req, res) {
   if (hostEhPortal(req) && !(req.query && (req.query.pcli || req.query.portal))) {
     res.setHeader('Cache-Control', 'no-store');
@@ -2003,6 +2031,9 @@ export default async function handler(req, res) {
 
     // 🗒 Histórico de ações do painel (uma linha por pessoa e dia; não regrava a config).
     if (req.query && req.query.acoes) return await acoesRota(req, res, base, headers);
+
+    // ⏰ Lembretes individuais: preferências da pessoa, o que o time liga e o exemplo (GET/POST, identidade obrigatória).
+    if (req.query && req.query.lemb) return await lembRota(req, res, base, headers);
 
     // 📋 Status report: a situação do projeto (GET público / POST com identidade do Jira).
     if (req.query && req.query.sr) return await statusReportRow(req, res, base, headers);

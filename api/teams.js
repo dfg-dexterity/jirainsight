@@ -44,6 +44,12 @@
 // gravados; a resposta do cron traz SÓ contagens (nenhuma chave de ticket, nome ou texto). Manual: ?tipo=bloqueios[&dry=1][&confirmar=1] (exige CRON_SECRET;
 // sem dry envia e grava `bloq_estado`; não carimba o agendador; com dry=1 devolve o `detalhe` — chaves e destinatários — para quem tem o segredo).
 //
+// ⏰ LEMBRETES INDIVIDUAIS (R210, 2026-12-06): no cron a fase `lembretes` (depois do teste de dia útil, ANTES do ranking; só entre 06:30 e 14:30 e só se o time
+// ligou em cfg.lembretes) manda por DM do Teams + push "planeje o seu dia" a quem ainda não planejou, na hora de cada pessoa (padrão 09:30, de 07:00 a 12:00;
+// ela pode desligar). A marca do dia (`lbdia_<dia>`) é gravada ANTES do envio — dois tiques não mandam em dobro; falha do Teams tenta uma vez mais. O cartão do
+// ranking do dia seguinte leva só a CONTAGEM ("enviado a N; M planejaram depois"). Formato e regras em api/_lib/lembretes.js; a resposta traz SÓ contagens.
+// Manual: ?tipo=lembretes&qual=plano[&dry=1][&confirmar=1][&agora=HH:MM] (exige CRON_SECRET; sem dry marca e envia; não carimba o agendador).
+//
 // 📘 AJUDA (2026-11-22): no cron a fase `ajuda` copia a documentação dos processos do Notion (TI-14-0NN) para o banco do painel (linhas
 // ajuda_indice / ajuda_p_*, formato em api/_lib/ajuda.js) — 1 rodada por dia de SP, no 1º tique com orçamento (o tique noturno ?so=disciplina também a
 // roda, logo depois da foto) e retomável nos tiques seguintes enquanto houver fila. Precisa de NOTION_TOKEN (sem ele: "sem chave", nada é gravado) e
@@ -67,6 +73,7 @@ import { alertaFimDoDia } from './_lib/agenda.js';
 import { sincronizaCustos, odooEnv, CUSTOS_ODOO_HORA } from './_lib/custosOdoo.js';
 import { fotosKpi, kpisPendentes, leIdsKpi, KPI_HORA, KPI_MAX_TIQUE } from './_lib/kpi.js';
 import { bqEscalaRoda, BQ_ESCALA_HORA } from './_lib/bloqueios.js';
+import { lembCfg, lembPlanoRoda, lembLeDia, LEMB_ORCAMENTO_MS } from './_lib/lembretes.js';
 import { ajudaSincroniza, fonteDeAjuda } from './_lib/ajuda.js';
 import { rjValidaCorpo, rjSincroniza, rjAvisa } from './_lib/roadmapJira.js';
 import { discPublico, discAlvo, discEhUtil, fotoDisc, leIdsDisc, leDisc, discCompara, discDiaSP, discHoraSP, discPendentesRetro, DISC_RETRO_TIQUE, DISC_NOITE_ATE, DISC_MEDIA_DIAS } from './_lib/disciplina.js';
@@ -243,7 +250,7 @@ function discDelta(d, antDia, baixoEhBom, unidade) {
   const bom = (d < 0) === baixoEhBom;
   return `${bom ? '🟢' : '🔴'} ${d > 0 ? '▲' : '▼'} ${Math.abs(d)}${unidade === 'pp' ? ' pp' : ''} contra ${ref}`;
 }
-function blocosDisciplina(dia, fotos) {
+function blocosDisciplina(dia, fotos, lemb) {
   const lista = (Array.isArray(fotos) ? fotos : []).filter((f) => f && f.dia && f.time);
   const foto = lista.find((f) => f.dia === dia) || null;
   if (!foto) {
@@ -288,7 +295,13 @@ function blocosDisciplina(dia, fotos) {
     const md = mediaTxt(c.plan, `${c.plan.media}%`); if (md) pl.push(md);
     const tarde = (Number(t.plan) || 0) - (Number(t.cedo) || 0); if (tarde > 0) pl.push(`${tarde} depois do meio-dia`); }
   const naoPlan = pessoas.filter((p) => !p.plan).map((p) => nomeLimpo(p.nome)).sort((a, b) => a.localeCompare(b, 'pt'));
-  const linhaP = `${pl.join(' · ')}\n\n${naoPlan.length ? `Não planejaram: ${nomesTxt(naoPlan)}` : 'todos planejaram 🎉'}`;
+  let linhaP = `${pl.join(' · ')}\n\n${naoPlan.length ? `Não planejaram: ${nomesTxt(naoPlan)}` : 'todos planejaram 🎉'}`;
+  // 🔔 R210: só a CONTAGEM do lembrete individual (nunca quem foi lembrado). N = pessoas com envio confirmado; M = dessas, quantas planejaram depois.
+  { const marcas = Object.entries((lemb && lemb.plano && typeof lemb.plano === 'object') ? lemb.plano : {}).filter(([, m]) => m && m.ok === true);
+    if (marcas.length) {
+      const depois = marcas.filter(([a]) => ((foto.porPessoa || {})[a] || {}).plan).length;
+      linhaP += `\n\n🔔 Lembrete de planejar: enviado a ${marcas.length} pessoa(s); ${depois} planejaram depois.`;
+    } }
   // 🌙 fecharam
   const fe = [`🌙 **Fecharam o dia: ${t.fech} de ${esp} (${pct(t.fech)}%)**`];
   { const dl = discDelta(c.fech.dAnt, c.fech.antDia, false, c.fech.unidade); if (dl) fe.push(dl);
@@ -375,8 +388,11 @@ async function montaRanking(cfg, extras, removidos, hoje) {
   ];
   // 🧭 Disciplina do dia: lê a foto da meia-noite (nunca recalcula); falha de leitura NUNCA derruba o ranking — vira o aviso de "sem foto".
   let disc;
-  try { disc = blocosDisciplina(dia, await leDisc({ ate: dia, n: DISC_MEDIA_DIAS + 1 }, sbTeams())); }
-  catch (e) { disc = blocosDisciplina(dia, []); }
+  try {
+    // 🔔 R210: as marcas do lembrete de planejar do mesmo dia; leitura que falha vira "sem linha" (nunca derruba o ranking).
+    const [fotosD, lembD] = await Promise.all([leDisc({ ate: dia, n: DISC_MEDIA_DIAS + 1 }, sbTeams()), Promise.resolve().then(() => lembLeDia(sbTeams(), dia)).catch(() => null)]);
+    disc = blocosDisciplina(dia, fotosD, lembD);
+  } catch (e) { disc = blocosDisciplina(dia, []); }
   blocos.push(...disc.blocos);
   const uso = [];
   if (criados != null) uso.push(`Chamados criados: **${criados}**`);
@@ -427,6 +443,22 @@ async function faseDisciplina({ cfg, hoje, agora, estado, semSupabase, segredo, 
     }
   } catch (e) { out.erro = String(e && e.message ? e.message : e).slice(0, 200); }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// ⏰ LEMBRETES INDIVIDUAIS (R210, 2026-12-06) — a fase do ?cron=1 que manda "planeje o seu dia" a quem ainda não planejou (Teams DM + push). Roda DEPOIS do teste
+// de dia útil e ANTES do ranking (é barata e tem hora). Só lê o que for preciso: sai sem tocar em nada se o time não ligou, fora da faixa 06:30–14:30 ou com o
+// orçamento do tique gasto. Nunca lança e nunca muda o resto do tique. Só CONTAGENS na resposta (nenhum nome). Formato e regras em api/_lib/lembretes.js.
+// ---------------------------------------------------------------------------
+const LEMB_FASE_DE = '06:30'; const LEMB_FASE_ATE = '14:30';
+async function faseLembretes({ cfg, hoje, agora, semSupabase, t0, painel }) {
+  try {
+    if (semSupabase) return { plano: { feito: false, motivo: 'Supabase não configurado (as marcas do dia moram nele)' } };
+    if (!lembCfg(cfg).plano.ativo) return { plano: { feito: false, motivo: 'desligado para o time' } };
+    if (agora < LEMB_FASE_DE || agora > LEMB_FASE_ATE) return { plano: { feito: false, motivo: `fora da faixa ${LEMB_FASE_DE}–${LEMB_FASE_ATE}` } };
+    if (Date.now() - t0 > LEMB_ORCAMENTO_MS) return { plano: { feito: false, motivo: 'adiado para o próximo tique (orçamento de tempo)' } };
+    return { plano: await lembPlanoRoda({ cfg, hoje, agora, sb: sbTeams(), dry: false, t0, painel }) };
+  } catch (e) { return { plano: { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) } }; }
 }
 
 // ---------------------------------------------------------------------------
@@ -1087,7 +1119,7 @@ function lerCorpo(req) {
 const sha = (t) => crypto.createHash('sha256').update(String(t)).digest();
 export const bearerOk = (auth, segredo) => !!segredo && crypto.timingSafeEqual(sha(auth), sha(`Bearer ${segredo}`));
 // ?tipo= conhecidos: um tipo explícito e desconhecido é 400 (nunca cai no ranking/cron por engano).
-const TIPOS_CONHECIDOS = new Set(['aviso', 'semanal', 'rentab', 'kpis', 'disciplina', 'bloqueios', 'ajuda', 'custos-odoo', 'roadmap-jira', 'agenda-alerta', 'prioridades', 'resumo']);
+const TIPOS_CONHECIDOS = new Set(['aviso', 'semanal', 'rentab', 'kpis', 'disciplina', 'bloqueios', 'ajuda', 'custos-odoo', 'roadmap-jira', 'agenda-alerta', 'prioridades', 'resumo', 'lembretes']);
 
 export default async function handler(req, res) {
   try {
@@ -1252,6 +1284,23 @@ export default async function handler(req, res) {
       return json(res, rB.ok ? 200 : 502, { dry, ...rB });
     }
 
+    // ---- ⏰ Lembretes individuais, chamada manual: ?tipo=lembretes&qual=plano|resumo[&dry=1][&confirmar=1][&agora=HH:MM] ----
+    // A mesma rodada da fase `lembretes` do cron, na hora. Tem nomes e e-mails por pessoa: EXIGE o CRON_SECRET (503 sem a env). Sem dry=1 MARCA e ENVIA as
+    // mensagens → exige &confirmar=1. `agora=HH:MM` (opcional) só troca o relógio da janela do lembrete (prévia fora de hora); o resto das regras vale.
+    // NÃO carimba o agendador. A resposta traz só contagens (com dry=1, a mensagem de exemplo sem nome).
+    if (String(q.tipo || '') === 'lembretes') {
+      if (!segredo) return json(res, 503, { erro: 'CRON_SECRET não configurado — os lembretes têm nomes e e-mails por pessoa e só rodam com o segredo do cron (defina a env na Vercel).' });
+      const qualL = String(q.qual || 'plano');
+      if (qualL !== 'plano' && qualL !== 'resumo') return json(res, 400, { erro: 'qual inválido — use plano ou resumo.' });
+      if (qualL === 'resumo') return json(res, 400, { erro: 'O resumo semanal ainda não tem rodada manual nesta versão.' });
+      if (!dry && q.confirmar !== '1') return json(res, 400, { erro: 'Sem dry=1 esta chamada MARCA e ENVIA os lembretes (Teams + push) — repita com &confirmar=1, ou use &dry=1 para a prévia.' });
+      const agoraQ = String(q.agora || '').trim();
+      if (agoraQ && !/^([01]\d|2[0-3]):[0-5]\d$/.test(agoraQ)) return json(res, 400, { erro: 'agora inválido — use HH:MM.' });
+      const agoraL = agoraQ || new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+      const rL = await lembPlanoRoda({ cfg: await configCompartilhada(), hoje: spDate(new Date()), agora: agoraL, sb: sbTeams(), dry, t0: Date.now(), painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+      return json(res, rL.erro ? 502 : 200, { dry, qual: qualL, ...rL });
+    }
+
     // ---- 📘 Ajuda (documentação do Notion), chamada manual: ?tipo=ajuda[&dry=1][&confirmar=1][&forcar=1][&so=ti-14-007] ----
     // A mesma rodada da fase `ajuda` do cron, na hora, com orçamento de 50 s. EXIGE o CRON_SECRET (503 sem a env). Sem dry=1 GRAVA ajuda_indice/ajuda_p_* →
     // exige &confirmar=1. NÃO carimba o agendador. `forcar=1` reprocessa tudo; `so=` processa uma página só. Com dry=1 devolve `diag` (por página: estado,
@@ -1338,6 +1387,9 @@ export default async function handler(req, res) {
       if (!ehUtilBR(hoje, extras, removidos)) {
         return json(res, 200, { enviado: false, motivo: `Hoje (${hoje}) não é dia útil.`, disciplina: out.disciplina, ajuda: out.ajuda });
       }
+
+      // ⏰ Lembretes individuais (R210): depois do teste de dia útil, antes do ranking.
+      out.lembretes = await faseLembretes({ cfg, hoje, agora, semSupabase, t0, painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
 
       const gr = gateHorario(horaRank, agora, hoje, ult('ultimoEnvio'));
       if (gr.pronto) {
