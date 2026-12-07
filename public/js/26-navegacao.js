@@ -61,15 +61,18 @@ function renderVista(){
   if(estado.vista==='reuvinc') return renderReuVinc();
   if(estado.vista==='gestao') return renderGestao();
   if(estado.vista==='gp') return renderGp();
+  if(estado.vista==='cockpit') return renderCockpit();   // 🧭 Meus projetos — o cockpit do gerente (20f, aba do 📁 Projetos)
   if(estado.vista==='statusrep') return renderSr();
+  if(estado.vista==='bloqueios') return renderBloqueios();   // 🚧 pendências e bloqueios (20d, aba do 📥 Inbox)
   if(estado.vista==='alertas') return renderAlertas();
   if(estado.vista==='ams') return renderAMS();
   if(estado.vista==='receita') return renderReceita();
   if(estado.vista==='controladoria') return renderControladoria();
   if(estado.vista==='planrel') return renderPlanRel();
   if(estado.vista==='admin') return renderAdmin();
-  if(estado.vista==='clficha') return clfRender();   // 📇 Ficha do cliente (16h)
+  if(estado.vista==='clficha') return clfRender();   // 📇 Ficha do cliente (16l)
   if(estado.vista==='parcerias') return renderParcerias();
+  if(estado.vista==='parctime') return renderParcTime();   // 🗓 grade projeto × profissional × dia (16i)
   if(estado.vista==='uso') return renderUso();
   if(estado.vista==='semanal') return renderSemanal();
   if(['dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'].includes(estado.vista)) return renderDash();   // 📊 Dashboard de KPIs (18c)
@@ -85,6 +88,7 @@ function abreModal(html){
   document.getElementById('modal').hidden=false;
 }
 function fechaModal(){ document.getElementById('modal').hidden=true; if(typeof srAoFecharModal==='function') srAoFecharModal();   // 📝 status report: zera o estado do modal
+  if(typeof bqAoFecharModal==='function') bqAoFecharModal();   // 🚧 bloqueios: idem
   if(estado.vista==='gestao'){ try{ renderGestao(); }catch(e){} } }
 
 // Troca de aba programática (mantém os botões e a URL em sincronia). Usada pelo
@@ -106,7 +110,7 @@ function fechaModal(){ document.getElementById('modal').hidden=true; if(typeof s
 const ABAS=[
   // 2026-10-21 (📆 Hoje — o planejamento do dia como ponto central): o meu dia e, para gestores, o dia do time.
   { id:'hoje',         rot:'📆 Hoje',                   abas:[ {v:'hoje',rot:'📆 Meu dia'}, {v:'hojetime',rot:'👥 Dia do time'} ] },
-  { id:'inbox',        rot:'📥 Inbox',                  abas:[ {v:'inbox',rot:'📥 Pendências'}, {v:'mencoes',rot:'💬 Menções'} ] },
+  { id:'inbox',        rot:'📥 Inbox',                  abas:[ {v:'inbox',rot:'📥 Pendências'}, {v:'mencoes',rot:'💬 Menções'}, {v:'bloqueios',rot:'🚧 Bloqueios'} ] },
   { id:'apontar',      rot:'⏱ Apontar',                abas:[ {v:'apontar',rot:'⏱ Chamados'}, {v:'rateio',rot:'➗ Rateio (vários tickets)'}, {v:'meudia',rot:'📍 Sugestões do dia'} ] },
   // 2026-10-02 (a pedido do usuário: "o controle poluía a tela"): os eventos e o 🎫 Controle de tickets viraram abas.
   { id:'agenda',       rot:'📅 Agenda',                 abas:[ {v:'agenda',rot:'📅 Eventos (Outlook → ticket)'}, {v:'agcontrole',rot:'🎫 Controle de tickets'}, {v:'chamadas',rot:'📞 Ligações'} ] },
@@ -115,11 +119,11 @@ const ABAS=[
   { id:'gestao',       rot:'🛠 Tickets do time',        abas:[ {v:'gestao',rot:'🛠 Ações em massa'}, {v:'tickets',rot:'📋 Lista do período'}, {v:'qualidade',rot:'🔎 Qualidade (IA)'}, {v:'audit',rot:'✅ Regras TI-04-014'} ] },
   { id:'reclassificar',rot:'🗂 Reuniões',               abas:[ {v:'reclassificar',rot:'↔ Reclassificar'}, {v:'reuvinc',rot:'🔗 Vincular a tickets'} ] },
   // 2026-11-05: o 🧭 Pendências do projeto (R29) mudou do 🛠 Tickets do time para o 📁 Projetos — é a visão do gerente DO PROJETO, ao lado do 📋 Status report.
-  { id:'projetos',     rot:'📁 Projetos',               abas:[ {v:'projetos',rot:'📁 Portfólio e ficha'}, {v:'cronograma',rot:'📅 Marcos e Cronograma'}, {v:'statusrep',rot:'📋 Status report'}, {v:'gp',rot:'🧭 Pendências do projeto'} ] },
+  { id:'projetos',     rot:'📁 Projetos',               abas:[ {v:'projetos',rot:'📁 Portfólio e ficha'}, {v:'cockpit',rot:'🧭 Meus projetos'}, {v:'cronograma',rot:'📅 Marcos e Cronograma'}, {v:'statusrep',rot:'📋 Status report'}, {v:'gp',rot:'🧭 Pendências do projeto'} ] },
   { id:'timesheet',    rot:'⏱ Horas do time',           abas:[ {v:'timesheet',rot:'⏱ Timesheet'}, {v:'ranking',rot:'🏆 Ranking'} ] },
   { id:'planrel',      rot:'📊 Planejamento do time',   abas:[ {v:'planrel',aud:'gestor',rot:'👥 Por gestor'}, {v:'planrel',aud:'exec',rot:'👔 Visão executiva'}, {v:'planrel',aud:'proj',rot:'📁 Por projetos'} ] },
   // fase 3 — Dexterity Negócio
-  { id:'admin',        rot:'📑 Contratos',              abas:[ {v:'admin',rot:'🏢 Clientes'}, {v:'clficha',rot:'📇 Ficha do cliente'}, {v:'parcerias',rot:'🤝 Parceiros (consultorias)'} ] },
+  { id:'admin',        rot:'📑 Contratos',              abas:[ {v:'admin',rot:'🏢 Clientes'}, {v:'parcerias',rot:'🤝 Parceiros (consultorias)'}, {v:'parctime',rot:'🗓 Alocação e timesheet'}, {v:'clficha',rot:'📇 Ficha do cliente'} ] },
   { id:'ams',          rot:'🛡 Apuração de contratos',  abas:[ {v:'ams',rot:'🛡 AMS (por ciclo)'}, {v:'receita',rot:'💰 Bolsa de horas & projetos'} ] },
   // fase 3 — Dexterity Insights
   // 2026-11-07 (📊 Dashboard de KPIs): a visão geral e as 4 visões por indicador, lidas das fotos semanais/mensais do servidor.
@@ -146,10 +150,12 @@ function abaUltima(gid){ const g=ABAS.find(x=>x.id===gid); if(!g) return null; c
 // nada é buscado por causa da aba). Cada função devolve um número ou null; o texto é o tooltip. ----
 const ABAS_N={
   hoje:    { n:()=>(typeof hjPendentesN==='function')?hjPendentesN():null, tip:'item(ns) do seu dia ainda não feito(s)' },
-  inbox:   { n:()=>(typeof inboxPend==='function'&&estado.inbox&&estado.inbox.carregou)?inboxPend():null, tip:'pendência(s) aguardando você (convites, menções, planos para aprovar)' },
+  inbox:   { n:()=>(typeof inboxPend==='function'&&estado.inbox&&estado.inbox.carregou)?inboxPend():null, tip:'pendência(s) aguardando você (convites, menções, planos para aprovar, decisão do seu plano)' },
   mencoes: { n:()=>(typeof mencoesPend==='function')?mencoesPend():null, tip:'menção(ões) sem resposta' },
+  bloqueios: { n:()=>(typeof bqParaMimN==='function')?bqParaMimN():null, tip:'bloqueio(s) esperando você destravar' },
   gestao:  { n:()=>(typeof gestaoVencidos==='function')?gestaoVencidos():null, tip:'ticket(s) vencido(s) entre os abertos' },
   gp:      { n:()=>(typeof gpPendN==='function')?gpPendN():null, tip:'ticket(s) vencido(s) ou parado(s) nos projetos em foco' },
+  cockpit: { n:()=>(typeof ckpPendN==='function')?ckpPendN():null, tip:'projeto(s) crítico(s) no cockpit (bloqueio vencido, semáforo vermelho, vários vencidos…)' },
   statusrep: { n:()=>(typeof srPendN==='function')?srPendN():null, tip:'item(ns) vencido(s) no status report do projeto em foco' },
   agcontrole: { n:()=>{ const p=(typeof agPendentes==='function')?agPendentes():null; return p?p.length:null; }, tip:'reunião(ões) sem ticket — qualquer participante cria' },
   chamadas: { n:()=>(typeof chmPendentes==='function')?chmPendentes().length:null, tip:'ligação(ões) do Mac esperando ticket ou apontamento' },
@@ -244,6 +250,25 @@ function vaiPara(v){
   if(estado.relCtx&&estado.relCtx.vista!==v) relCtxSet(null);   // 📚 o contexto do relatório vale só na tela dele
   estado.vista=v;
   marcaVista(v); fechaMenusNav();
+  // ⏱ Horas lançadas depois da última leitura do período (pela 📅 Agenda, por um convite, pelo ⏱ Apontar…): a tela
+  // que USA o período (📊 Timesheet, 🏆 Ranking, Resumo…) relê antes de desenhar, sem o cache do servidor — era por
+  // isso que "criei o ticket, coloquei as horas e não aparecem aqui" (2026-11-24). As demais telas só redesenham.
+  if((VCHROME[v]||{per:1}).per && tempoPrecisaReler()){
+    // ⚡ (login-perf P2) a tela aparece NA HORA com o que já tem e só o TEMPO é relido (`recarregaHoras`, 29): sem esqueleto e
+    // sem refazer atividade/usuários. Quando chega, redesenha — a não ser que alguém esteja digitando num campo da tela
+    // (a próxima navegação já usa o dado novo). Sem base em memória (boot em andamento): o caminho antigo, `recarrega(true)`.
+    if(typeof recarregaHoras==='function'&&estado.tempo&&estado.atividade){
+      render(); estadoParaURL(); window.scrollTo({ top:0, behavior:'smooth' });
+      recarregaHoras().then(novo=>{
+        if(!novo||!(VCHROME[estado.vista]||{per:1}).per) return;
+        const c=document.getElementById('conteudo'); const f=document.activeElement;
+        if(c&&f&&c.contains(f)&&/^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)&&f.type!=='checkbox'&&f.type!=='radio'&&f.type!=='button') return;
+        render(); });
+      return;
+    }
+    delete estado.cache[estado.periodo]; estadoParaURL(); if(typeof recarrega==='function') recarrega(true);
+    window.scrollTo({ top:0, behavior:'smooth' }); return;
+  }
   render(); estadoParaURL();
   window.scrollTo({ top:0, behavior:'smooth' });
 }
@@ -270,6 +295,8 @@ const NAVCAT=[
   ['rateio','⏱ Apontar › ➗ Rateio de horas','hub','rateio ratear horas em varios tickets massa lote dividir horas percentual fatias slices apontamento varios tickets status conjunto meu trabalho novo'],
   ['meudia','⏱ Apontar › 📍 Sugestões do dia (Meu dia)','hub','timetracking dia atividade sugestoes ia meu trabalho meu dia'],
   ['mencoes','📥 Inbox › 💬 Menções','hub','comentarios marcado responder citacoes meu trabalho'],
+  ['bloqueios','📥 Inbox › 🚧 Pendências e bloqueios','hub','bloqueio bloqueado impedimento pendencia travado destravar desbloquear critico importante ciencia prazo escalar quem destrava flag sinalizado'],
+  ['acao:bloqueio','⛔ Registrar bloqueio num ticket…','hub','bloqueio impedimento registrar travado'],
   ['meutempo','⏳ Como estou gastando meu tempo?','hub','meu tempo ver como gasto meu tempo como estou gastando historico apontamentos analise ia hora do dia dia da semana tipo ticket projeto epico colaboracao comentarios qualidade dados rotina foco fragmentacao meu trabalho minha semana'],
   ['planejar','📝 Criar ticket › 📝 Criar (lote, IA, voz)','hub','criar tickets lote criacao de ticket linguagem natural voz novo planejamento botao verde'],
   ['ondecrio','📝 Criar ticket › 🌳 Passo 0 · Onde crio?','hub','arvore decisao projeto duvida novo planejamento onde crio o ticket descobrir em que projeto criar'],
@@ -279,6 +306,7 @@ const NAVCAT=[
   ['acao:meusproj','🎫 Ver meus tickets de um projeto…','hub','meus tickets por projeto em tal projeto so os meus apontar filtrar por projeto abertos no meu nome'],
   ['acao:transferir','🔗 Transferir ticket com o histórico…','hub','transferir um ticket para outro com todo o historico inteiro juntar mover excluir original comentarios anexos horas'],
   ['acao:convidar','📨 Convidar colegas a apontar…','hub','convidar para apontar num ticket convite apontamento horas colegas time reuniao em grupo'],
+  ['acao:parcminhas','🗓 Lançar minhas horas em projeto de parceiro','hub','lancar minhas horas projeto parceiro parceria alocacao timesheet previsto realizado grade dia'],
   ['acao:transformar','🔀 Transformar chamado em atividade…','hub','transformar chamado atividade subtarefa origem destino levar para dentro de outro'],
   ['meustickets','📝 Criar ticket › 🧾 Preciso criar meus tickets','hub','preciso criar meus tickets criar tickets do que eu ja fiz o que fiz hoje relato texto livre por projeto achar ticket criar apontar horas status assistente dia fechar o dia timesheet novo'],
   // Dexterity Entrega — gestores de entrega e PMs
@@ -289,10 +317,11 @@ const NAVCAT=[
   ['audit','🛠 Tickets do time › ✅ Regras TI-04-014 (Auditoria)','entrega','validacoes ti-04-014 conformidade analise auditoria de tickets'],
   ['gp','📁 Projetos › 🧭 Pendências do projeto','entrega','gerente parados vencidos por pessoa sem atualizacao cobrar cobranca pendencias do projeto gerente de projeto sem data cadastro incompleto reunioes vencidas mensagem teams inbox r29'],
   ['reclassificar','🗂 Reuniões › ↔ Reclassificar','entrega','mover reunioes projeto gestao reuniao'],
-  ['reuvinc','🗂 Reuniões › 🔗 Vincular a tickets','entrega','teams tickets ams apoio reuniao vincular gestao'],
+  ['reuvinc','🗂 Reuniões › 🔗 Vincular a tickets','entrega','teams tickets ams apoio reuniao vincular gestao chamados todos os projetos transferir meus chamados abertos tarefas avulsas'],
   ['projetos','📁 Projetos › 📁 Portfólio e ficha','entrega','bi ficha portfolio epicos saude consolidado analise'],
   ['acao:projficha','🔎 Abrir a ficha de um projeto…','entrega','ficha do projeto abrir projeto escolher projeto seletor espinha contrato plano cronograma apuracao resultado portfolio'],
   ['cronograma','📁 Projetos › 📅 Marcos e Cronograma','entrega','r04 cronograma gantt cascata waterfall marcos epicos fases datas atraso previsao dependencias evolucao burnup analise'],
+  ['cockpit','📁 Projetos › 🧭 Meus projetos','entrega','cockpit gerente meus projetos semaforo status report atrasado vencidos parados bloqueios urgente'],
   ['statusrep','📁 Projetos › 📋 Status report do projeto','entrega','status report situacao do projeto semaforo saude vencidos esta semana proxima semana bugs abertos atualizar comentario modelo template proximos passos riscos reuniao de status r01 ata copiar relatorio'],
   ['timesheet','⏱ Horas do time › ⏱ Timesheet','entrega','horas planilha clockwork pessoa dia lacuna analise timesheet'],
   ['ranking','⏱ Horas do time › 🏆 Ranking','entrega','engajamento cumprimento apontamento analise ranking'],
@@ -302,6 +331,7 @@ const NAVCAT=[
   ['admin','📑 Contratos › 🏢 Clientes','negocio','valores contratos admin clientes ams bolsa projeto configuracoes cadastro contratos clientes'],
   ['clficha','📑 Contratos › 📇 Ficha do cliente','negocio','ficha do cliente como esta o cliente contratos vigentes saldo de horas projetos semaforo status report planos vendido gasto horas receita ciclo de faturamento proximas notas visao 360'],
   ['parcerias','📑 Contratos › 🤝 Parceiros (consultorias)','negocio','contratos parceria consultoria parceira modalidade horas abertas ams demanda fechada valor hora negociada aviso previo validade faturamento fechamento dia nota conta bancaria calendario configuracoes odoo ordem de venda faturamentos sincronizar horas extras objeto de resultado rateio conta analitica proximas notas'],
+  ['parctime','📑 Contratos › 🗓 Alocação e timesheet','negocio','alocacao timesheet parceiros parceria previsto realizado dia horas profissional projeto grade lancar horas ciclo nota apurar consultoria'],
   ['ams','🛡 Apuração de contratos › 🛡 AMS (por ciclo)','negocio','ciclo faturado banco horas chamados gestao apuracao ams governanca'],
   ['receita','🛡 Apuração de contratos › 💰 Bolsa de horas & projetos (Receita)','negocio','bolsa horas projetos consumo contratado gestao receita apuracao'],
   ['rentab','💹 Rentabilidade de projetos','negocio','rentabilidade plano projeto duracao carga horaria valor hora receita esforco previsto eficiencia cenario simulacao alocacao consultor junior gestao custo margem folga planner visual realizado odoo ordem de venda faturamento periodos'],
@@ -325,6 +355,8 @@ const NAVCAT=[
   ['acao:metas','⚙️ Central de configurações › 🎯 Metas & ausências','admin','meta horas feriados ferias ocultar configuracoes'],
   ['acao:log','⚙️ Central de configurações › 🗒 Histórico de ações','admin','auditoria log acoes configuracoes'],
   ['roadmap','🗺️ Roadmap','mais','proximas funcionalidades futuro planejado novidades melhorias analise'],
+  ['acao:ajuda','❓ Ajuda — como funciona esta tela','mais','ajuda help manual documentacao notion como funciona duvida f1 guia tour'],
+  ['acao:manual','📘 Manual por assunto (documentação)','mais','manual processos documentacao notion procedimento'],
   ['acao:reportar','🐞 Reportar bug ou melhoria','mais','bug erro problema defeito falha travou melhoria sugestao ideia duvida feedback github jira issue relatar falar com a gente'],
 ];
 // Telas aposentadas que ainda são procuradas pelo nome antigo: a busca mostra "agora é …".
@@ -398,11 +430,15 @@ function navAcao(a){
     case 'metas': abreMetas(); return;
     case 'log': abreLogAcoes(); return;
     case 'reportar': abreReportar(); return;
+    case 'ajuda': ajdAbre({ aba:'tela', foco:true }); return;
+    case 'manual': ajdAbre({ aba:'manual', proc:'', foco:true }); return;
     case 'buscar': abreBuscaTickets(); return;
     case 'transferir': comId('transferir um ticket com todo o histórico', ()=>abreBuscaTickets('', (k)=>abreTransferir(k), '🔗 Transferir: escolha o ticket de origem')); return;
     case 'convidar': comId('convidar colegas a apontar num ticket', ()=>abreBuscaTickets('', (k,info)=>abreConvidarApontar(k, info), '📨 Convidar a apontar: escolha o ticket')); return;
+    case 'bloqueio': comId('registrar um bloqueio no Jira', ()=>abreBuscaTickets('', (k)=>abreBloqueio(k), '⛔ Registrar bloqueio: escolha o ticket')); return;
     case 'transformar': comId('transformar um chamado em atividade', ()=>abreTransformar('')); return;
     case 'meusproj': abreMeusTicketsProjeto(); return;
+    case 'parcminhas': comId('lançar as suas horas em projeto de parceiro', ()=>{ const st=ptgSt(); if(st.edit) ptgFechaEdicao(); st.eu=true; st.ym=''; st.rolouHoje=false; vaiPara('parctime'); }); return;
     case 'projficha': abreEscolheProjeto({ titulo:'🔎 Abrir a ficha de um projeto', sub:'escolha o projeto — abre 📁 Projetos já na ficha dele (a 🦴 espinha leva a Contrato, Parceria, Plano, Cronograma, Execução, Apuração e Resultado)', aoEscolher:(k)=>{ if(typeof projAbreFicha==='function') projAbreFicha(k); } }); return;
     default: return;
   }

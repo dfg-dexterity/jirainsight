@@ -1,4 +1,4 @@
-// Jira Insights · 16h · 📇 FICHA DO CLIENTE (R183 do roadmap) — "como está o cliente?" numa tela só.
+// Jira Insights · 16l · 📇 FICHA DO CLIENTE (R183 do roadmap) — "como está o cliente?" numa tela só.
 // Pedido (revisão de 2026-11-05): desde o cadastro de clientes (cfg.clientes, 16g) o contrato 🏢 e o plano da 💹 Rentabilidade
 // têm `clienteId`, mas nenhuma tela respondia "como está a NTT?": a 🏦 Controladoria lê por categoria, as 📈 Métricas por projeto
 // e a Rentabilidade por plano. A ficha junta, por cliente: contratos vigentes e saldo de horas, projetos do Jira com o semáforo do

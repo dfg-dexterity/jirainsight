@@ -2,7 +2,493 @@
 
 Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexterity IT.
 
-- **📇 Ficha do cliente (2026-11-18, R183 do roadmap, a pedido do usuário: "como está o cliente numa tela só"):** vista **`clficha`** (módulo `16h-cliente-ficha.js`, prefixo **`clf`**, exceção `clFicha`), 3ª aba do grupo `admin` (📑 Contratos), no menu Negócio, URL `?v=clficha&cli=<id>&clp=<ciclo|ciclo-1|mes|mes-1|livre>` (+ `clde`/`clate`); sem `cli` válido mostra o seletor (e o card "Sem cliente ligado"). Assunções **A1–A8** (o usuário não respondeu às perguntas abertas; seguem como assunção): **A1** forma/URL/chip "🏢 Cliente" na 🦴 espinha do 📁 Projetos e botão 📇 no cartão da 🏢 Clientes · **A2** só leitura, nenhum `salvaCfg()` · **A3** R$ só para `CT_PAPEIS_FIN` (`clfVeFin`; lente, não segurança) · **A4** período padrão = ciclo de faturamento do cliente (`pcPeriodo`), lido até hoje, livre até 62 dias · **A5** projetos = contratos e planos com `clienteId` + frentes de parceria **pelo nome** da consultoria (`CLF_PC_POR_NOME`) · **A6** receita pela regra da Controladoria (`clfFin` espelha `ctAgrega`: `wFat`, `ctCustoBase`, `ctContratoDe`); plano cujo `p.contrato` é a parceria não gera nota própria · **A7** leituras automáticas só até 62 dias (`CLF_AUTO_DIAS`); o resto (ciclo longo, "plano desde o início") atrás de botão "ler" · **A8** semáforo só o manual da linha `sr_<KEY>` (`GET /api/config?sr=KEY`, lote de 12, 3 em paralelo, TTL 10 min). **`clFicha(cli, per, o)` é pura** (sem rede, sem gravar); só **`clfGarante(F)`**, chamada por `clfRender`, dispara leituras (`/api/tempo?desde&ate` em `estado.clf.tempo`, chave `de|ate`, uma em voo por chave, falha não se repete sozinha). Fontes únicas reusadas e os ajustes em módulos existentes: `consumoContrato(c, wl0)` e `amsConsumoCiclo(c, cyc, wl0)` aceitam a lista de worklogs; o `volta` de `ctGaranteReal` e o `rpReRender` também redesenham a ficha. **Regras:** leitores não criam objetos na `cfg` (`clfSnap`/`clfRestaura` desfazem o que os leitores de outros módulos criam); usar `clfCenario(p)` e nunca `pcLista()`/`rpPlanos()`/`rpCenario()` no render; `ctConsumoHoras`/`rpGaranteReal` só com guarda; `esc()` em texto e `escA()` em atributo para tudo da `cfg`/`sr_`; callbacks assíncronos conferem `estado.vista==='clficha'`; cada bloco é montado à parte (um que lança vira aviso só no bloco). **Revisão independente (2026-11-18):** (a) plano de horas sem `p.contrato` cujo `p.projeto` é `f.proj` de parceria ligada não gera nota própria (`donoPar` em `clfNotas`) e a linha da parceria diz "(inclui o plano …)"; (b) **`estado.clf.forca`**: o ↻ Atualizar liga; as leituras seguintes vão com `nocache=1`, `clfTempoAcha`/AMS ignoram `estado.ctrl.tempo`/`estado.ams.dados`, `ctGaranteReal(c, forca)` relê as horas abertas e a flag desliga sozinha quando não há leitura em voo; (c) `clfDataValida` (AAAA-MM-DD possível, ano ≥ 2000) vale em `clfPeriodo`, `leURL` e `clfTempoPede` (nunca pede `desde>ate`); campo de data ignora ano < 2000 e espera 400 ms; período > `CLF_AUTO_DIAS` sem leitura mostra `[data-clf-ler-per]`; (d) AMS futuro/encerrado = consumo `fora` ("fora da vigência"), sem `lerChave`; `[data-clf-apur]` só no AMS; (e) `clfDtBR` escapa; `clfSnap` também desfaz `equipe[].regras`. Testes agora: calc 42, tela 130 (26 casos). **Fora:** evolução de 12 meses, cliente explícito na parceria, PDF/resumo, saldo desde o início da vigência, R$ recortado no servidor — desdobrados em **R218–R222**. **Testes** (fora do repo, em `clientes-plano/`, porta **8796**): `ficha-calc-test.mjs` (36, `node --test`) e `ficha-tela-test.mjs` (Playwright, 100 asserções, 19 casos, via `roda.sh 8796 ficha-tela-test.mjs`) sobre `servidor-ficha.mjs`. Plano em `clientes-plano/plano-fable.md`; desenho em `docs/ficha-cliente-2026-11-18.md`.
+- **🤖🕘🧾🎙🧭 Bot do Teams com botões e 1 toque · hora da reunião no convite · 🧾 por chat e por voz · cockpit do gerente (R286 · R117 · R308 · R085 · R262, 2026-12-07, a pedido do usuário: "Faça o R308 r117 R085 R286 e r262 planeje no fable execute em outro modelo mais barato"; planejado por um modelo e executado por outro mais barato em 7 tarefas — T1 hora do convite, T2 links do bot, T3 relato pelo chat, T4 voz, T5 servidor do cockpit, T6 tela do cockpit, T7 entrega —, plano em `r308-plano/plano-fable.md` no scratchpad):** **Decisões do usuário (todas as recomendadas):** **D1** R308 = **link de 1 toque** (o worklog sai no usuário da pessoa, com o token dela e a 🚧 trava do planejamento; nada de Clockwork — o zero clique virou o R338) · **D2** R117 = **botões com link assinado** (`/bot.html`, 30 min, uso único; "sim"/"não" continuam) · **D3** R085 = o bot **lista** e o app **confirma**, mais "🎙 Conduzir por voz" no 🧾 · **D4** R262 = aba "🧭 Meus projetos" no 📁 Projetos, "👥 Todos" aberto a qualquer identificado (sem R$). **Formatos:** (1) token do link `base64url(JSON).base64url(HMAC)` com `{t:'pv', k:<hash 16 hex>, n, ac:'confirmar'|'cancelar', exp}` (prévia de ticket) ou `{t:'cv', id, a, ac:'cancelar', exp}` (pedido de horas), chave `sha256('bot-link|' + (HUB_SEGREDO || TEAMS_BOT_SECRET || CRON_SECRET))`, 30 min, URL `<painel>/bot.html#t=<token>&a=<confirmar|cancelar>` (no fragmento); sem segredo os cartões saem sem botões; (2) mapa `teams_bot` por pessoa com `n` (nonce), `nome`, `email` e `feito:<n>` (prévia já usada); (3) linha **`botrel_<accountId>`** = `{v:1, em, dia, texto, ia, itens, avisos}`, 2 h, só a própria pessoa lê (`POST /api/criar {meus:1, doBot:1}`); (4) coluna opcional **`hora`** (`HH:MM`) em `jirainsight_convites` (`supabase/migrations/20261207_convites_hora.sql`, aplicada à mão; sem ela o convite segue às 09:00 e a resposta diz `horaGuardada:false`); (5) `GET /api/config?srs=1` = `{ok, em, n, truncado, itens:{KEY:{saude, resumo, atualizadoEm, por, proximos, riscos, rev}}}` (nunca `hist`, nunca accountId); (6) **`CKP_PESOS`** (bloqueio vencido 100 · vermelho 90 · bloqueio crítico 80 · vencidos 60 · nunca atualizado 55 · status report velho 50 · amarelo 40 · divergente 35 · parados 30 · horas ruim 25 · consumo alto 20 · horas médio 10). **Servidor (sem função nova — 12):** `api/_lib/botLink.js` (fonte ÚNICA, formato v1 no cabeçalho) e `api/_lib/botRelato.js` (`botRelatoIntent` pura, `botRelato`, deps trocáveis); no `api/teams.js` `botPendMuta`/`botPendReivindica` (escrita condicional ao `updated_at`), `botCriaDaPrevia` e `botLinkRota` (`POST {botlink:{tok,acao}}` ANTES do gate do `CRON_SECRET`); `api/apontar.js` ganhou `sbInsertConvites` (cai sem a coluna `hora`) e `conviteRecusaBot`; `api/criar.js` exporta `meusAnalisa` e ganhou `doBot`; `api/config.js` a leitura `?srs=1` (`statusReportLote`, 1 consulta `id=like.sr_*`). **Tela:** `public/bot.html` (página estática: só um POST muda algo, com a aba visível e depois de 2 s), `?cvc=` e `?mtbot=1` no `29-url-topo.js`, `cvLinkTenta` no `13-apontar.js` (`#cv-link-aviso`, lança em 3 s, "Não lançar agora"), selo `.cv-hora` 🕘 no 13 e no 19, `mtItensDe`/`mtCarregaDoBot` e o aviso `.mt-bot-aviso` no `14b-meus-tickets.js`, **`public/js/14d-meus-voz.js`** (prefixo `mtv`, `#mt-voz`; puras `mtvNorm`/`mtvTempo`/`mtvIntent`/`mtvPergunta`) e **`public/js/20f-cockpit.js`** (prefixo `ckp`, vista `cockpit`, aba do 📁; `ckpLinhas` fonte ÚNICA, `ckpUrgencia` + `CKP_PESOS`, `ckpSaudeSug`; URL `cke/ckc/ckg/cko`). **REGRAS que ficam:** (a) o bot **continua sem gravar worklog e sem guardar token** — quem lança é o app, com o token da pessoa e a trava do planejamento; (b) a prévia e o botão disputam a MESMA linha com escrita condicional — um pedido vira UM ticket; (c) **GET nunca muda nada** no link: só o POST do `/bot.html`; (d) a voz só grava com a palavra **confirmar** (`mtExecuta`), a trava e o pedido de token ficam na tela; (e) a tela do cockpit só lê, nunca mostra R$ e **nunca transforma dado faltando em 0**; (f) convite sem a coluna `hora` segue às 09:00 (o código funciona antes e depois do SQL); (g) card/lista nova de urgência de projeto reusa `ckpUrgencia`/`CKP_PESOS`, nunca refaz a conta. **Testes** (fora do repo, scratchpad `r308-plano/`; contagens REAIS): `r286-servidor-test` 19 (13 falham antes) · `r286-tela-test` 38 (17) · `botlink-test` 30 (29) · `botlink-tela-test` 59 (o bloco do `/bot.html` falha inteiro antes) · `botrelato-test` 26 (20) · `botrelato-tela-test` 31 (20) · `mtv-puro-test` 107 e `mtv-tela-test` 55 (módulo novo) · `srs-servidor-test` 15 (12) · `ckp-puro-test` 131 e `ckp-tela-test` 116 (tela nova); regressão da entrega anterior `acoes-servidor` 35, `lemb-servidor` 62, `lemb-tela` 106, `acoes-tela` 63/64 (o bloco A10 do ranking falha também na `main`: depende da data, numa segunda o ranking lê a semana anterior). **Ficou de fora (roadmap):** R333 (bot: "aponte … às 14h" e a hora no convite próprio), R334 (botões que respondem no chat, `Action.Submit`), R335 (voz: corrigir/voltar, ditado contínuo, ler candidatos), R336 (cockpit na 🏠 Início e no relatório de sexta), R337 (semáforo sugerido com os marcadores do 📋 e foto por projeto), R338 (zero clique pelo Clockwork, que era o R308); R182, R289, R309, R004, R118, R263, R274 e R257 reescritos. **Jira:** R286 = História JI-806, R117 = JI-498, R308 = JI-849, R085 = JI-421, R262 = JI-819. **Notion:** processos TI-14-018 (bot), TI-14-007 (apontamento e convite com hora), TI-14-010 (reuniões), TI-14-008 (🧾 voz) e TI-14-026 (cockpit). **Não verificado em produção:** o fluxo do Power Automate preservando os botões e o `#t=`, Safe Links/prévia de URL abrindo o `/bot.html` (pior caso: um ticket que a pessoa pediu há < 30 min é criado sem o clique dela), o SQL da coluna `hora`, a voz real (`SpeechRecognition` só com objetos falsos), a IA real na análise do relato. **[Manual step]s:** JI-869 (SQL da coluna `hora`), JI-870 (testar os botões no Teams), JI-871 (testar "hoje fiz …"), JI-872 (criar `TEAMS_BOT_SECRET` na Vercel e no fluxo), JI-873 (testar a voz no Chrome/Edge e no celular), JI-874 (conferir o gerente de cada projeto). **Risco:** aba aberta com o JS anterior não entende `?cvc=`/`?mtbot=` nem o selo 🕘 até recarregar. Documento: `docs/bot-voz-cockpit-2026-12-07.md`. **Revisão independente (2026-12-07, 10 achados corrigidos):** corrida do `?cvc=` (tocar em ✓ Apontar, ✕ ou Confirmar todos durante a contagem para a contagem e o convite em voo — `cvEmVoo` — nunca recebe um 2º pedido; `cvLinkLanca` sai com botão desligado/convite que já não é pendente) · a AÇÃO vale a do TOKEN (`ac` assinado; pedido diferente = só ver; no `/bot.html` cancelar/desistir nunca roda sozinho: `#bl-cancelar` exige o toque, só o criar tem a contagem de 2 s) · o token leva `sha256(chave)[:16]`, não o e-mail · falha ao criar grava `feito:<n>.erro` e o link diz "Não consegui criar — peça de novo ao bot" (try/catch nos dois caminhos) · a coluna `hora` só é dada como ausente com `PGRST204`/`42703` E a palavra hora · sem lookbehind no `14d-meus-voz.js` (Safari < 16.4) · cockpit devolve o foco ao controle da mesma linha e não apaga o `ckc=` antes do catálogo chegar · prévia que não pôde ser guardada sai sem botões ("⚠ Não consegui guardar a prévia — repita o pedido em instantes.") · leitura dos convites que falha diz "Não consegui ler os seus convites agora — tente de novo" (o `cvLink` fica para a próxima leitura) · `?srs=1` com `order=id`. Testes: `revisao-test` (`node --test`, 12 — 11 falham antes), `revisao-tela-test` (Playwright, 9 — 6 falham antes) e `revisao-cockpit-test` (Playwright, 6 — 5 falham antes); `botlink-test` 30 e `botlink-tela-test` 60 (A16–A18 e A25–A26 reescritos de propósito: cancelar agora espera o toque). **Limite conhecido (anterior à entrega, não corrigido):** a corrida entre APARELHOS no `respondeConvite` do `api/apontar.js` (dois aparelhos confirmando o mesmo convite ao mesmo tempo).
+- **⚡🔔⏳🧹 Histórico de ações leve (R296) · lembrete de planejar o dia (R210) · resumo semanal do ⏳ no Teams (R103) · órfãos da grade de parceiros (R299) (2026-12-06, a pedido do usuário: "planeje no Fable e execute em um modelo mais barato" as quatro funcionalidades; planejado por um modelo e executado por outro mais barato em 7 tarefas — T1 servidor do histórico, T2 tela do histórico, T3 lembretes (lib + cron), T4 resumo semanal, T5 tela dos lembretes, T7 órfãos, T6 entrega —, plano em `r296-r210-r103/plano-fable.md` no scratchpad):** **Decisões do usuário (todas as recomendadas):** **D1a** o histórico mora em linhas próprias `acoes_<dia>_<accountId>` em `jirainsight_config`, 180 dias, e as entradas antigas de `cfg.auditoria` ficam visíveis como "Anteriores" · **D2a** lembrete de planejar o dia com padrão do time **09:30**, cada pessoa muda a própria hora (07:00–12:00, de 30 em 30 min) ou desliga · **D3a** o gestor vê só a **CONTAGEM** ("🔔 Lembrete de planejar: enviado a N pessoa(s); M planejaram depois.") no cartão diário do Teams do dia seguinte, nunca nomes · **D4a** resumo semanal do ⏳ no último dia útil a partir das 16:30, DM + push, **sem IA**, cada pessoa pode desligar. **Premissas (avisadas ao usuário):** os lembretes nascem **DESLIGADOS** para o time (gestor/admin liga na ⚙️ Central › cartão do Teams › ⏰ Lembretes do time) · ler o histórico passa a **exigir identidade** (todo identificado continua vendo o de todos) · R299: mover **nunca soma** sobre dia que o destino já tem, e apagar guarda cópia na lixeira `pcrx_<contrato>` (sem tela de restaurar). **Formatos:** (1) **`acoes_<AAAA-MM-DD>_<accountId>`** = `{v:1, dia, a, nome, n, corte?, ev:[{i,q,acao,t?,de?,para?,motivo?,ok}]}` (`i` = id gerado no navegador, idempotente; ≤ 400 eventos por pessoa e dia, `n` segue contando; `a`/`nome` vêm da identidade, nunca do corpo; poda de 180 dias); (2) **`cfg.lembretes = {plano:{ativo,hora}, resumo:{ativo,hora}, por, em}`** (chave de PAPEL em `CHAVES_PAPEL`; ausente = tudo desligado); (3) **`lemb_<accountId>`** = `{v:1, plano:{on,hora}, resumo:{on}, em}` (preferências da pessoa; ausente = ligado e na hora do time; só ela grava); (4) **`lbdia_<AAAA-MM-DD>`** = `{v:1, dia, plano:{[acc]:{em,n,ok}}, resumo?:{sem, p:{[acc]:{em,n,ok,h?,nota?}}}}` (só o servidor grava; 60 linhas; `n` = tentativas, `ok:null` reivindicado e sem resultado, `ok:false` falhou e tenta de novo enquanto `n < 2`); (5) **`pcrx_<contrato>`** = `{v:1, ops:[{em, por, f, p, cel:{"f|p|dia": célula}}]}` (até 30 operações por contrato). **Servidor (sem função nova — 12):** `api/_lib/acoes.js` (fonte ÚNICA, formato v1 no cabeçalho: `acoesLimpa`, `acoesMescla` por `i`, `acoesGrava` — INSERT ou PATCH condicional ao `updated_at`, 3 tentativas —, `acoesLe`, `acoesConta`, `acoesPoda`, `acoesAtende`) e a sub-rota **`?acoes=1`** do `api/config.js` (`POST {evs:[≤ 50]}`; `GET ?de&ate[&a]` — padrão 7 dias, máx. 92, teto 2000 eventos com `truncado`; `GET ?conta=1&de&ate` — contagem por pessoa, máx. 180 dias; identidade **sem `exigeToken`**, porque o envio roda em segundo plano e não pode abrir o pedido de token; `no-store`; banco fora = 502); `api/_lib/lembretes.js` (**peça comum**, formato v1 no cabeçalho: tabela **`LEMB_TIPOS`**, `lembCfg` (leitor, nunca cria), `lembPrefsLimpa`/`lembPrefsMescla`, `lembHoraDe`, **`lembPlanoAlvos`** (dia útil · time ligou · `discPublico` · vigência · pessoa não desligou · `hora ≤ agora < hora + 150 min` · `discPlanoPessoa` ainda não planejou · sem marca ou marca que falhou com `n < 2`), `lembPlanoMsg`, `LEMB_MSGS`, `lembReivindica`/`lembConfirma`/`lembPoda`, `lembPlanoRoda`, `lembResumoJanela`, `lembResumoRoda` (grupos de 5, orçamento de 45 s), `lembAtende`, deps trocáveis em `LEMB_DEPS`) e a sub-rota **`?lemb=1`** (`GET` → `{prefs, time, tipos, canais}`; `POST {acao:'prefs', prefs}` só a PRÓPRIA linha, hora fora da lista = 400; `POST {acao:'testar', qual}` manda o exemplo só a quem pede, 1 por minuto); `api/_lib/meuTempo.js` (`mtpQualidade` = **porte literal** do 09b, `mtpResumoSemana`, `mtpResumoMsg`); `api/_lib/parcerias.js` ganhou `parcOrfas`/`parcOrfasPlano`/`parcOrfasExecuta`/`parcLeTudo` e as ações **`orfas`**, **`orfas-mover`** e **`orfas-apagar`** do `?parc=1` (só gestor/admin/negócio; `dry:true` devolve a prévia "N vão · M ficam"; o pedido leva `n` — quantas células a pessoa viu — e `mudou` = 409; ciclo apurado só gestor/admin). **Cron (`api/teams.js`):** fase **`lembretes`** (depois do teste de dia útil, ANTES do ranking; só entre 06:30 e 14:30, só se o time ligou, pula com o tique já gasto) e fase **`resumoPessoal`** (depois do relatório de sexta; pula com `pesado`; cursor `teams_estado.ultimoResumoPessoal` = a segunda da semana, só avança quando restam 0 e não houve falha; recuperação na segunda de manhã); o `blocosDisciplina` do cartão do ranking leva a linha da contagem do lembrete; manual **`?tipo=lembretes&qual=plano|resumo[&dry=1][&confirmar=1][&agora=HH:MM]`** exige `CRON_SECRET`, sem `dry` marca e envia, resposta só com contagens. **Tela:** `public/js/15-alertas.js` — **`logAcao`** põe o evento numa fila (memória + `localStorage jirainsight_acoes_fila_v1`, teto 200) com `i` próprio e `acoesEnvia` sobe em lotes de 50 com debounce de 1,5 s, nova tentativa em 60 s e `keepalive` ao esconder a aba; `abreLogAcoes`/`laCarrega` = modal com 7/30/90 dias (`[data-la-per]`), filtros `#la-pessoa`/`#la-acao`/`#la-busca`, linhas "enviando…" da fila e o legado em `#la-legado` ("Anteriores"); `public/js/11-ranking.js` conta as ações do período pelo servidor (`rkAcoesGarante`, TTL 5 min) mais o legado e as pendentes; `public/js/31c-lembretes.js` (prefixo `lmb`, `lmbCardHTML` = `#lmb-card` "⏰ Meus lembretes" com `[data-lmb-on]`, `[data-lmb-hora]`, `[data-lmb-testar]`, `[data-lmb-retry]`, e `lmbTimeHTML` = `#lmb-time` com `#cf-lemb-plano-ativo/-hora` e `#cf-lemb-resumo-ativo/-hora`; o leitor `lmbCfgTela` nunca cria `cfg.lembretes`, só o setter `lembCfgSet` cria e faz UMA `salvaCfg()`); tipo de push **`lembretes`** no `31b-push.js` e no `push.js`; `public/js/16k-parcerias-orfas.js` (prefixo `pto`, `ptoAbre`, modal `#pto`; botão `[data-ptg-orfas]` e selo "fora da equipe" na 🗓 grade, só para quem pode). **Textos das mensagens** em `lembPlanoMsg`/`mtpResumoMsg` (push sem link, e-mail nem R$; DM do Teams com o link do app e a linha "Para mudar o horário ou desligar: ⚙️ Central de configurações › ⏰ Meus lembretes."). **REGRAS que ficam:** (a) **`salvaCfg()` só sobe quando a cfg mudou** — guarda `cfgIgual(cfg,_cfgBase)` no `salvaCfgRemota` (01): chamada sem mudança é no-op, então os `salvaCfg()` espalhados depois de `logAcao(…, false)` não regravam mais a configuração inteira; (b) **histórico = `logAcao`, nunca `cfg.auditoria`** (campo só de leitura para o legado; tela nova que registre ação chama `logAcao` e ponto); (c) **lembrete novo = uma linha em `LEMB_TIPOS` + uma fase no cron; a marca (`lembReivindica`) vem ANTES do envio** — dois tiques ao mesmo tempo disputam a mesma linha por escrita condicional ao `updated_at` e quem perde sai com a lista vazia; o pior caso é um lembrete perdido, nunca em dobro; (d) **nota do ⏳ = `mtpQualidade` nos dois lados** (`09b-meu-tempo.js` e `api/_lib/meuTempo.js`), preso pelo gate de paridade `scripts/check-meutempo-paridade.mjs` (13 conjuntos, entrou no `npm run check`; 2 mutações reprovadas de propósito) — mexeu num, mexa no outro; (e) o lembrete e o resumo só saem em dia útil, fora de ausência e vigência, e a resposta de qualquer rota/cron traz **só contagens** (nenhum nome). **Defeitos achados:** (1) as entradas de `cfg.auditoria` **não tinham `id`**, então a mescla de três vias perdia ações de uma pessoa quando duas registravam ao mesmo tempo (agora cada evento tem `i` e vive fora da cfg); (2) em `public/js/09b-meu-tempo.js` um comentário `//` no MEIO da linha engolia `if(!w.e) segSemEpico+=s;` — a parte "épico" da nota de qualidade valia sempre 15 e o aviso/dica do épico nunca apareciam; agora quem tem horas sem épico vê a nota real (ex.: 78% das horas sem épico → de 100 vira 89); (3) horas de um projeto removido do contrato não apareciam em lugar nenhum da grade e a rota nem deixava apagar (R299). **Testes** (fora do repo, scratchpad `r296-r210-r103/`, fixtures `fixture-base.mjs` + `roda.sh`, `servidor-acoes.mjs`, `servidor-lemb.mjs`, `servidor-orfas.mjs` + `orfas-roda.sh`, `sb-falso.mjs`; contagens REAIS): `acoes-servidor-test` (`node --test`, 35 — 32 falham no código anterior) · `acoes-tela-test` (Playwright, 67 asserções — 51 falham antes) · `lemb-servidor-test` (62 — 57) · `lemb-tela-test` (Playwright, 106 — o código anterior aborta no 1º elemento ausente) · `resumo-servidor-test` (35 — 32) · `meutempo-invar-test` (18 — 12) · `orfas-servidor-test` (57 — 49) · `orfas-tela-test` (Playwright, 64 — 17 falham e blocos abortam) · gate `check-meutempo-paridade` (13 conjuntos, 2 mutações reprovadas). **Ficou de fora (roadmap):** R327 (tirar `cfg.auditoria` da config de vez e o servidor recusar cliente que ainda grava nela), R328 (histórico: exportar, filtrar por projeto, contagem do ranking além de 180 dias), R329 (resumo semanal com parágrafo de IA e tendência de 4 semanas), R330 (gestor ver os nomes dos lembrados na 🧭 — só se o usuário quiser; ele escolheu só a contagem), R331 (♻ restaurar da lixeira dos órfãos, liga ao R300); R004, R018, R021, R213, R209, R211, R300 e R301 reescritos. **Jira:** R296 = História JI-801 (épico JI-307), R210 = JI-491 (JI-308), R103 = JI-368 (JI-303), R299 = JI-788 (JI-305). **Notion:** processos TI-14-015 (Configuração), TI-14-016 (Integrações), TI-14-025 (📆 Hoje), TI-14-012 (Análises, ⏳ Meu tempo), TI-14-028 (iPad/push) e TI-14-030 (Parceiros). **Não verificado em produção:** a projeção JSON do PostgREST (`select=n:data->n`; há queda para `select=data`), o atraso do cron do GitHub (o lembrete tem janela de 150 min exatamente por isso) e o webhook de DM do Teams. **[Manual step]s:** ligar os lembretes do time na ⚙️ Central e escolher as horas; depois do merge rodar `?tipo=lembretes&qual=plano&dry=1` e `&qual=resumo&dry=1` com o `CRON_SECRET`; conferir que `TEAMS_DM_WEBHOOK_URL` está na Vercel e usar o "Enviar um exemplo" do cartão ⏰; abrir o 🧹 Órfãos de cada contrato real. **Risco:** aba aberta com o JS anterior ainda empilha em `cfg.auditoria` até recarregar (R327). **Revisão independente (mesmo dia, 9 achados corrigidos):** o evento do histórico guarda `a` (accountId de quem fez) e o envio só leva os da identidade atual — sem identidade o evento não entra, mais de 7 dias sai, o `a` não vai no POST e o ranking/modal só contam os pendentes meus · a fila do `localStorage` é gravada unindo por `i` com o que outra aba gravou · o `logAcao` dos órfãos vem ANTES de conferir `ptoAberto()` e o 409 de conflito traz `parcial:{movidas|apagadas,h,meses}` ("Parte foi feita: N células") · `orfas-mover/apagar` sem `dry` exigem `n` inteiro ≥ 0 · lembrete entregue só por push conta (`pushEnviaPara` devolve `okIds`; só-push sem inscrição não conta) · recusa do servidor à chave `lembretes` desfaz `cfg.lembretes` e avisa · preferência que falha desfaz só o campo dela · `acoesConta` pagina (10 páginas/mês) e devolve `truncado` (o ranking diz "⚠ contagem parcial") · recuperação de segunda do resumo só com cursor não vazio e o limite de 2 tentativas vale para a semana inteira (`previas`). Limites conhecidos (não corrigidos): resumo em time muito grande (leitura > ~25 s não envia nada naquele tique — R332) e ausente no dia do envio fica sem o resumo da semana, de propósito. Documento: `docs/lembretes-historico-orfaos-2026-12-06.md`.
+- **🛠️ AMS do parceiro: pré-apuração pelos chamados do Jira (R108, 2026-12-03, a pedido do usuário: "os chamados de AMS das consultorias já têm as horas apontadas no Jira antes de a planilha do parceiro chegar — avaliar uma pré-apuração, substituída pela oficial quando a planilha for importada"; planejado por um modelo e executado por outro mais barato em 4 tarefas — motor, tela, grade/Odoo/caixa, aceite —, plano em `r108-plano/plano-fable.md` no scratchpad):** diagnóstico — a frente 🛠️ AMS previa só pela estimativa mensal (`f.estMes`), não tem profissional alocado (o realizado da grade exige alocação) e o Jira era só a dica ▫ casada pelo projeto INTEIRO; no DCP só 5 de 16 chamados seguem "Cast > Axia | INC…" (há RITM sem prefixo, números de 6 dígitos de outro sistema, reunião, não faturável), nenhum usa label/componente/Organização — um filtro só por prefixo perderia horas reais. **Decisões do usuário (todas as recomendadas):** **D1a** regra por texto no título + revisão ticket a ticket lembrada · **D2a** botão "Gravar como pré-apuração" que substitui a estimativa na previsão do ciclo, nas 🧾 próximas notas, no 💰 caixa e na comparação do Odoo, sempre marcada **◇ pré** (nunca "apurado") · **D3a** horas FATURÁVEIS dos chamados da frente, de quem apontou (por pessoa e chamado; subtarefa soma no principal; não faturável fora e informado) · **D4a** a oficial SEMPRE substitui a pré, a pré nunca sobrescreve oficial, a tela mostra a diferença Jira × oficial, ciclo em andamento = pré parcial até hoje + estimativa do resto. **Modelo (tudo na `cfg`, nenhum worklog nela):** `f.jira = {termos:'Cast > Axia; INC0', tk:{'DCP-14':1,'DCP-1':0}}` só em frente `ams` (`termos` = trechos do título separados por `;`, sem acento/caixa; `tk` = SÓ as exceções decididas à mão, 1 entra · 0 ignora nesta frente, como mapa para a mescla de três vias; teto `PC_PRE_TK_MAX`=300; leitores NÃO criam `f.jira`, só os setters `pcPreTermosSet`/`pcPreTkSet` e quem chama faz `salvaCfg()`; `pcCopia` leva os termos e não as exceções) e a pré gravada é **`c.apur[ym][fid] = {h, fonte:'jira', pre:true, n, em, por[, parcial, ate]}`** — o MESMO lugar das apurações, por isso `pcFrPeriodo`, nota, Odoo e caixa não mudaram de conta; a leitura do Jira só vive em memória (`estado.parcerias.pre`, TTL 5 min). **Funções:** no 16h (puras) `pcPreNorm`, `pcPreRegra`/`pcPreRegraCom`, `pcPreCasa`, `pcPreFrentesDoProjeto`, `pcPreDonoDe`/`pcPreDonoLista` (a MESMA classificação da dica ▫ da grade), **`pcPreCalc(c,f,per,tempo,o)` = fonte ÚNICA** (dono do chamado: `tk=1` › termo em exatamente 1 frente › ninguém; `tk=0` tira o termo desta frente; 2 frentes disputando = `conflitos`, não soma em nenhuma; só `w.p===f.proj` e dia em `[ini, min(fim,hoje)]`; faturável = `w.f` que o servidor já calcula "tipo E tipo do pai"; soma em segundos; resposta de `/api/tempo` que não é `custom` ou não cobre o ciclo = `fora-da-leitura`, nunca um número), `pcPreGrava` (não chama `salvaCfg`; `motivo` oficial · vazio · sem-regra), `pcApurOficial`; no 16b `pcFrPeriodo` devolve `pre`, `pcPlanejamentoFrentes` `nPre`/`soPre`, `PC_FONTE_ROT.pre`; **invariantes testados** I1 contrato sem `pre` e sem `f.jira` = JSON idêntico ao de antes (+ pixel-diff 0 da 🗓 e da 🤝 só com alocação) · I2 pré não sobrescreve oficial · I3 oficial vence sempre (`pcImpMescla` → `acao:'troca-pre'` para planilha parcial ou completa, modal ✔ apurar com a pré como placeholder — digitar o MESMO número grava a oficial —, ✔ Apurar pelo timesheet) · I4 pré completa NÃO trava o realizado de quem não é gestor (`pcGradeValida` e `parcApurFechada` do servidor `&& !pre`) · I5 ciclo em andamento `{parcial, ate:hoje}` · I6 Σ chamados = Σ pessoas = h e chamado nunca em duas frentes. **Tela** `public/js/16j-parcerias-pre.js` (prefixo `ppa`, modal `#ppa`, `ppaAbre(cid,fid,ym)`, estado `_ppa` zerado ao fechar, todo redesenho depois de `await` confere `ppaAberto()`): campo "Reconhecer no Jira" (`[data-pc-fr="cid|fid|jiraTermos"]`) em ⚙️ Dados do projeto da frente AMS, linha `.pc-pre-l [data-pc-pre-l]` + botão `[data-pc-pre]` no cartão (sem `f.proj`: "vincule ao projeto do Jira"), botão por ciclo na tabela 🧾 Previsão e apuração por ciclo (`data-pc-pre="cid||ym"`, marca `.pc-fc-pre` ◇ e aviso `.pc-so-pre`) e na faixa da 🗓 grade (`[data-ptg-pre]`, que também faz a dica ▫ da frente AMS com regra contar só os chamados da frente); no modal `[data-ppa-tot]`, ✅ `[data-ppa-tk]` (`[data-ppa-tira]`), ❓ `[data-ppa-sem]` (`[data-ppa-inclui]`/`[data-ppa-ignora]`), ⚠ `[data-ppa-conf]`, 🚫 `[data-ppa-ign]` (`[data-ppa-volta]`), `[data-ppa-nf]`, `[data-ppa-trunc]`, `[data-ppa-parcial]`, `[data-ppa-oficial]` (sem botão de gravar), `[data-ppa-gravar]` (UMA `salvaCfg()` + `pcLog` + `logAcao('parc-pre-apurar')`), `[data-ppa-salva]`, `[data-ppa-limpa]`; **nada grava antes do botão** (incluir/ignorar/termos mexem só em `_ppa`); 🧾 Odoo (16c) marca o item `◇ pré`, a descrição diz "pré-apuradas pelo Jira" (nunca "apuradas") e há aviso `.pc-plano-pre` antes do Aplicar (não bloqueia; o campo `pre` não vai ao servidor do Odoo); 💰 caixa (16f) marca `.pc-cx-pre` com legenda. **Leitura:** `GET /api/tempo?desde&ate` do ciclo (a MESMA URL da grade, divide o cache), só ao abrir o modal — nada é lido ao desenhar a 🤝; `nocache=1` só no ↻ e em `tkNocacheHoras()`; o único ajuste de servidor é `meta.truncado` em `api/tempo.js` (sem função nova). **Permissões:** ver = todos; gravar = `pcPodeEditar()` (sem identidade pede e continua). **Revisão do orquestrador:** a legenda "◇ pré-apuração pelo Jira" da tabela por ciclo só aparece com pré (`temPre||P.nPre`), senão mudava a 🤝 de quem não usa. Sem vista nova (NAVCAT, ABAS, menus e `AJUDA_MAPA` intactos); `GUIAS.parcerias` e `GUIAS.parctime` ganharam passo. **Testes** (fora do repo, scratchpad `r108-plano/`, `roda.sh <porta> <teste>`, fixture `servidor-r108.mjs` + `dcp-fixture.mjs` com o conjunto DCP): `r108-modelo-test` (node + vm, 129 — invariância por JSON contra o 16b/16h anteriores em 6 contratos), `r108-servidor-test` (`node --test`, 8), `r108-revisao-test` (Playwright, 36), `r108-tela-test` (Playwright, 97), `r108-grade-test` (Playwright, 72) e `r108-e2e-test` (Playwright, 75, duas pessoas: termos → pré do ciclo fechado → previsão/notas/caixa → Odoo → ciclo seguinte por outra pessoa → planilha parcial e completa → pré recusada → ↺ oficial e regravar → duas sessões na mescla de três vias → celular 390 por toque); regressão `parc-modelo` 148, `parc-servidor` 45, `parc-cadastro` 116, `parc-fontes` 75, `parc-digitado` 10, `ipad-negocio` 379, `contratos-manut` 122, `menus` 186, `check-rentab-paridade` e `check-kpi-paridade` verdes. **Revisão de código (mesmo dia, 8 achados corrigidos):** só disputam o chamado as frentes VIGENTES no ciclo (`pcPreVigente`; contrato renovado/⧉ não conflita com o antigo; conflito entre contratos leva o `PC-00n` no nome) · `pcNotasPendentes` leva `nPre`/`soPre` e as 🧾 Próximas notas e o 🏠 Fechamento mostram o chip "◇ pré-apuração — falta a oficial" · `data-pc-pre` abre o modal sem identidade (antes do `if(!gestor)`) · `pcApurMesclaGuarda` (chamada no `cfgAdotaRemoto`, 01, com a base) impede o híbrido pré × oficial na mescla — vale a oficial inteira, salvo quando a oficial veio da base sem mudança e o outro lado gravou a pré (tirou a oficial de propósito) · ↻ que falha mantém o aviso com dados antigos e desliga o gravar · o texto digitado em "Reconhecer no Jira" é rascunho (`_ppa.rasc`) · a grade (`ci.preH`) e o resumo do cartão (`T.pre`) separam "◇ pré" de "✔ apurado" · a pré guarda `ks` (chamados usados), "Salvar só as escolhas" a refaz na mesma gravação e `[data-ppa-sobrepoe]` avisa chamado que mudou de frente. Teste `r108-revisao-test` (Playwright, 36; 24 falham antes; R4e–R4f são da conferência do orquestrador). **Ficou de fora (roadmap):** R310 (linhas por pessoa e dia do AMS na grade a partir do Jira), R311 (pré automática no fechamento do ciclo + aviso "ciclo fechou sem planilha", cron), R312 (casar por label/Organização/"Número do Chamado Cliente" e convenção de nomes do DCP; podar `tk`), R313 (conferência chamado a chamado Jira × planilha e vários ciclos de uma vez); R053, R107 e R302 reescritos. **Risco:** aba aberta com o JS anterior não conhece `pre` (trataria a pré completa como apuração fechada) — some ao recarregar. Documento: `docs/ams-parceiro-pre-apuracao-2026-12-03.md`. **Notion:** processo **TI-14-030** (Parceiros). **[Manual step]:** no contrato da Cast, vincular a frente AMS Axia ao projeto DCP e preencher "Reconhecer no Jira"; decidir com o time a convenção de título dos chamados do DCP (parceiro > cliente | nº); classificar DCP-14, DCP-16, DCP-3/4 e DCP-1 na 1ª pré-apuração real.
+- **🤖 Bot do Teams: apontar horas e consultar pelo chat (R116, 2026-12-02, a pedido do usuário; planejado por um modelo e executado por outro mais barato em 3 tarefas — servidor, tela, entrega — plano em `plano-r074-r116/plano-fable.md` no scratchpad):** o bot do Teams (2026-09-01, `botHandler` do `api/teams.js`) só criava tickets e o "⏱ Apontar" da prévia saía "no usuário do bot". **Decisões do usuário (todas as recomendadas):** **D1** o bot **NUNCA grava worklog** e nunca guarda token — "aponte…" cria um **convite para si mesmo** (a mesma linha de um convite de reunião em `jirainsight_convites`, `criado_por:'bot:teams'`, endereçada a quem pediu) que a pessoa confirma com **1 clique** no 📥 Inbox/⏱ Apontar, e o worklog sai **no usuário dela**, com o token dela e passando pela 🚧 trava do planejamento · **D2** "quanto eu apontei…?" é respondido **onde foi perguntado**, inclusive no canal (leitura pela conta de serviço, só as horas de quem perguntou, sem R$) · **D3** "responder a cobrança" fica fora (R004/R118, que citam o bot). **Regra de ouro:** intenção de horas **só com verbo no início + chave de ticket + tempo**; texto sem a chave segue para o mágico (criar ticket), como sempre — `botHorasIntent` devolve `null` e o `botHandler` segue o fluxo antigo. **Gramática:** `aponte|apontar|aponta|lance|registre… <tempo> no|em <CHAVE> [ontem|anteontem|segunda…domingo|dia 28|28/11|28/11/2026] [: comentário | - comentário]` (tempo `2h`, `1h30`, `45m`, `1:30`, `meia hora`; sem dia = hoje); consulta `quanto eu apontei hoje|ontem|na semana|semana passada|no dia X`, `quantas horas eu tenho/fiz…`, `minhas horas`, `meu dia`. **Validações** (cartão "🤖 Não apontei" com o motivo): ticket conferido no Jira pelas credenciais do bot (inexistente/sem permissão = recusa; concluído = aviso), **1 min a 24 h**, dia futuro recusado, **até 30 dias atrás** (`BOT_HORAS_MAX_DIAS`), total do dia (apontado + pendentes no Inbox + este) **> 24 h recusa** e > 12 h avisa, **pedido repetido em 10 min não duplica** (`BOT_HORAS_DUP_MS`, o cartão diz "Já está no seu Inbox"). **Código:** `api/_lib/botHoras.js` (fonte ÚNICA, formato v1 no cabeçalho: `botHorasIntent` PURA, `botHoras`, deps trocáveis em `BOT_HORAS_DEPS`); `api/apontar.js` exporta `conviteProprio` (insere o convite próprio), `convitesPendentesDe` (o SELECT dos pendentes, agora único entre o `GET ?convites=1` e o bot) e `CONVITE_ORIGEM_BOT`; `GET /api/apontar?convites=1` passou a devolver **`origem:'bot'`**; `api/criar.js` só exporta `magicoTempoSeg/magicoTempoFmt`; `api/teams.js` só mexe na seção BOT (chamada `botHoras(...)` antes do mágico e 2 linhas na ajuda do bot) — sem função serverless nova. **Tela:** selo **`.cv-bot` "🤖 pedido seu no Teams"** no lugar do "por …" nos convites do 📥 Inbox (19) e do ⏱ Apontar (13). **Nota de confiança:** o e-mail de quem pergunta vem do **fluxo do Power Automate** (`usuario.email`), autenticado pelo segredo do bot; quem tiver o segredo poderia se passar por outra pessoa — o pior caso deste desenho é **um convite pendente que a vítima recusa** (nunca um worklog), e a consulta devolve horas já visíveis no ranking. **Ficou de fora (roadmap):** R308 (lançar direto pelo Clockwork depois do "sim" — zero cliques, exige `CLOCKWORK_ESCRITA=1` validado, pula a trava e, com o segredo vazado, lançaria horas como qualquer pessoa; decisão pendente), R309 (sem a chave do ticket, várias linhas, "o de sempre"); R004 e R118 reescritos (a cobrança individual deve levar o exemplo do bot e o link do Inbox), R289 cita o convite próprio. **Testes** (fora do repo, scratchpad `plano-r074-r116/`): `bot-horas-test.mjs` (`node --test`, 37 — 32 falham no código antigo; os 5 guardas G1–G5 passam nos dois) e `bot-tela-test.mjs` (Playwright, 18 asserções, fixture `servidor-bot.mjs`, `roda-bot.sh 8807`; 7 falham no front antigo). Documento: `docs/bot-teams-horas-2026-12-02.md`. **Notion:** processos **TI-14-018** (principal, o bot) e **TI-14-007** (convite próprio no apontamento). **[Manual step]:** confirmar que o fluxo do Power Automate manda `usuario.email` e testar de verdade "aponte 15m no <ticket de teste>" e "quanto eu apontei hoje?".
+- **📋 Plano aprovado ou devolvido no 📥 Inbox + motivo no Teams (R074, 2026-12-02, a pedido do usuário):** desde 2026-11-09 o dono do
+  plano recebia DM do Teams + push quando o gestor decidia, mas o texto não levava o motivo e o 📥 Inbox não mostrava nada (só os cards
+  da Início). Decisões do usuário — **(1)** a DM do Teams leva o **comentário do gestor (≤ 300 caracteres + "…") e o nome de quem
+  decidiu**; o push segue SEM o comentário (tela bloqueada) · **(2)** plano **aprovado** também aparece no Inbox e conta no selo até
+  "✓ Visto"/abrir ou 7 dias · **(3)** **devolvido** fica até reenviar, dispensar (✕) ou 21 dias · **(4)** o "visto" mora **no servidor,
+  por pessoa** (vale em qualquer aparelho). **Servidor:** `api/_lib/planAviso.js` (funções PURAS, formato v1 no cabeçalho): `planDecisoesDe(rows,
+  vistos, agoraMs)` → `{chave:"<planoId>|<emISO>", id, semana, status, em, por, comentario(≤800), versao}` (só o status ATUAL com o `em` dele,
+  fora vistos e velhos, devolvido antes de aprovado, teto `PLAN_AVISO.MAX`=12), `planVistosMescla` (valida `RE_CHAVE_DECISAO`, poda 60 dias e 40
+  chaves), `planTextoTeams`, `planNomeDe` (tira e-mail; vazio = "gestor"); no `api/config.js`: `planDecisoesMinhas` (lê os planos + a linha de
+  vistos em paralelo) e `planAvisoMsgs` (monta o Teams COM comentário e o push SEM). O `acao:'meu'` devolve **`decisoes`** (`null` = não consegui ler;
+  o plano responde mesmo assim); **`acao:'visto' {chaves[≤20]}`** fica ANTES da seção só-de-gestor, qualquer identificado, grava só a PRÓPRIA linha
+  **`planav_<accountId>`** em `jirainsight_config` (`{v:1, vistos:{chave:ISO}}`, nunca a `default`, merge-duplicates). **Tela:** nenhuma leitura nova
+  no boot — o Inbox reusa o MESMO `meu` da Início via `mpGaranteMeu` (04, guarda `mp.decisoes`, só quando a resposta traz lista); `mpDecisoes()` é
+  leitor, `mpTiraDecisoes(plano)` tira a decisão ao enviar/retirar/reabrir; no 19, `inboxPlanoDecisoes()` (filtra o Set otimista `estado.inbox.pdVistos`),
+  `inboxZeraPd()` (identidade trocada/esquecida zera tudo), `inboxPdVisto(chave)` (otimista, desfaz com aviso se o POST falha), seção **`#ib-pd`** (a
+  PRIMEIRA do Inbox; `[data-ib-pd-abre]` → "Corrigir e reenviar →"/"Abrir o plano →", aprovado aberto já conta como visto; `[data-ib-pd-visto]` ✕ no
+  devolvido, "✓ Visto" no aprovado; comentário do gestor só por `esc`), selo, KPI "📋 Decisões do seu plano" e `ABAS_N.inbox`. Na Início, "📥 Convites e
+  aprovações" desconta a decisão DEVOLVIDA da semana atual (já conta no 💬 e no 📋 — não triplica). **Defeito achado:** o `.cv-lista` do modal de
+  convite tinha `max-height:190px` com rolagem e cortava a 2ª decisão — `#ib-pd .cv-lista` anula (app.css); CSS móvel e iPad no bloco do grupo inbox.
+  Testes (scratchpad `plano-r074-r116/`): `r074-servidor-test` (`node --test`, 21 — 20 falham no código anterior) e `r074-tela-test` (Playwright,
+  33 asserções, fixture `servidor-r074.mjs`, `roda.sh 8805`; 15 falham no código anterior). Processo Notion: **TI-14-011** (Planejamento semanal e
+  aprovação) atualizado. Roadmap: R074 entregue (saiu); R307 novo (histórico das decisões e resposta ao gestor pelo Inbox). Documento:
+  `docs/plano-decisao-inbox-2026-12-02.md`.
+- **🔔 Aviso no Teams do que a sincronização fecha ou reabre (R243, 2026-12-02, a pedido do usuário: o dono do roadmap quer saber quando o Jira
+  muda sem ele ver; decisões — DM ao responsável das Histórias, hoje o Diego; avisa cancelou, reabriu, entregou-por-saída, freio 409 e criação
+  em massa ≥ 10; sem teto de criação na 1ª rodada real: ≈60 Histórias novas no JI-307 com `sem-area`, classificadas por área depois):**
+  (1) **Quem recebe:** `avisaTeamsDM` (o mesmo fluxo `TEAMS_DM_WEBHOOK_URL` dos convites) para `RJ_DONO` = `ROADMAP_JIRA_RESPONSAVEL` (accountId; padrão
+  o do Diego); `ROADMAP_AVISO_EMAIL` (opcional) dispensa a busca do e-mail no Jira. (2) **Quando:** só em chamada que ESCREVE (sem `dry`) e só com um
+  dos 5 gatilhos — `cancelar`, `reabrir`, `entregue` (saída), freio 409 (`bloqueado: saidas|edicoes`) ou `criar ≥ RJ_AVISO_CRIAR_MIN` (10);
+  `rjAvisa` roda em `api/teams.js` depois do `rjSincroniza`, e o aviso lê só o que ESTA chamada fez (`rjEventosDe`), por isso cancelar/reabrir/entregue
+  são únicos por natureza (a História só muda uma vez). (3) **Conteúdo:** só ids `R###`, chaves `JI-n`, contagens e o link de uma JQL — **nunca
+  título, descrição ou segredo** (`rjAvisoMsg`; até 30 ids por grupo, o resto vira "+N"). (4) **Dedupe do freio:** assinatura (motivo + ids,
+  `rjFreioAssin`) + dia em `teams_estado.roadmapJiraAviso.freio` — o 409 repete enquanto o corpo repetir, o aviso sai 1× por assinatura e dia
+  (`freio-ja-avisado`). (5) **Não perder:** aviso que não saiu grava os ids em `teams_estado.roadmapJiraAviso.pend` (teto 100 por grupo) e a
+  próxima chamada que escreve os soma (`rjEventosSoma`). (6) **Nunca derruba a sincronização:** `rjAvisa` não lança e não muda o HTTP; a resposta ganha
+  `aviso:{enviado, motivo, n}` com motivo ∈ `''` · `dry` · `nada` · `freio-ja-avisado` · `sem-tempo` · `tempo` · `sem-webhook` · `sem-email` · `falha` ·
+  `erro` (teto de 4,5 s no envio e orçamento da função de 60 s). `dry=1` não envia, não lê nem grava estado: devolve `aviso.previa` (título e texto).
+  A CI (`roadmap-notion.yml`) imprime `aviso:{enviado,motivo,n}` e uma linha `::warning::` quando o aviso não saiu. (7) **Teste** (fora do repo,
+  scratchpad `roadmap-aviso-plano/roadmap-aviso-test.mjs`, `node --test`, 20 casos). Documento: `docs/roadmap-jira-2026-12-02.md`. **[Manual step]s
+  ainda abertos:** JI-525 (secret `CRON_SECRET` no GitHub), JI-526 (rodar o job `jira` com `dry=1` depois do merge e conferir contagens e `aviso.previa`),
+  JI-527 (criar a variável do repositório `ROADMAP_JIRA_ESCREVER=1`) e JI-528 (status Cancelado no fluxo do JI, R240). Desdobramento: R306.
+- **🎫 Roadmap do app → Jira, manutenção automática (escrita em 2026-11-18 no PR #233, que nunca foi mergeado; ENTREGUE na `main` em 2026-12-02, portada para a main de hoje, a pedido do usuário: "Sincronize o roadmap do Notion com o Jira, crie e
+  mantenha sincronizado os dois; se não formos criar determinada funcionalidade do roadmap nós cancelamos no Jira"):** decisões do usuário —
+  um **ÉPICO por área do app**, uma **HISTÓRIA por item do roadmap** (resumo `R### <título>`, rótulos `dexterity-hub`, `roadmap`,
+  `roadmap-R###`), **SUBTAREFAS** com a construção; **cancelado = Feito + resolução "Won't Do"** (ou "Não será feito") **+ rótulo `cancelado`**
+  (o fluxo do JI não tem status Cancelado — há um [Manual step] para criá-lo). A carga inicial (épicos JI-303..JI-310, uma História por item)
+  foi feita pelo MCP; esta entrega é a **manutenção**. (1) **Lib `api/_lib/roadmapJira.js`** = fonte ÚNICA (formato e regras no cabeçalho; deps
+  trocáveis em `RJ_DEPS`, como `DISC_DEPS`): `rjPlano(itens, historias, saidas)` (PURA: ações `criar` · `transicao` · `rotulo` · `resumo` · `desc` ·
+  `adotar` · `entregue` · `cancelar` · `reabrir` + `avisos`), `rjLeHistorias` (JQL `project = JI AND labels = roadmap AND labels = dexterity-hub AND
+  issuetype = "História"`, paginada, pede a propriedade `dexhub.roadmap`; **lança se a leitura vier cortada**), `rjAplica` (em série, pausa curta,
+  `AbortSignal.timeout(8 s)` em CADA chamada ao Jira, orçamento de 55 s contado do INÍCIO da requisição: a ação só começa se `agora + pior caso
+  dela (chamadas × 8 s)` couber — o que sobra vira `avisos.adiadas` e a CI repete (20 s depois, máx. 3 vezes, repassando `criadas:{R###:JI-n}`; `criar` ainda
+  faz uma busca ESPECÍFICA pelo rótulo `roadmap-R###` antes, porque a listagem pode não mostrar o recém-criado) —, Retry-After não numérico = 1 s; 429 só é retentado se `agora + espera + timeout` couber nos 55 s — senão a ação e as seguintes vão para `adiadas` (`avisos.motivo429`), sem virar erro, erro num item não para os outros, devolve só contagens + ids `R###`), `rjSincroniza` e
+  o parser `literalDe`/`leRoadmapApp` (o `roadmap-notion.mjs` o importa). **Regras do plano:** item sem história → `criar` no épico **JI-307** com
+  `sem-area` (já com a propriedade); `fazendo` + A fazer → transição 21; `planejado`/`avaliacao` com a história em andamento **não rebaixa** (só
+  aviso); `avaliacao` ↔ rótulo `em-avaliacao` **só em História que ainda não começou** (nunca em andamento nem Feita);
+  **SAÍDAS EXPLÍCITAS:** só vira `entregue` (em andamento, transição 41 + resolução de Feito: "Done"/"Feito"/"Concluído", a que o Jira aceitar) ou
+  `cancelar` (A fazer: rótulo `cancelado` primeiro, transição 41, resolução "Won't Do"/"Não será feito", comentário) o item que está em
+  `saidas:[R###]` no corpo — a CI calcula a lista pelo diff do ROADMAP entre SHA^ e o SHA (`scripts/roadmap-jira-payload.mjs --antes REF`). História
+  aberta que NÃO está no array e NÃO está em `saidas` (ex.: R214–R217, que nunca estiveram no array, ou uma entrega com a História "A fazer"
+  esquecida) fica **intocada** e só gera `avisos.foraDoArray` (com os ids); **Feito nunca é tocado**, exceto a com rótulo `cancelado` que **voltou
+  ao array** → `reabrir` (transição 11 **e PUT `resolution:null`**, o Jira não limpa sozinho — recusa vira `avisos.semLimparResolucao` —, tira o
+  rótulo, comentário). **Resumo e descrição por PROPRIEDADE:** a propriedade da issue `dexhub.roadmap` = `{h, r}` guarda o hash (só letras e
+  dígitos) do último texto que o app mandou; só se reescreve quando o hash do app **muda** em relação à propriedade — nunca se compara com o texto
+  do Jira. **Sem a propriedade = ADOTA** (grava o hash atual, ação `adotar`, sempre por ÚLTIMO na lista, e NÃO reescreve; se mais de 50% das Histórias vierem sem ela, a lib lê `GET /issue/{key}/properties/dexhub.roadmap` de uma — se houver valor lá, erro "a busca do Jira não devolve properties"; só 404 é ausência — timeout/403/5xx abortam a rodada): é o estado das 207 Stories da carga inicial (a carga
+  usou a descrição do Notion e pôs "Origem: JI-xxx" acima do `---` em 12). A descrição só é reescrita **acima da 1ª `---`**; sem a linha `---` na
+  História é só aviso (`semRegua`), nunca reescrita. Nunca apaga nada nem mexe em épico, responsável, subtarefas ou worklogs. (2) **Rota** `POST
+  /api/teams?tipo=roadmap-jira[&dry=1][&confirmar=1][&forcar=1]` com `{itens:[{id,s,t,d}], saidas:['R###']}` (até 400; id `^R\d{3,4}$`, s ∈
+  fazendo|planejado|avaliacao, t ≤ 300, d ≤ 4000; **`d` vazio em mais de 10% dos itens = 400**, corpo truncado): **exige `CRON_SECRET`** (503 sem a
+  env; comparação do Bearer em tempo constante, `crypto.timingSafeEqual`), só POST, sem `dry` exige `confirmar=1`, **não entra no `?cron=1`**;
+  resposta `{ok, dry, contagens:{criar,transicao,rotulo,resumo,desc,adotar,entregue,cancelar,reabrir,erros}, ids, avisos}` — nunca título nem
+  descrição; 502 com mensagem FIXA (o detalhe só no `console.error`). **Dois freios (409 sem `forcar=1`, e a resposta traz os ids):** saídas
+  (entregue+cancelar) acima de 15 **ou** de 20% das histórias; edições (desc+resumo) acima de 25. **`?tipo=` desconhecido em qualquer rota do
+  `api/teams.js` = 400** (nunca cai no ranking/cron; conhecidos: aviso, semanal, rentab, kpis, disciplina, bloqueios, ajuda, custos-odoo, roadmap-jira,
+  agenda-alerta, prioridades, resumo — rota nova = incluir em `TIPOS_CONHECIDOS`). Sem função serverless nova (12). (3) **CI:** job `jira` do
+  `.github/workflows/roadmap-notion.yml`, independente do Notion. **Gatilho:** `deployment_status` (state `success`, ambiente `Production`; `concurrency` fica DENTRO de cada job, e o job só segue se o SHA do deploy for a ponta de `origin/main`) — só
+  depois do deploy do SHA no ar, porque a rota é a do site (chamar no `push` rodaria a rota ANTIGA); mais `schedule` diário (rede de segurança, sem
+  `saidas`) e `workflow_dispatch` (`dry=1` por padrão; input `antes` = commit de referência das saídas). **Escrita só com a variável do repositório
+  `ROADMAP_JIRA_ESCREVER=1`** (Settings › Variables, `vars.*`); sem ela a CI chama com `dry=1` e imprime contagens + os R### de desc/resumo/cancelar/
+  entregue. A CI **falha** se a resposta não tiver `contagens` (deploy antigo) e repete a chamada enquanto `avisos.adiadas` > 0 (máx. 3). `BASE` sai
+  do secret `TEAMS_CRON_URL` ou `https://jirainsight.vercel.app`; sem `CRON_SECRET` só avisa; o log mostra só contagens e ids. (4) **Teste** (fora do
+  repo, scratchpad `roadmap-jira/teste/roadmap-jira-test.mjs`, `node --test`, 51 casos): `rjPlano`, saídas explícitas (R214–R217 intocadas), freios,
+  adoção por propriedade, resolução (reabrir limpa, entregue grava), tempo limite e orçamento, 502 fixo, Bearer, tipo desconhecido, o script do
+  payload num repo git temporário e o workflow, além do handler REAL do `api/teams.js` contra um Jira falso por HTTP. **[Manual step]:** criar o
+  secret `CRON_SECRET` e a variável `ROADMAP_JIRA_ESCREVER=1` no repositório do GitHub (secret = o da Vercel) e o status **Cancelado** no fluxo do JI.
+  **Não verificado contra o Jira real:** o parâmetro `properties` do `search/jql`, o nome do ambiente do deploy da Vercel ("Production") e as
+  transições globais 11/21/41; rode antes um disparo manual com `dry=1`. Desdobramentos no roadmap: R240 (status Cancelado), R241 (chave JI no card do 🗺️), R242 (área
+  automática), R243 (aviso no Teams do que o sync fechou — entregue, ver o bullet acima), R244 (esforço estimado × horas por História).
+- **🤝 Parceiros → contrato → projeto → timesheet (previsto × realizado por profissional e dia) (2026-11-29, a pedido do usuário,
+  que já tinha pedido "algumas vezes": cadastro de contrato com parceiro — parceiro (seleção ou cadastro), vigência início/fim, apuração
+  mensal, prazo de pagamento, conta bancária —; contrato ↔ 1..N projetos com profissionais alocados DENTRO do projeto; grade diária por
+  projeto como timesheet + planejamento (realizado e previsto por dia); editar a MINHA alocação por dia e em lote por período; "não gere
+  telas estáticas: a lógica conecta Parceiro → Contrato → Projeto → Apontamentos diários e a edição atualiza os totais"):** diagnóstico
+  (plano em `parceiros-plano/plano-fable.md` no scratchpad): o módulo tinha sido construído **a partir da nota** (contrato → período →
+  Odoo → caixa) e o pedido é **a partir do dia** — parceiro e conta eram texto livre, não existia realizado diário (o importador lia dia e
+  pessoa e DESCARTAVA), a grade `pcDiarioHTML` era dia × projeto sem profissional, a alocação morava numa gaveta por pessoa e não havia
+  "minha alocação" nem lote por intervalo. Decisões do usuário (todas as recomendadas): **D1** realizado = o que a pessoa DIGITA (o Jira
+  é dica + "⇩ Trazer do Jira"; a planilha do parceiro também preenche os dias) · **D2** realizado só vira nota pelo botão **✔ Apurar pelo
+  timesheet** · **D3** cada pessoa edita as PRÓPRIAS horas (previsto e realizado), gestor/negócio/admin editam todas · **D4** conta
+  bancária = **contas DA DEXTERITY** escolhidas no contrato. **(1) Modelo:** `cfg.parceiros[] {id:'pa_<fnv8>', cod:'PA-00n', nome, doc,
+  contato, email, obs}` e `cfg.contasBanco[] {id:'cb_<fnv8>', apelido, banco, ag, cc, pix, titular, uso}`; o contrato ganhou
+  `parceiroId`, `contaId`, `semFim` e **`c.consultoria`/`c.conta` continuam gravados como ESPELHO** (16c, 16f, 17b e
+  `api/_lib/rentab.js` não mudaram); `pcMigraEntidades()` (16b) é determinística (mesmo nome normalizado = mesmo id; roda no render para
+  quem pode editar, UMA `salvaCfg()`). Projetos = `c.frentes` (`f.proj` escolhido do Jira); alocação = `c.equipe[].regras[]` com `fr`
+  (`pcAlocaNoProjeto`). **Previsto por pessoa e dia** = exceção ao trecho em **`rec.dias[fid][dia]`** (na cfg: nota/Odoo/caixa leem de
+  forma síncrona); `pcFrPrevisto` soma **`pcAlocDeltaExc`** (exceção − automático) — **sem exceção o resultado é bit a bit o de antes**
+  (teste de invariância contra o 16b anterior); `pcAlocDiaSet` com o valor automático APAGA a exceção. **Realizado** = linhas
+  **`pcr_<contrato>_<AAAA-MM>`** em `jirainsight_config` (nunca na cfg), `cel["fid|pid|dia"] = {h,o,por,em,obs?}`, `pid` = accountId ou
+  `rc:<rec.id>`, `o` ∈ man · lote · prev · jira · plan. **(2) Servidor** (`api/_lib/parcerias.js`, formato v1 no cabeçalho; ramo
+  `parcRota` do `api/config.js`, sem função nova): `GET ?parc=real&contrato=&de=&ate=` (≤ 124 dias) e `POST ?parc=1
+  {acao:'lancar', contrato, cels}` (≤ 400; grava as válidas e devolve `recusadas` com `codigo`; 403 quando TUDO foi negado por permissão;
+  INSERT/PATCH condicional ao `updated_at`, 3 tentativas) e `{acao:'meus', de, ate}`; identidade por `identidade()` SEM `exigeToken`;
+  regras: vigência, frente existe, alocação (fora do trecho = aviso), 0–24 em passos de 0,25, Σ do dia > 24 recusa / > 12 avisa, futuro
+  recusado, **célula de outra pessoa ou `rc:*` só gestor/admin/negócio**, ciclo com apuração FECHADA só gestor/admin; nenhum R$ sai da
+  rota; `'parc'` em `DADOS_PARAM_PROIBIDO` do `sw.js`. O **previsto e os cadastros seguem sem conferência no servidor** (moram na cfg —
+  R045 reescrito). **(3) Motor** `public/js/16h-parcerias-modelo.js` (puro): **`pcGradeCalc(c, {de, ate, frentes, pids, hoje}, real,
+  jira)` é a fonte ÚNICA dos totais** (linhas por projeto × profissional com P/R/dica, `porDia`, `porFrente`, `porPessoa`, `ciclos` com
+  `vaiNota`, `semLanc`, `tot`; saldo só até hoje; o `c.diario` antigo vira `ajuste` "sem profissional"; invariante Σ linhas.p + Σ ajuste
+  == `pcFrPrevisto` por ciclo), `pcGradeValida` (mesmas regras/mensagens do servidor, para avisar antes de enviar), `pcGradePodeEditar`,
+  `pcGradeParceiro`. **(4) Tela 🗓 Alocação e timesheet** (`public/js/16i-parcerias-grade.js`, prefixo `ptg`, vista **`parctime`**, 3ª
+  aba do grupo `admin` 📑 Contratos; menu Negócio › CONTRATOS e 👤 Meu trabalho › "🗓 Lançar minhas horas em projeto de parceiro"
+  `data-acao="parcminhas"`; URL `ptc/ptf/ptd/pte`; card "🗓 Horas de parceiro sem lançar" na 🏠 Início via `pcard`, peso `parc-lancar`):
+  parceiro ▾ · contrato ▾ · ciclo ◀ ▶ · projeto(s) · P+R/só P/só R; células `[data-ptg-c="P|R|J"]`, totais `[data-ptg-t]` trocados no
+  lugar por `ptgAtualiza()` (nunca `render()` com célula em edição; leitura que chega não apaga célula suja); edição pontual (Enter/Tab/
+  Esc/setas/Delete, `parseTempo`), lote por arrasto `#ptg-lote` (Aplicar · Zerar · ↺ automático · Copiar P→R · ⇩ Trazer do Jira, com
+  confirmação sobre digitado) e "Aplicar por datas" `#ptg-lf-*`; previsto → `pcAlocDiaSet/pcAlocLote` + `salvaCfg()` com debounce de
+  600 ms; realizado → POST otimista em fila; **✔ Apurar pelo timesheet** `[data-ptg-apurar]` (`pcApurSet(c, ym, fid, {h: Σ realizado,
+  fonte:'timesheet'})`, ciclo em andamento = `parcial`, reapurar só gestor, confirmação com de → para, aviso Σ realizado ≠ apurado);
+  "🙋 Minha alocação" (`pte=1`); celular = lista de dias por pessoa; iPad com colunas `sticky`. **(5) Tela 🤝 Parceiros reorganizada
+  (16b):** contratos primeiro, agrupados por parceiro (`.pc-lista`, `[data-pc-grade]` → grade); formulário em 3 passos (① parceiro
+  `#pc-f-parceiro` + "＋ Novo parceiro…" que só nasce no salvar, início/fim ou ☐ prazo indeterminado · ② fechamento/nota/prazo/conta
+  `#pc-f-conta-id` + "＋ Nova conta…" · ③ projetos e equipe no cartão), obrigatórios conferidos campo a campo (`#pc-f-fb` + foco),
+  contrato antigo incompleto abre com "⚠ complete: …"; cada projeto com "👥 Profissionais alocados" e "＋ Alocar profissional"
+  (`[data-pc-al-novo]`); a grade antiga `pcDiarioHTML` saiu (o `c.diario` continua somando). **(6) Importador (16e):** além da ✔ apuração
+  (IGUAL à de antes), grava cada dia de cada profissional ALOCADO como realizado `o:'plan'` (lotes de 400); recurso sem par / sem
+  alocação ficam fora e são contados no resultado; **dia já DIGITADO na grade com outro valor → pergunta antes de trocar**
+  (`pcImpFiltraDigitadas`; Cancelar mantém o digitado); falha ao ler/gravar as células nunca impede a apuração. Testes (scratchpad
+  `parceiros-plano/`, `roda.sh <porta> <teste>`, fixture `servidor-parceiros.mjs` com `parcValidaCels`/`parcAplica` reais e controle
+  `POST /api/_parc {limpar|cfg|cel|wl|falha|lento}`): `parc-servidor-test` (`node --test`, 45), `parc-modelo-test` (node + vm, 148,
+  invariância por JSON contra o 16b anterior), `parc-grade-test` (Playwright, 170), `parc-cadastro-test` (Playwright, 116),
+  `parc-fontes-test` (Playwright, 75), `parc-digitado-test` (Playwright, 10 — 3 falham sem a pergunta) e `parc-e2e-test` (os 13 passos
+  do aceite, duas pessoas); regressão `ipad-negocio` 379, `contratos-manut` 122, `menus` 186, `check-rentab-paridade` e
+  `check-kpi-paridade` verdes. Documento: `docs/parceiros-timesheet-2026-11-29.md`. **[Manual step]:** depois do merge, abrir cada
+  contrato de parceria real e conferir que a 🧾 previsão por ciclo e o ↻ Sincronizar (comparar) do Odoo não mudaram, e completar parceiro/
+  conta/fim que o "⚠ complete" apontar. Roadmap: R299–R305 novos; R039, R045, R057, R107, R108 e R110 reescritos.
+- **🔗 Vincular a tickets com todos os chamados (2026-11-29, a pedido do usuário: "amplia essa opção para não somente os projetos do
+  projeto tarefas avulsas, mas para todos os chamados"):** a aba 🗂 Reuniões › 🔗 Vincular a tickets (vista `reuvinc`, 24) listava só as
+  REUNIÕES de UM projeto (`?projeto=`, padrão RDF — que segue servindo o 🔀 Reclassificar). Decisões: **qualquer chamado, todos os
+  projetos** e **abre em "só os meus"**. Servidor: **`GET /api/reunioes?vinc=1&escopo=meus|todos[&accountId=][&proj=]`**
+  (`vincAbertos`, conta de serviço; meus = `assignee OR reporter` = o accountId, que vem do navegador como nas outras leituras — R291;
+  `processo-administrativo` continua fora; teto 500 ordenado por `updated DESC` com `truncado`; cache de 3 min por escopo+pessoa+projeto
+  conferindo a marca de `listas`; cada linha traz `proj/projNome/tipo/reu/resp`). Tela: `estado.reuvinc={escopo,proj,tipo,busca,dados,
+  chave,seq}` — 🙋 Meus × 👥 Todos (`[data-rv-esc]`; sem identidade cai em Todos com aviso), projeto (`#rv-projf`, vai ao servidor),
+  tipo (`#rv-tipof`: todos · `__reu` · `__outros` · nome exato) e busca na memória; resposta de leitura anterior é descartada (`seq`);
+  **reunião → `[data-rv-vinc]` (assistente de sempre); outro tipo → `[data-rv-tft]` → `abreTransferir`** (o assistente de reunião só
+  levaria as horas de quem vincula). `tkCampoDaLista` filtra `?vinc=` pela lápide, `tkPoda` poda `estado.reuvinc.dados` e o 23b
+  redesenha a aba depois de transferir. Testes (scratchpad `vinc-plano/`): `vinc-servidor-test` (`node --test`, 11; 10 falham no código
+  anterior) e `vinc-tela-test` (Playwright, 33, via `login-perf-plano/roda.sh <porta> ../vinc-plano/vinc-tela-test.mjs` — a lista é
+  interceptada pelo teste; 11 falham na `main`). Roadmap: R298.
+- **🔑 Entrar com a Microsoft + ⚡ gravar mais rápido (2026-11-29, a pedido do usuário: "permita o login com o Microsoft Entra e com
+  API do Jira; trabalhe na performance, o app está ficando lento; planeje com o Fable, execute com outro modelo mais barato"):**
+  decisões — **D1** a Microsoft IDENTIFICA a pessoa e o **token de API do Jira é pedido 1 vez por aparelho**, só quando ela for gravar
+  no Jira, e fica só naquele navegador · **D2** login **opcional** nesta entrega (o que abria sem login continua abrindo; obrigatório =
+  R291) · **D3** a lentidão que mais incomoda é **gravar** (apontar, mudar status). Plano e diagnóstico medido no scratchpad
+  (`login-perf-plano/plano-fable.md`, `perf-plano/diagnostico.md`), execução em 5 tarefas (T1 servidor·login, T2 servidor·desempenho,
+  T3 tela·gravar, T4 tela·login, T5 estáticos com versão). **(1) Login — servidor:** `api/_lib/entra.js` (cliente confidencial, o app
+  do Graph: authorize com PKCE S256 + `response_mode=fragment`, troca do `code` no servidor, id_token conferido por inteiro — RS256 pelo
+  JWKS, `iss`/`aud`/`tid`/`exp`/`nonce`; as chaves da Microsoft são comuns a todos os diretórios, é o par iss+tid que prova o NOSSO;
+  tenant como domínio → emissor pelo documento de descoberta; kid desconhecido relê o JWKS no máximo 1×/min; envs `ENTRA_*` com padrão nas
+  `MS_*`, `ENTRA_REDIRECTS`; **só liga com `ENTRA_LOGIN=1`** — as `MS_*` já existem na Vercel e, se bastassem, o botão apareceria para
+  o time antes de a URI de redirecionamento estar registrada no Entra) e **`api/_lib/sessao.js` = a porta ÚNICA `identidade(req, corpo, opc)`**: token do
+  Jira (corpo ou `x-jira-*`, `/myself` em cache de 10 min pelo digest do par) **ou** a sessão do Hub (`Authorization: Bearer`, HMAC com
+  segredo próprio `sha256('hub-sessao|'+(HUB_SEGREDO||ENTRA_CLIENT_SECRET||MS_CLIENT_SECRET))`, `t:'hub'`, 14 dias, **`exp` em ms**; vale
+  enquanto a pessoa for usuário ATIVO do Jira; nunca cookie; o token do portal do cliente não vale aqui nem o contrário). `opc.exigeToken`
+  = rota que grava no Jira com o token da pessoa → sessão sem token responde **401 `{precisaToken:true}`**; `opc.semConferir` = a própria
+  escrita prova a credencial (**nenhuma rota de escrita ganha uma ida ao Jira**: o apontamento simples custa 1 chamada). Jira que recusa o
+  token numa escrita (401) → **401 `{precisaToken, tokenInvalido}`** (`respostaTokenInvalido`; 403 = sem permissão, como sempre). Sub-rota
+  `?auth` do `api/config.js` (sem função nova): `GET ?auth=cfg`, `POST ?auth=1 {acao:'entra'|'eu'}`, sempre `no-store`, 404 no host do
+  portal, 10 tentativas/min por IP. A conta Microsoft casa com o usuário ATIVO do Jira pelo e-mail (`semJira` quando não casa — R292).
+  **Rota nova que precise saber quem é = `identidade`; nunca ler `x-jira-*`/`b.token` à mão.** **(2) Login — tela:** a identidade segue no
+  `localStorage dexterity_apontar_id_v1` = `{email, nome, accountId, token?, sessao?, sessaoExp?, via}`; `idApontar()` devolve quem tem
+  e-mail E (token OU sessão viva) — **`id.token` pode ser `undefined`**: `idTemToken()`, `idSessaoValida()`, `idVia()`, `idBruto()`;
+  `idMudou` só conta outra pessoa, token trocado/retirado ou sair. **O embrulho do fetch (01) é o ÚNICO ponto**: injeta o Bearer em todo
+  `/api/*` same-origin, tira `x-jira-token` vazio/`undefined`, e num 401 `precisaToken` chama **`idPedeToken()`** (13c, sobreposição
+  própria `.lg-bg`, uma por vez, Esc antes do Esc global) e **REPETE o pedido uma vez** com e-mail/token no corpo JSON e nos headers —
+  as telas não tratam nada. `public/js/13c-login.js` (prefixo `lg`): `lgEntrar` (state/nonce/verifier só no `sessionStorage` da aba),
+  `lgVolta` (o `<script>` do `<head>` tira o `#code=…&state=…` da URL antes de qualquer script; o **state é conferido no cliente**),
+  `lgSair` (= esquecer credenciais), e o token digitado sob uma sessão é validado por `?auth=1 {eu}` e **tem de ser da MESMA conta**.
+  `abreIdentidade` ganhou o `#id-entra` (consulta `?auth=cfg` ao abrir, nunca no boot). **Cuidado:** chamada em SEGUNDO PLANO a rota que
+  exige token abre a sobreposição sem a pessoa pedir — automações e pré-buscas (`agAutoCria`, `agAutoHoras`, `apTrPreBusca`) só rodam
+  com `idTemToken()`. `sw.js`: `'auth'` proibido no cache; chave da cópia offline de quem só tem sessão = `sha16(email|'s:'+sub)`.
+  **(3) Desempenho — marcas entre instâncias (`api/_lib/marcas.js`):** toda escrita toca `marcas_horas`/`marcas_listas` (duas linhas em
+  `jirainsight_config`, em PARALELO com a escrita no Jira — `comMarca`, teto 1,5 s, nunca lança) e `/api/tempo`, `/api/vencimentos` (todos
+  os modos) e `/api/atividade` só servem o cache criado depois de `marca + folga` (90 s horas · 15 s listas; dentro da folga, o cache criado
+  depois da marca vale 20 s / 5 s — a marca é do TIME inteiro, sem isso ninguém teria cache enquanto alguém aponta). Resposta com
+  **`X-JI-Marcas: 1`** → `window.__jiMarcas` → `tkNocache()`/`tkNocacheHoras()` devolvem `false` (acabou o `nocache` de 21 min / 6 min;
+  sem o cabeçalho, o comportamento antigo). **Rota nova que escreve = `comMarca([...], fetch(...))`** (worklog → horas+listas; ticket →
+  listas). `Server-Timing` (`medeResposta`) nas rotas de horas, tickets, atividade, apontar e transição. Transição com
+  **`destino:{nome,categoria}`** (do `listar` daquele ticket) não relê o status (`presumido:true`). Convites: pessoas em paralelo (4) e o
+  aviso do Teams junto com o insert. **(4) Desempenho — tela:** `fazApontamento` **não lê nada antes do POST** (total do dia = janela em
+  memória + otimista; dia fora da janela = "conferindo…" e a mensagem ganha o total depois; leitura que chega com POST no ar é descartada
+  — `ap.gravando`, `apTotalDepois`), `recarregaHoras()` (só `/api/tempo`, sem esqueleto) no `vaiPara`, `planGatePreCarrega()`, status ▾
+  com cache de 2 min + pré-busca quando o ponteiro PARA no botão (120 ms) ou no foco, linha concluída em 400 ms, convites 3 por vez, o 📝
+  da reunião fecha sem esperar o `agConcluiReuniao`. **(5) Estáticos com versão:** `npm run versiona` (`scripts/versiona-estaticos.mjs`)
+  põe `?v=<sha256[:10]>` em cada `/js/` e `/css/` dos `.html`; o gate `check-versoes.mjs` reprova versão ausente/errada — **mexeu em JS ou
+  CSS = rodar `npm run versiona` antes do commit**; `vercel.json` dá `immutable` a quem vem com `?v=` e o `sw.js` serve do cache primeiro.
+  Testes (scratchpad `login-perf-plano/`, `roda.sh <porta> <teste>`, fixture `convite-plano/servidor-convite.mjs`):
+  `login-servidor-test` (`node --test`, 83), `perf-servidor-test` (`node --test`, 87), `gravar-test` (Playwright, 62),
+  `t4/login-tela-test` (Playwright, 117), `t4/sw-sessao-test` (9) e os do `t5/`. **[Manual step]:** registrar a URI de redirecionamento
+  `https://jirainsight.vercel.app/` (plataforma Web) no app do Entra e SÓ ENTÃO criar `ENTRA_LOGIN=1` na Vercel (+ redeploy) — até lá o
+  botão não aparece e nada muda para o time.
+  Roadmap: R291–R297; R137, R139, R285 e R287 reescritos. **Revisão do PR #250 (2 achados, corrigidos):** (a) **`precisaToken` = "o
+  painel pode REPETIR o pedido inteiro"** — então a rota só responde assim enquanto NADA foi gravado naquele pedido: no lote de
+  criação (fatias de 50), token recusado depois da 1ª fatia devolve a resposta de sempre (200 com `criados` + `erros`), senão a
+  repetição duplicaria os tickets; a regra está escrita junto do `respostaTokenInvalido`; (b) ação com VÁRIAS chamadas (criar →
+  apontar → mudar status) captura a identidade uma vez, antes de a pessoa informar o token — as chamadas seguintes saíam sem ele e
+  o painel perguntava de novo: agora, se o token GUARDADO é outro que não o que o pedido levou (`jiTokenDoPedido`), o embrulho
+  repete com o guardado sem perguntar; guardado == enviado é o recusado e aí sim pergunta; a resposta do pedido repetido é sempre a
+  final (sem laço). `perf-servidor-test` 87, `login-tela-test` 117 (bloco N).
+- **⏱ Apontamento do time = as mesmas horas de "Suas horas de hoje" (2026-11-26, a pedido do usuário, com print: o card dizia
+  "Diego 40m hoje · 31h45 na semana" e os tiles "1h50" e "37h"):** conferido na produção (`/api/tempo` sem cache da semana) — os
+  tiles estavam certos; o card `axCarregaSemana` (08) era lido UMA vez por sessão, do cache de 20 min do servidor, e nada o relia
+  (nem o ↻ do topo, nem a virada do dia: a aba estava aberta desde a véspera — colegas com horas hoje apareciam "sem apontar").
+  **Regras:** (1) **`axSemEnvelheceu(ax, hoje)`** decide a releitura em segundo plano, SEM apagar a tela: `semSujo` (↻ do topo =
+  `carrega(…, forca)` marca; 🔄 do card), virada do dia (`semDia≠hoje` — aí o `ax.sem` sai da tela, "hoje" de ontem não serve),
+  `horasDepoisDe(semEm)` (lançamento depois da leitura) e `AX_SEM_TTL_MS`=5 min; releitura que falha com dado na tela guarda
+  `semFalhouEm` (1 min sem insistir) e `semErroBg` ("⚠ não consegui atualizar"). (2) `nocache=1` só no ↻/🔄, depois de um
+  lançamento e nos 21 min do `tkNocacheHoras()` — TTL, volta à aba e tique respeitam o cache do servidor (é a semana do time
+  inteiro no Clockwork). (3) **A MINHA linha usa `minhasHorasPorDia()`** (a janela própria do 13 + o otimista) nos dias que ela
+  cobre — o card, "Suas horas de hoje" e "Sua semana" mostram o mesmo número; o `registraExtraDia` continua empurrando no
+  `ax.sem` para os dias fora da janela, sem dobrar. (4) `#apr-lido` "lido às HH:MM" = `meta.geradoEm` do servidor (a idade real
+  do dado), senão a hora do pedido. (5) Gatilhos: render da Início, `visibilitychange` (> 1 min) e **`axSemTique()`** a cada
+  `AX_SEM_TIQUE_MS`=1 min (só Início visível, seção 👥 aberta, sem modal e sem foco em campo da Início). Teste (scratchpad
+  `convite-plano/`, `roda.sh 8787 time-test.mjs`, fixture `servidor-convite.mjs`): `time-test.mjs` (Playwright, 21 — 10 falham
+  no código antigo: a minha linha × tiles, virada do dia, 5 min, ↻/🔄 sem cache, depois de lançar, falha sem laço, tique).
+  R287 reescrito (faltam o 📊 Timesheet e o 🏆 Ranking com a tela aberta). **Revisão do PR #248 (bloco H, 2 achados,
+  corrigidos):** (a) a releitura do card trazia as MINHAS horas lançadas noutro aparelho, mas a minha linha seguia presa à janela
+  antiga — agora, quando a janela é mais velha que a leitura do time, `estado.apontar.meusLogsVelho` (13) faz o
+  `apGaranteMeusLogs` reler (respeitando o cache do servidor; `sujo`/`escreveu` continuam sendo os que pedem `nocache`);
+  (b) o `axGaranteMeusLogs` só redesenhava quando as horas de HOJE mudavam — mudança num dia anterior com a janela chegando
+  depois do card (🔄) deixava a semana velha; a "foto" agora inclui `apMeusLogs().em`. `time-test` 25 (H1–H2 falham sem a
+  correção; a fixture ganhou `opc.lentoDesde/lentoMs`, que atrasa só a leitura com aquele `desde`).
+- **🔁⏱ A automação das reuniões recorrentes também lança as horas (2026-11-25, a pedido do usuário: "a automação da criação
+  automática dos tickets também aponte as horas para as pessoas que estão convidadas — o CS-892 foi criado sem horas"):** o
+  `agAutoCria` (03) só criava o ticket das reuniões de HOJE com regra 🔁 (`cfg.agendaAuto`) ao carregar a agenda — antes de a reunião
+  acontecer — e parava. **`agAutoHoras()`** (03) é o segundo tempo: quando a reunião TERMINA (`agTerminou`; hora é fato, não previsão —
+  o 📝 também recusa reunião futura) faz o que o 📝 faria com tudo marcado: as MINHAS horas (`agDuracaoSeg`) + o convite para quem do
+  time estava nela (`agPessoasConvite`, inclusive quem organizou) num único `POST /api/apontar {convidar}` + `agConcluiReuniao`. **Quem
+  é alvo (`agAutoHorasAlvos`):** regra 🔁 ligada, ticket registrado POR MIM na trava (`tv.por.acc`), dia ≥ `AG_AUTO_HORAS_DESDE`
+  (2026-11-25: tickets antigos já foram apontados à mão), nunca particular nem de dia inteiro, trava do servidor ligada
+  (`semTrava===false`) e até 3 tentativas por sessão. **Uma vez por reunião, em qualquer aparelho:** a marca **`horas:{acc,nome,em}`**
+  na linha da trava (`api/_lib/agenda.js › travaHoras`, sub-rota `POST /api/reunioes {agtrava:'horas', uid, k[, soltar]}`, PATCH
+  condicional pelo `updated_at` — só UM pedido marca, os outros recebem `feito`; `pub()` a devolve na leitura das travas; religar a
+  reunião a outro ticket recomeça do zero porque o `meta` não a leva) vem ANTES do envio; o 📝/👥 manual (`agConfirma`) também a põe,
+  então a automação não repete o que foi feito à mão. **Regras:** as minhas horas só entram com `apMeuNoTicket(key, dia)===0` sabido
+  (`>0` = só os convites; `null` = fica para a próxima rodada, sem marcar); a 🚧 trava do planejamento vale SEM tela
+  (`agAutoPlanoOk`: `planGateCarrega` + `planGateDia`, dia reprovado = nada sai, nada é marcado, um aviso por sessão); falha CERTA do
+  envio (`ok:false`) solta a marca (`soltar`) e a rodada seguinte tenta; sem resposta a marca fica e o aviso pede para conferir; o
+  meu worklog recusado pelo Jira = convites saem, aviso, sem repetir; UMA `salvaCfg()` no fim. **Gatilhos:** chegada das travas
+  (`agCarregaTravas` — carregar a agenda e voltar à aba), 2,5 s depois do `agAutoCria` e um `setInterval` de 4 min (só olha a memória).
+  **Defeito achado no caminho:** o `agAutoCria` rodava antes de os projetos chegarem e TODA reunião falhava com "projeto sem tipo de
+  reunião" sem nova tentativa no dia — agora aguarda `garanteProjetos()`. Sem função serverless nova. Testes (scratchpad
+  `convite-plano/`, fixture `servidor-convite.mjs` com a trava COM ESTADO — `opc.trava`, `opc.agendada`, `opc.convidarErro`,
+  controle `{cfg, travas}` e saídas `travas/hcalls/apcalls/chamadas` — e as reuniões recorrentes `ev-R1` (terminada) e `ev-R2`):
+  `auto-test.mjs` (Playwright, 46 — 16 falham no código antigo: do zero, sem dobro ao rodar de novo/recarregar/outro aparelho,
+  `feito`, já tenho horas, ticket de colega, falha certa, meu worklog recusado, alvos, 👥 manual marca, trava do planejamento) e
+  `auto-servidor-test.mjs` (`node --test`, 10, `travaHoras` real com Supabase falso e corrida). **Revisão do PR #247 (bloco H,
+  3 achados, todos corrigidos):** (a) **só `ok:true` é envio feito** — um 500 com `{erro}` (sem `ok`) passava por sucesso; falha
+  CERTA = `ok:false` ou HTTP 4xx (solta a marca), 5xx/corpo ilegível/rede = incerto (marca fica, aviso, sem nova tentativa); o
+  `agConfirma` manual usa o mesmo critério; (b) **as minhas horas são relidas SEM cache antes de decidir** — a janela guarda
+  `em` (hora do pedido) e `nc` (foi sem cache) e a automação exige `nc && em >= início da rodada`, senão a rodada não lança nada
+  (quem lançou direto no Jira depois da última leitura ganharia um segundo worklog); toda saída sem marcar conta tentativa (3 por
+  sessão); (c) **só quem REGISTROU o ticket marca** (`travaHoras` devolve `naoDono`; o `agConfirma` só pede a marca com
+  `tv.por.acc === eu`) — o convidado que aponta só as próprias horas pelo 📝 travava a automação de quem criou; e o `updated_at`
+  novo da marca é sempre maior que o lido (dois pedidos no mesmo milissegundo passavam pelo mesmo filtro). Regressão `convite-test` 77,
+  `ipad-hub` 400, `ipad-apontar` 637, `offline` 36, `bloq-tela` 201, `inicio-tela` 206 (+5 falhas pré-existentes dependentes da
+  hora: B34, B35, B37, B40 e F1 — iguais na `main`). **2ª rodada da revisão (bloco I, 1 achado, corrigido):** o envio manual do
+  DONO (`agConfirma`) pedia a marca só DEPOIS do POST — a automação (desta aba ou de outro aparelho) que rodasse com o envio
+  no ar lançava as mesmas horas e convites. Agora **a marca vem ANTES do envio também no manual** (`via:'manual'`; a automação
+  manda `via:'auto'` e a marca guarda `horas.via`): `marcado` → envia e, na falha CERTA, solta; `feito` da automação com menos de
+  `AG_AUTO_HORAS_FOLGA_MS` (2 min) → ela está enviando AGORA, o manual para com a explicação; `feito` mais antigo ou manual →
+  segue (👥 para mais alguém é escolha da pessoa); na mesma aba, `estado.agenda.manualEmVoo[uid]` tira a reunião dos alvos da
+  automação enquanto o 📝/👥 envia. `auto-test` 56 (9 dos novos falham no código anterior), `auto-servidor-test` 11.
+  Roadmap: R289 (lançar pelo servidor, sem o painel aberto) e R290 (regra com escolhas: duração real, quem convidar, só criar).
+- **🙋 As minhas horas nos convites + ⏱ horas que aparecem depois de lançar (2026-11-24, a pedido do usuário: "os convites que estou
+  mandando não estão entrando nas minhas horas apontadas… criei os tickets, coloquei as horas neles e eles não aparecem aqui"):**
+  conferido nos dados reais do dia 23/11 (Jira, Outlook e `/api/tempo` de produção) — três causas. **(A) 📝 ticket da reunião (03):** a
+  linha "você" nascia DESMARCADA quando a pessoa não estava entre os 20 primeiros `attendees` — e o Graph **não lista o organizador
+  entre os attendees** (quem organizava ficava sem as próprias horas: RDF-6020), além de convite encaminhado/outro endereço e reunião
+  com dezenas de convidados (PCHM-130: ticket criado, ninguém apontado). **(B) 📨 Convidar para apontar (21):** a caixa "incluir meu
+  apontamento" nascia desmarcada e a mensagem de sucesso não olhava o `proprio` do servidor. **(C) telas do período:** `estado.tempo`
+  não era relido depois de um lançamento e o `/api/tempo` fica 20 min no cache da função — nem o ↻ do topo o furava. **Regras:**
+  (1) **`apMeuNoTicket(k, dia)`** (13) = quanto EU já apontei naquele ticket naquele dia (janela/período + otimista; `null` = não sei) —
+  é a régua ÚNICA do padrão da caixa "as minhas horas": **nasce MARCADA**, a não ser que eu já tenha horas ali (dica diz quanto) ou o
+  dia seja futuro; vale no 📝 (`euPadrao`/`euDica`, uma regra só para "na lista" e "fora da lista"; no 👥 de ticket meu, marcada só com
+  `=== 0` sabido), no 📨 (`cvEuPadrao`/`cvEuAtualiza`/`cvEuGarante`, `#cv-eu` + `#cv-eu-dica`) e no 👥 grupo (o meu accountId entra
+  sempre em `marcar`). Quem mexe na caixa mantém a escolha nos redesenhos (`_agM.euTocado`, `_cv.euTocado` — listeners de `change` no
+  fim do 03 e do 21). (2) **O resultado diz o que o SERVIDOR respondeu**: `[data-cv-meu="ok|falhou|nao"]` no 📨 (com `registraExtraDia`
+  só no ok), aviso "As SUAS horas NÃO foram lançadas" no 📝 quando saí desmarcado e não tenho horas no ticket, e no 👥 o modal só fecha
+  sozinho com `proprio.ok`. (3) **`agendaPessoas(e, email)`** (`api/reunioes.js`, exportada): organizador primeiro, depois os convidados
+  do MESMO domínio da caixa (o time, até 40), depois os demais até completar 20; sem duplicata, sem `resource`, sem e-mail vazio — a
+  organizadora colega também passa a receber o convite. (4) **Horas lançadas** (bloco "⏱ HORAS QUE ACABARAM DE SER LANÇADAS" do 01):
+  `tkEscreveuHoras()` (campo `h` do mesmo `localStorage jirainsight_tk_saiu_v1`; chamado pelo embrulho do fetch em todo `POST
+  /api/apontar` que não é `validar`, pelo `registraExtraDia` e pelo `apExtrasRemoveTicket`) → por **21 min** `tkNocacheHoras()` põe
+  `nocache=1` no `buscaDados` e no `apGaranteMeusLogs` (vale depois do F5 e entre abas); `estado.tempoLidoEm` (hora em que a leitura do
+  período foi PEDIDA; vai junto no `estado.cache[periodo].lidoEm` e o prefetch do boot guarda `em`) e **`tempoPrecisaReler()`** = houve
+  lançamento depois da leitura, ou ela foi feita menos de 90 s depois dele → o **`vaiPara(v)`** (26) relê (`recarrega(true)`) ao ENTRAR
+  numa vista com `VCHROME[v].per`; as demais só redesenham. O **↻ do topo** virou `recarrega(true)` (sempre sem o cache do servidor).
+  Tela nova que grave worklog por OUTRA rota = chamar `registraExtraDia` (ou `tkEscreveuHoras()`). (5) **`sw.js`:** o `nocache` saiu
+  da chave da cópia offline (`dadosChave`) — é recado ao cache do servidor, não identidade do dado; com ele na chave, quem tinha
+  acabado de lançar horas abria o app sem rede sem as horas (a cópia estava sob a outra URL — o `offline-test` pegou).
+  **Ficou de fora (roadmap):** R286
+  (o worklog da reunião na hora real, não às 09:00), R287 (Timesheet/Ranking se atualizarem com a tela já aberta) e R288 (conferir as
+  minhas horas nas reuniões da semana). Testes (scratchpad `convite-plano/`, `roda.sh <porta> <teste>`, fixture `servidor-convite.mjs`
+  — eventos no formato do Graph passados pela `agendaPessoas` REAL, `/api/apontar` com estado, `/api/tempo` com o cache de 20 min
+  simulado e controle `POST /api/_convite {limpar|opc|wl|expira}`): `convite-test.mjs` (Playwright, 77 — 32 falham no código antigo,
+  blocos A 📝 · B 📨 · C 👥 · D Timesheet/↻/F5/21 min · E celular; D10–D11 são da revisão do PR #245: `tempoPrecisaReler()` NÃO tem
+  prazo — o que decide é a hora da leitura, o prazo de 21 min é só do `nocache` —, e **`horasDepoisDe(em)`** invalida as cópias de
+  horas em memória lidas antes de um lançamento: outro período em `estado.cache` (`lidoEm`) e as faixas semana/mês/ano do 🏆 Ranking
+  (`rk.tempoPer[fx]._em`, relidas com `nocache=1` enquanto o lançamento é recente); cópia nova de horas em memória = guardar a hora
+  do pedido e conferir com `horasDepoisDe`) e `convite-servidor-test.mjs` (`node --test`, 7); regressão
+  `ipad-apontar` 637, `ipad-hub` 400, `ipad-base` 110, `offline` 36, `sw-test` 68, `push-tela` 93, `fechar-test` 39,
+  `status-report-acoes` 179, `-at` 47, `status-report` 28, `-horas` 106, `menus` 185, `boot` 6, `inicio-tela` 211, `marca` 29,
+  `bloq-tela` 201.
+- **🪦 Ticket concluído que voltava para a lista (2026-11-23, a pedido do usuário: "eu fecho um ticket e ele continua aberto na
+  ferramenta", em `?v=apontar&fil=vencidos`):** causa — a lista de abertos (`/api/vencimentos`) fica 5 min no cache da função, e esse
+  cache NÃO é limpo pelo `/api/transicao` (cada função da Vercel tem a sua memória); o `executaTransicao` só tirava o ticket da lista
+  da data aberta, e qualquer releitura (🏠 Início → card → `hxAbreApontar` zera `porData`; trocar a data; F5) o trazia de volta; na 🛠
+  Gestão ▤ Lista o concluído nem saía (ficava com o status "Concluído"); e a lista do Apontar vivia a sessão inteira (concluído direto
+  no Jira só sumia no ↻). **Regra, num lugar só (`01-nucleo.js`, bloco 🪦):** `tkSaiu(k)` = o ticket foi concluído/excluído → `tkPoda`
+  tira de TODAS as cópias em memória (Apontar de qualquer data, Início, Gestão, Alertas, Analytics, Pendências, Status report,
+  Prioridades, Métricas, busca 🎫) e grava a **lápide de 10 min** (`localStorage jirainsight_tk_saiu_v1`, vale entre abas e depois do
+  F5; maior que o cache do servidor + o atraso do índice de busca do Jira); `tkVoltou(k)` desfaz (reabriu). **Quem alimenta:** o
+  embrulho do fetch lê a resposta de TODO `POST /api/transicao` (`tkDepoisDaTransicao`, antes de a tela continuar) — o servidor agora
+  devolve **`status:{nome,categoria}`** (o status RESULTANTE, lido depois da transição; falha da leitura = resposta sem `status`) e
+  `excluido`; tela nova que conclua ticket por essa rota não precisa lembrar de nada. Ticket que deixa de existir por OUTRA rota
+  (transferir, reclassificar, vincular) passa por `apExtrasRemoveTicket`, que chama `tkSaiu`. **Quem filtra:** o mesmo embrulho, nas
+  leituras de lista de ABERTOS (`tkCampoDaLista`: lista principal `tickets`, `analytics` → `abertos`, `statusrep` → `itens`,
+  `/api/reunioes?abertos=` → `tickets`; fichas, `semHoras`, `mencoes`, `reuniao`, `chaves` e `bloqueios` ficam como vieram) — a resposta
+  só é refeita quando um ticket com lápide está nela. **Sem cache depois de escrever:** `invalidaCacheDados()` → `tkEscreveu()` e, por
+  6 min, `tkNocache()` põe `nocache=1` em `carregaVenc` (13), `axCarregaVenc` (08), `carregaGestao` (20) e `gpCarrega` (20b) — o status
+  novo (não só o "concluído") também não volta ao antigo. **Mudança feita FORA (direto no Jira):** `apRevalida(minMs)` (13) relê a lista
+  por trás, sem cache, ao voltar à aba (`visibilitychange`, lista com mais de 1 min) e ao desenhar a tela com a lista de mais de 5 min
+  — uma leitura em voo, nunca por baixo de quem digita, de uma linha com qualquer campo fora do valor desenhado (horas, comentário
+  ou o DIA — revisão do PR #243: só o dia trocado voltava para hoje) ou com painel/modal aberto (`apEditando`), e só redesenha se a lista mudou
+  (`apAssinatura`); a 🏠 Início relê a base ao voltar à aba. **Cuidado para quem escreve depois de uma transição:** o concluído já
+  NÃO está nas listas quando o `await` do `/api/transicao` volta — o que depende dele na lista é lido ANTES do pedido (`srProximo` nos
+  dois fluxos do 20c; o `de` do histórico no status em lote do 20); no 📝 Atualizar do status report o item concluído agora também
+  sai da lista na hora (antes ficava com "Concluído" até a releitura). Lista nova de abertos em memória = uma linha no `tkPoda`; rota nova de
+  lista de abertos = um ramo no `tkCampoDaLista`. Testes (scratchpad `fechar-plano/`, `roda.sh` na 8789, fixture `servidor-fechar.mjs`
+  com tickets com estado, cache de 5 min por chave e atraso do índice): `fechar-test.mjs` (Playwright, 39 — 22 falham no código
+  antigo; F2b é da revisão do PR #243) e `fechar-servidor-test.mjs` (`node --test`, 5, handler real do `/api/transicao`); o `servidor-sr.mjs` passou a devolver `status`
+  na transição, como a produção; regressão `status-report-acoes` 179, `-at` 47 (16b atualizado), `status-report` 28, `-ok` 23, `-tipos` 37,
+  `-cab` 34, `sr-achar` 28, `boot` 6, `menus` 185, `bloq-tela` 201, `inicio-tela` 211, `offline` 36, `ipad-apontar` 637, `ipad-base`
+  110, `sw-test` 68. Roadmap: R284 (webhook do Jira) e R285 (cache único entre as funções).
+- **❓ Central de Ajuda com a documentação do Notion (2026-11-23, a pedido do usuário: "deixe mais fácil o acesso da ajuda, que hoje
+  está no Notion — um menu de ajuda onde essa alimentação de Notion fica facilmente visível; facilitar o entendimento da ferramenta"):**
+  decisões — **D1** o texto aparece DENTRO do app, com "abrir no Notion ↗" ao lado · **D2** botão **❓ Ajuda fixo no topo**
+  (`#btn-ajuda-topo`, tecla **F1**) · **D3** **só para quem está identificado** (o repositório é público e o painel abre sem login): nada
+  do Notion vai para o GitHub nem para `public/` (o gate reprova `public/ajuda/`). (1) **`api/_lib/ajuda.js` = fonte ÚNICA** (formato
+  v1 no cabeçalho): `AJUDA_FONTES` (TI-14-002…030 = 29 páginas; TI-14-001 só link — **processo novo = linha aqui**), leitura pela API
+  oficial por blocos (`Notion-Version 2022-06-28`, deps trocáveis em `AJUDA_DEPS`, `NOTION_API_URL` só para teste), `ajudaConverte`
+  (subconjunto seguro: títulos, parágrafos, listas, tabela, toggle, callout, código/mermaid, divisória; imagem = `omit` sem URL; link
+  externo só https; link para outro processo = `p`), **`ajudaMascara`** (tokens, JWT, webhooks, connection strings, chaves privadas
+  viram `•••` e são contados no diagnóstico), `ajudaSincroniza` **retomável** (fila no índice, orçamento de tempo, devolve só contagens
+  e `pendentes`), leitores e `ajudaRecorteIndice` (o `diag` só para gestor/admin). Linhas `ajuda_indice` e `ajuda_p_<arq>` em
+  `jirainsight_config` (nunca na `cfg`; teto 300 KB; grava só quando o hash muda). (2) **Cron:** fase `ajuda` do `api/teams.js` — no
+  tique noturno logo depois da 🧭 Disciplina (retorno `{disciplina, ajuda}`), no diurno antes do teste de dia útil se ainda não rodou
+  hoje; cursor `teams_estado.ultimaSincAjuda` só com a rodada completa; sem `NOTION_TOKEN` = "sem chave", nada gravado; manual
+  `?tipo=ajuda[&dry=1][&confirmar=1][&forcar=1][&so=]` com `CRON_SECRET`. (3) **Rotas** (sem função nova): `GET /api/config?ajuda=
+  indice|proc&p=|busca` (401 sem identidade, 502 sem banco, `no-store` sempre) e `POST ?ajuda=1 {acao:'sincronizar', forcar?}` (gestor/
+  admin, 1 a cada 30 s; a tela repete enquanto houver `pendentes`); `'ajuda'` em `DADOS_PARAM_PROIBIDO` do `sw.js` — **sem cópia
+  offline de propósito** (R282). (4) **Painel** `public/js/25c-ajuda-painel.js` (prefixo `ajd`): `<aside id="ajd">` lateral não modal
+  (tela cheia ≤ 760 px, `ajdMobile()`), abas Esta tela · Manual · Novidades, busca (títulos, depois texto), 🧭 guia/tours, 💬 dúvidas,
+  🐞 Reportar, rodapé "Sincronizada com o Notion em…" e, para gestor/admin, ↻ Atualizar a documentação agora + Diagnóstico; estados
+  sem-id (nenhuma chamada) · carregando · ok · vazio · sem-chave · erro · offline; cache só em memória por identidade (`ajdZeraCache`
+  no `idTrocou` do 13); URL `ajp`/`ajs` (só no boot); NAVCAT `acao:ajuda`/`acao:manual`. **Regras:** conteúdo de fora só por
+  `createElement`/`textContent` (o `innerHTML` só nas linhas `// ajd:casca` e no `ajdMermaidPinta`, que limpa o SVG num `<template>`
+  inerte antes de inserir); mermaid sob demanda com versão exata + SRI e `securityLevel:'strict'` (no celular só por "▶ Ver diagrama");
+  **tela nova = entrada em `AJUDA_MAPA`** (`[processo, palavra-chave do título da seção]`, sem acento; sem casar = Resumo do processo
+  — 34 das 54 conferidas contra o Notion, 20 no Resumo até a 1ª sincronização real, R283). **Gate `scripts/check-ajuda.mjs`** no
+  `npm run check` (vista sem mapa, fonte inválida, mermaid sem versão exata/SRI, `sw.js` sem `'ajuda'`, `public/ajuda/`, `innerHTML`
+  fora do lugar; `--titulos <json>` confere as palavras-chave). O ⋯ Mais ficou só com a linha `#btn-ajuda` "❓ Ajuda" (guias e tour
+  citam esse id); `#btn-guia-tela` e `#btn-mais-reportar` saíram (o 🧭 e o 🐞 moram no painel; a tecla `?` e o `#btn-guia` ficam). CSS:
+  `.ajd-*` no `app.css`, bloco `📱 grupo: ajuda` no `mobile.css` (tela cheia, alvos ≥ 44, busca 16 px, rodapé ≤ 30dvh) e `🍎 grupo: ajuda`
+  no `ipad.css` (à direita sobre o conteúdo, sem cobrir a lateral). **Primeiro conteúdo:** só depois dos [Manual step]s (NOTION_TOKEN na
+  Vercel + acesso da integração às páginas do TI-14 + 1ª sincronização) — o código foi testado contra um Notion falso (o proxy daqui
+  bloqueia `api.notion.com`). Testes (scratchpad `ajuda-plano/`, `roda.sh` na porta 8799, fixture `servidor-ajuda.mjs` com o conversor
+  real): `ajuda-conv-test.mjs` (`node --test`, 44), `ajuda-servidor-test.mjs` (`node --test`, 63, handlers reais com Notion/Supabase/Jira
+  falsos), `ajuda-tela-test.mjs` (Playwright, 243) e `ajuda-mobile-test.mjs` (Playwright, 69: 360/390, tablet 820 e 1180 lateral, desktop
+  1440 idêntico); regressão `disc-servidor-test` 49 (retorno do tique noturno), `bloq-servidor` 73, `kpi-servidor` 75, `sr-servidor` 47,
+  `push-servidor` 14, `custos-servidor` 25, `sw-test` 68, `menus-test` 185 (contagem do ⋯ Mais), `marca-test` 29, `ipad-base` 110,
+  `offline` 36, `push-tela` 93, `inicio-tela` 206 (+5 falhas pré-existentes dependentes da hora). Documento: `docs/ajuda-notion-2026-11-23.md`.
+  Planejado por um modelo e executado por outro mais barato (T1–T5), plano em `ajuda-plano/plano-fable.md`. Roadmap: R276–R283.
+- **🧭 Plano do acompanhamento do gerente de projeto (2026-11-22, a pedido do usuário: "pesquisa de mercado para ver como meu
+  gerente pode acompanhar os projetos de forma mais eficiente — como o pessoal usa o tempo no projeto, se faz update dos tickets;
+  crie itens no roadmap do Notion, depois eu escolho"):** só planejamento, nada no app mudou. Pesquisa de mercado (web, ~40 buscas,
+  com URLs) + inventário do que o gerente já tem (conferido no código) + plano do Fable → **`docs/acompanhamento-gerente-2026-11-22.md`**.
+  Entraram no `ROADMAP` (e na base do Notion) **R262–R275**: cockpit "Meus projetos", horas no término, tempo por épico, apontamento em
+  dia, envelhecimento em dias úteis, status incoerente, ritmo semanal do status report, check-in do consultor, modo reunião, semáforo
+  com fatores, registro de riscos, escopo, previsão em faixa e financeiro do projeto. Foram reescritos R182, R257, R165 (absorve o aviso
+  do R041), R041, R255, R090, R174, R181, R176, R175, R251, R115 e R130. Princípios que valem para a execução: lembrete à pessoa antes
+  do gerente; sem vigilância (só ticket e apontamento, a pessoa vê o mesmo número, sem ranking novo); risco sempre explicado; resumo
+  semanal com o crítico fora dele; dado faltando ≠ zero; dias úteis; reusar `srhCalc`/`mpSitDe`/`srSaudeAuto`/`rpVendEntre`/`crLinhas`.
+  Ordem sugerida (o dono escolhe): pacote 1 = R262 + R267 + R266; pacote 2 = R269 + R268 + R271 (+ R090, R181); pacote 3 = R263 + R264 +
+  R165, depois R274, R273, R272, R275.
+- **🌸 Iconografia dos apps no Hub (2026-11-22, a pedido do usuário: "atualize com a nova iconografia que criamos para o app"):**
+  a fonte é o projeto do Claude Design **"Ícones Dexterity com pétalas coloridas"** (artifact `Hq8iYCRBovq5AwSoU18wzh`): quatro
+  apps, quatro pétalas — People sup.esq roxo, **Hub sup.dir cerceta `#009994`**, Assessment inf.esq musgo, Controlling inf.dir
+  cromo; geometria oficial sem alteração. Os SVGs do Hub e o `dexterity-app-icons.css` de referência foram copiados como estão
+  para **`public/icons/marca/`** (não editar à mão: trocar = copiar de novo do projeto). **Ícones do app:** `icon-180/192/512`
+  e `icon-maskable-512` agora saem do `dexterity-hub-dark.svg` (fundo `#1B1B1B`, marca a 59% — cabe na zona segura do
+  maskable) pelo **`scripts/gera-splash.mjs`** (que também faz as 34 telas de abertura com a `mark-light`/`mark-dark`; as
+  claras não mudaram um byte; o badge do push segue do `logo.svg`). **Favicon** = `dexterity-hub-favicon.svg` no `index.html`
+  e no `voz.html`; o 🌐 portal e o cabeçalho do PDF seguem com o `public/logo.svg` neutro (R261). **Cabeçalho `#dx-logo`**
+  (app.css, bloco "Marca do Dexterity Hub"): `--mk`=`--grafite`, `--acc`=`--marca` (o tema decide), abertura `dx-entra`
+  (dx-abre, ordem tl→bl→br→tr, a do Hub por último), laço `carregando` (só depois da abertura: `:not(.dx-entra)`, para na
+  pétala do Hub), onda no `.brand:hover/:focus-visible` (o ímã de ponteiro saiu) e **`dx-inativo`** (tonal) posto pelo
+  `offlinePinta` (01) enquanto `estado.offline`; tudo parado em prefers-reduced-motion. **Regra:** nada de `fill` fixo
+  em `.dxp` por tema (a regra antiga do tema Dexterity foi removida — vencia o tonal). `sw.js` **v4** (`ji-pwa-v4`: o
+  cache-first de `/icons/` precisa de cache novo para os PNG trocarem; o favicon entrou nos `ESTATICOS`). Teste:
+  `marca-test.mjs` (scratchpad `inicio-plano/`, Playwright, 29: arquivos, abertura e ordem, laço e onde para, cores no
+  claro e no Dexterity, onda, tonal nos dois temas, pixel do ícone, menos movimento); `sw-test` atualizado para v4 (68),
+  `ipad-base-test` 110, `offline-test` 36, `push-tela-test` 93. Roadmap: R261.
+- **🏠 Início por urgência + 📈 tendência das horas (2026-11-21, a pedido do usuário: "vamos fazer o 254, quero que você melhore também a página inicial, ela não está tão intuitiva como deve"; planejado por um modelo e executado por outro mais barato em 6 tarefas, plano em `inicio-plano/plano-fable.md` no scratchpad):** decisões do usuário (todas as recomendadas) — **D1** a seção "👥 Meu time hoje" existe para todos e nasce FECHADA para consultor (aberta para gestor/admin) · **D2** saem da Início a 🌳 árvore "Onde crio" embutida e o bloco 🚀 Ir para; ✨ Novidades encolhem para 3 itens só com novidade não vista (senão uma linha) · **D3** tendência com 8 semanas por padrão e chips 4·8·12 · **D4** grade pessoa × semana + gráfico da pessoa ao clicar. **(1) Início (`08-inicio.js`, `24b-hoje.js` só uma linha):** a página é *Agora* (3 tiles de estado `.ax-estado`: 📆 dia, ⏱ horas, 📋 semana — fusão de "Seu planejamento" e "Projetos da semana"; fila `#ax-fila` "▶ Precisa de você"; chips `#ax-emdia`) → *Meu dia* (`.hxd-grid`, a chave do ticket abre a ficha 🔍 e o `↗` o Jira) → seções `<details data-ax-sec="time|fech|criar|explorar">` → novidades. **`axFilaOrdena` + tabela `AX_PRIO` são a fonte ÚNICA de urgência** (peso = base do item + `crit` 1000/`aten` 500 + ajuste de contexto: horas só entram a partir das 12h e viram críticas depois das 16h; fora da fila em dia de folga; 5 linhas + "mais N"); **o `pcard(...)` virou COLETOR de itens** (todas as chamadas ficaram como estavam; o renderizador antigo é `tileHTML`) e o contrato `bqCardInicioHTML(pcard)` do 20d está intacto — card novo da Início = chamar `pcard`, nunca montar linha à mão; `ok` vai para os chips, `load` vira 3 esqueletos; itens novos só para gestor/admin `time-sem-apontar` (a partir das 15h) e para gerente `bloqueios-vencidos` (`typeof bqVencidosGerente`); "📥 Convites e aprovações" deixou de contar as menções (já estão em 💬 — o único número que mudou de definição). **Seções:** fechada = SEM corpo (nada é montado nem lido; `axSec(id,titulo,resumo,corpo,aberto)`), estado em `localStorage jirainsight_inicio_secs_v1` (`axSecAberta/axSecPadrao`), **guarda obrigatória no `toggle` (`atual===d.open`)** — o `replaceChildren` recria o `<details open>` e dispara `toggle` de novo (a mesma lição do `#sr-horas`); `axFocoGuarda/axFocoRestaura` devolvem foco e cursor depois do redesenho. **`axAtividade()`** reusa `estado.atividade` quando o período é 7d (a atividade não é mais lida 2×); `/api/tempo` do Radar e do time só com a seção aberta; fixture rica: 19→17 requisições com identidade e 10→8 sem; altura a 1440 4 906→3 705 px e a 390 8 538→6 220 px. **Dois defeitos corrigidos:** o tile de horas dizia "faltam 8h" em fim de semana/feriado/ausência (`axFolga`) e `cfg.ocultos` é lista de objetos `{a,nome}` — `new Set(cfg.ocultos)` nunca casava (ranking da Início, `srhCalc` e Dia do time do 24b), agora `.map(o=>(o&&o.a)||o).filter(Boolean)`. Saíram `cardArv`/`atalhosHtml` (o `arvHTML` do 14 continua; `#arv-home` e `.hx-atalhos` não existem mais — `GUIAS.acoes` reescrito). **(2) R254 (`20e-status-horas.js` + `20c-status-report.js` + `29-url-topo.js`):** a seção ⏱ do 📋 Status report ganhou `📅 Semana | 📈 Tendência` (`.sr-h-modos`, `[data-sr-h-modo]`; o corpo antigo é `srhSemanaCorpoHTML`); **leitura em BLOCOS DE 4 SEMANAS** alinhados à semana padrão (`srhTendSemanas/srhTendBlocos/srhTendCarrega`: por bloco um `relatorio` + um `/api/tempo` de 28 dias; 8 semanas = 4 requisições, 12 = 6; ≤ 2 em voo; cache por bloco com identidade e TTL 5/30 min; bloco com falha = semanas "?" e "Tentar de novo" só dele, plano que falha = parcial só com o apontado); **`srhTendCalc` (pura) chama o `srhCalc` por semana e a régua é a mesma `mpSitDe`** (nada de conta nova); nada é lido com a seção fechada ou em 📅; gráficos montados com `tsChart` direto (o `dshSmallMultiples` não repassa `metaY`), grade `.sr-t-tab` com células `.sr-t-c ok|medio|ruim|nd`, coluna `[data-sr-t-w]` abre 📅 naquela semana, linha `[data-sr-t-p]` (clique/Enter/Espaço) abre o modal da pessoa; URL `srhm=t` e `srhn` (só ≠ 8); 📋 Copiar leva o bloco 📈; no celular (≤ 560 px) com 12 semanas só a grade corta nas últimas 8. Testes (scratchpad `inicio-plano/` e `status-plano/`): `inicio-tela-test.mjs` (Playwright, 211 asserções, blocos A–K; achou e corrigiu 7 defeitos — item "sem apontar" que nunca aparecia, chave duplicada dos bloqueios vencidos, falha do Jira escondida do consultor, atalho de teclado `.ax-pula`, "Tentar de novo" da tendência relendo só os blocos que falharam, alvos e fontes no iPad e no celular) e `status-report-tend-test.mjs` (Playwright, 124 — E9–E11 da revisão do PR #239: o "corrente" do bloco é o MAIS NOVO, não "contém a semana de hoje", senão na segunda o ↻ não relia nada; quem termina uma leitura continua pela fila do horizonte pedido por último, `h.tend.alvo`); depois da verificação, o tile "Sua semana" diz quando a leitura do plano falhou (antes ficava em "Carregando…"); regressão `status-report-horas-test` 106, `bloq-tela-test` 201 (G17–G19 passaram a olhar `#ax-fila [data-ax-item="bloqueios"]`), `ipad-hub-test`, `menus-test` 185, `disc-tela-test` 117, `dash-tela-test` 293. **Aviso:** os testes `inicio-horas-test`, `plan-gate-test`, `hoje-test`, `guias-walk-test` e a fixture `servidor-mini.mjs`, citados em parágrafos mais abaixo, **se perderam em reinícios do ambiente** (não existem mais no scratchpad); o que valia deles agora é coberto pelo `inicio-test` (horas de hoje, folga, fila) e pelas regressões acima. Documento: `docs/inicio-2026-11-21.md` (+ seção "📈 Tendência" em `docs/status-horas-2026-11-20.md`). **Fica de fora (roadmap):** R256 personalizar (reordenar/esconder e escolher a fila), R257 fila do gestor com lote, R258 ações na própria linha, R259 tendência além de 12 semanas e entre projetos (fotos por projeto × pessoa no servidor), R260 tendência na 🧭 Pendências e na sexta; R199, R253 e R255 reescritos; unificar as leituras de `/api/tempo` da abertura (parte do R199).
+- **🚧 Pendências e bloqueios (2026-11-19, issue #230 / JI-301, a pedido do usuário via 🐞 Reportar no ⏱ Apontar: bloqueios ficavam em
+  comentários soltos, sem resposta e sem dizer o que é crítico e o que é só ciência; o responsável pelo entregável precisa de
+  rastreabilidade total e de gerir o bloqueio):** decisões — **D1** o bloqueio mora **no ticket do Jira**: comentário com marcador na 1ª
+  linha + o flag de impedimento + a label `bloqueio-aberto`; o Hub lê do Jira, **nada na `cfg`** · **D2** três níveis 🔴 Crítico · 🟡 Importante
+  · 🔵 Ciência · **D3** todo bloqueio diz **quem destrava** (pessoas do time ou cliente) e o **prazo**; aviso por 📥 Inbox + Teams DM + Web Push;
+  prazo vencido escala ao gerente · **D4** o responsável gere (registrar, atualizar, resolver, reabrir). (1) **Lib `api/_lib/bloqueios.js`** = fonte
+  ÚNICA (formato v1 no cabeçalho): o **servidor monta e interpreta** o comentário (`bqMarcador`, `bqMontaADF`, `bqParseComentario` tolerante — tipo
+  pela palavra, não pelo emoji; o marcador do status report NÃO é evento —, `bqEstado` com id por bloqueio e idempotência), `bqValida`,
+  `bqDestinatarios` (o "outro lado", menos o ator; 🔴 avisa o gerente), `bqEscalaCalcula`/`bqEscalaRoda`, `bqCampoFlag` (`JIRA_CF_FLAGGED` ou
+  catálogo, cache 6 h), `bqLista`, `bqEscreve`; deps trocáveis em `BQ_DEPS`; a lib não importa `transicao.js` (a decisão de nota interna AMS entra
+  por parâmetro; `ehNotaInterna` foi extraída em `api/transicao.js`). (2) **Rotas** (sem função nova — 12): `POST /api/transicao {bloqueio:{acao,…}}`
+  (token da pessoa; comentário → label → flag → avisos; `abrir` repetido = `ja:true`, `atualizar`/`resolver` em resolvido = `conflito`), `GET
+  /api/vencimentos?bloqueios=1[&resolvidos=1]` (cache 3 min, 502 sem cache), ficha `?detalhe=` com `bloqueios`; linhas `bloq_idx` (tickets em que a
+  label não pôde ser gravada) e `bloq_estado` (dedupe do escalonamento) em `jirainsight_config`, nunca na `cfg`. **Leitura = label OU flag**, 🔵
+  Ciência não liga o flag, ticket concluído sai da lista (R245). (3) **Cron:** fase `bloqueios` do `api/teams.js` a partir das 09:00 (cursor
+  `ultimaEscalaBloq`, só com sucesso): lembrete 1× por `id+prazo`, escala de 🔴/🟡 vencidos ao gerente (`cfg.projGerentes`, senão `cfg.gestores`) a cada
+  3 dias, até 3 vezes; resposta SÓ com contagens; manual `?tipo=bloqueios[&dry=1][&confirmar=1]` exige `CRON_SECRET`; `PUSH_TIPOS` e `PREFS_PADRAO`
+  ganharam `bloqueios` (o push leva só chave, nível, prazo e nome de quem registrou). (4) **Tela** `public/js/20d-bloqueios.js` (prefixo `bq`, vista
+  `bloqueios`, aba do grupo 📥 Inbox, escopo 🙋 Meus × 👥 Time, URL `bqe/bqp/bqn/bqv/bqk`): contrato público `bqGarante`, `bqDe`, `bqSeloHTML`,
+  `bqBotaoHTML`, `[data-bq-abre]`, `[data-bq-ver]`, `bqParaMim`, `bqCardInicioHTML`, `bqInboxHTML`, `bqFichaHTML`, `abreBloqueio`; modal único `bqAbre`
+  (`abrir|atualizar|nota|resolver|reabrir`, id gerado ao abrir e reusado após erro de rede); pontos de entrada só com guarda `typeof`: ⏱ Apontar, 🛠 Gestão,
+  ficha 🔍, 📋 Status report, 🧭 Pendências, 🏠 Início, 📥 Inbox, menus e Ctrl+K (`acao:bloqueio`). **Regras:** depois de escrever, `sujo` só faz a próxima
+  leitura ir com `nocache=1` (o índice de busca do Jira atrasa alguns segundos e sobrescreveria a atualização otimista); a vista redesenha sempre quando a
+  leitura chega, as demais só se os dados mudaram; azul da Ciência = `--bq-azul` (não havia azul nos tokens); tela nova que mostre bloqueio = chamar
+  `bqSeloHTML`, nunca montar o selo. Testes (scratchpad `bloq-plano/`, porta 8797, runner `roda.sh`): `bloq-servidor-test.mjs` (`node --test`, 73 casos — os 5 últimos são da revisão do PR #236 (avisos conferidos por destinatário, uma chamada por pessoa; a chave só fica marcada quando todos receberam): aviso que não chegou a ninguém não fica marcado e o cursor não avança; comentário ilegível não poda o dedupe; ficha com `comment` paginado lê o histórico inteiro; histórico truncado nunca tira label nem impedimento),
+  `bloq-smoke-test.mjs` (Playwright, 29 asserções) e `bloq-tela-test.mjs` (Playwright, 201 asserções, blocos A–K); auditorias mobile (393/360 px) e iPad (6 tamanhos) da vista com 0 ofensores; regressão `sr-servidor-test` 47, `push-servidor-test` 14,
+  `disc-servidor-test` 49, `status-report-acoes-test` 179, `menus-test` 185, `push-tela-test` 93. Documento: `docs/bloqueios-2026-11-19.md`. **[Manual step]:** conferir Labels e Flagged na tela dos projetos (e `JIRA_CF_FLAGGED`
+  se o campo tiver outro nome), rodar `?tipo=bloqueios&dry=1` com o segredo depois do merge e testar um 🔴 real. Desdobramentos no roadmap: R245 (limpar ao
+  concluir o ticket), R246 (📆 Hoje, 🚨 Alertas, 📅 Cronograma), R247 (indicadores no Dashboard e na sexta), R248 (portal do cliente), R249 (lote e unificação
+  com o "⛔ Bloqueado" do status report), R250 (prazos e escalonamento configuráveis); R204 reescrito (o push do Inbox já avisa bloqueios).
+- **🕑 Continuar de onde parei + chips "até a meta" / "desde" no ⏱ Apontar (2026-11-18, R003, JI-312; pedido do roadmap de 2026-10-20: "o
+  caso mais comum — o mesmo ticket de ontem ou da manhã — exige rolar até o fim da tela; e fechar o dia certinho exige conta de
+  cabeça"):** módulo **`public/js/13d-apontar-continuar.js`** (prefixo `apc`, depois do 13b; era `13c-` no PR #232 — renomeado para 13d na integração de 2026-12-07 porque o `13c-login.js` já existia), sem endpoint novo — o `/api/apontar` já
+  aceitava `hora`. (1) **Faixa `#apc-faixa`** no topo (dentro de `#apc-bloco`, entre `.ap-id` e o banner de convites): `apcRecentes(3)` =
+  os tickets mais recentes da janela `meusLogs` + `extraLogs` (chave `d|0|dt` worklog, `d|1|índice` extra, `d|2|` marca da sessão);
+  chips `[data-apc-ir]` abrem a linha de apontamento COMPLETA (`linhaTicket`) em `#apc-linha`, mesmo para ticket fora da lista
+  (`garanteDet` = a busca `?detalhe=` extraída do `recRow`, uma por chave); `estado.apontar.apcAberto={k,tempo,foco,a}` (leva o
+  accountId; ignorado para outra identidade), `apcDepoisRender` preenche o tempo e leva o foco uma vez (no toque, ao botão
+  Apontar). (2) **Chips dinâmicos** `[data-apc="meta"|"desde"]` (classe `apc-chip`, mesmo `data-ap-chip` dos fixos) dentro do `.ap-chips`
+  de cada linha: **meta** = meta do dia (`apcMetaDia`: dia útil, sem feriado/ausência/fora de vigência; `metaSegDe||8h`) menos
+  `minhasHorasPorDia()[d]`, só com base do dia (`apMeusLogsCobre||apTempoCobre`, a régua da Início) e falta ≥ 1 min; **desde** = só hoje,
+  do fim do último lançamento (`apcUltimoFim`) até agora (`apAgoraMinSP`), entre 5 min e 10 h. **Regras:** 09:00 é a hora padrão de quem
+  aponta sem hora, logo **hora DESCONHECIDA** (não é âncora); a âncora é o **maior** entre o fim real do último worklog com hora e a
+  marca **`jirainsight_ap_ultfim_v1`** `{d,a,min,k}` (gravada por `apcMarcaFim` no `registraExtraDia`, só hoje e só da mesma pessoa);
+  o chip **só preenche** o tempo (nada grava até Apontar) e é **recalculado no clique** (aba aberta há horas; `null` vira toast
+  "Esse atalho não vale mais"); a **`hora` só vai no POST com o chip intacto** (`dataset.apcHora`/`apcVal` iguais ao texto do campo) e o
+  dia de hoje — digitar por cima ou escolher outro chip apaga. `fazApontamento` só **reobtém a linha se ela saiu do DOM** e dentro da
+  mesma zona (`naFaixa`: faixa do topo × lista), porque agora o mesmo ticket pode ter duas linhas com o mesmo `data-k`. Ganchos no 13:
+  `registraExtraDia`→`apcMarcaFim`, `atualizaPainelHoras`→`apcAtualizaTudo` (só DOM, sem leitura, memo por dia), `renderApontar`→
+  `apcChipsHTML` (uma vez por render) / `apcFaixaHTML` / `apcDepoisRender`. Mudou a data da linha → `apcAtualizaLinha` e, se o dia
+  não está coberto, `apGaranteMeusLogs(dia)` e atualiza de novo. `visibilitychange` recalcula. Nada local chamado `esc`/`el`/`toast`
+  (TDZ). **CSS por camada:** `app.css` (`.apc-*`, `#apc-slot:empty{display:none}`), `mobile.css` bloco apontar (os dois chips dinâmicos
+  ACIMA dos fixos, com `order:-1`; faixa compacta, resumo escondido; alvos 36 px no toque) e `ipad.css` nas duas cópias do bloco apontar
+  (44 px). **Teste** (scratchpad `r003-plano/`, porta 8798, `roda.sh`): `servidor-r003.mjs` (fixture com cenários `manha`, `sohora9`,
+  `vazio`, `metabatida`, `falhaTempo`, `atrasoTempoMs`, `atrasoDetalheMs`) e `r003-test.mjs` (Playwright, 55 asserções, relógio fixo em
+  18/11/2026 15:40). Plano em `r003-plano/plano-fable.md`. Desdobramentos no roadmap: R230 (faixa na Início/📆 Hoje/Ctrl+K), R231
+  ("desde" descontando Agenda e almoço), R232 (fim do último lançamento no servidor); R031 reescrito (falta o campo de hora na
+  linha) e R006 passou a citar `hora`/`apcMarcaFim`.
 - **🧭 Disciplina do time (2026-11-16, a pedido do usuário: "indicadores enviados juntos com o aviso diário do Teams — ticket que
   fica vencido de um dia para o outro, se a pessoa usou o menu meu dia para planejar —; uma foto à meia-noite; mostrar a evolução
   com o passar do tempo"):** decisões do usuário — **D1** vai no cartão geral do ranking diário, totais + nomes, nada de R$ · **D2**
@@ -121,7 +607,7 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   e-mail ou link no texto**. Cliente `public/js/31b-push.js` (prefixo `psh`, `pshEstado()` ∈ instalar|nao-suportado|negado|sem-id|
   carregando|erro|sem-chave|pedir|ativo; `pshAtivar` só com `ev.isTrusted`; cartão `#psh-card` na ⚙️ Central, ⋯ Mais `#btn-mais-notif`,
   aviso `.psh-aviso` no 📥 Inbox, selo do ícone). Envs `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT`
-  (`scripts/gera-vapid.mjs`); **`pushSubValida` só aceita hosts de push reais** (`web.push.apple.com`/`*.push.apple.com`, `fcm.googleapis.com`, `android.googleapis.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`; `PUSH_HOSTS_EXTRA` = hosts exatos extras) e recusa porta explícita e usuário/senha na URL (o servidor faz POST nesse endereço); o Teams do `avisaTeamsDM` tem teto de 4,5 s e o `?plan decidir` aguarda o `notificaPessoas` (teto 6 s) e devolve `aviso:{teams,push,tempoEsgotado}` na resposta (só contagens, sem nomes). (5) **Offline de leitura:** `sw.js` **v3** (`ji-pwa-v3` estáticos, **`ji-dados-v2`** dados por pessoa —
+  (`scripts/gera-vapid.mjs`); **`pushSubValida` só aceita hosts de push reais** (`web.push.apple.com`/`*.push.apple.com`, `fcm.googleapis.com`, `android.googleapis.com`, `updates.push.services.mozilla.com`, `*.notify.windows.com`; `PUSH_HOSTS_EXTRA` = hosts exatos extras) e recusa porta explícita e usuário/senha na URL (o servidor faz POST nesse endereço); o Teams do `avisaTeamsDM` tem teto de 4,5 s e o `?plan decidir` aguarda o `notificaPessoas` (teto 6 s) e devolve `aviso:{teams,push,tempoEsgotado}` na resposta (só contagens, sem nomes). (5) **Offline de leitura:** `sw.js` **v3** (desde 2026-11-22 **v4**, `ji-pwa-v4` — ícones novos) (`ji-pwa-v3` estáticos, **`ji-dados-v2`** dados por pessoa —
   chave `<origem>/__dados/<sha16(e-mail|token)|anon><path><query>` (o **par**: token errado/ausente não lê a cópia; o token nunca é guardado),
   2 MB/cópia, poda 150/7 dias (no activate e a cada 50 gravações); resposta com **`Cache-Control: no-store`/`private` NUNCA vira cópia**;
   lista fechada de rotas GET `/api/config`, `vencimentos`, `tempo`, `atividade`, `usuarios`, `projetos`, `reunioes`, `resumo`; parâmetros que
@@ -187,6 +673,7 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   acontecer de novo. (4) **🛟 `render()`** (26) = `try{ renderVista() }catch{ telaComErro(e) }` — tela que quebra mostra o
   cartão `.tela-erro` (↻ tentar de novo · 🏠 Início) e o erro é relançado com `setTimeout` para seguir no pageerror dos testes.
   Teste: `contratos-fat-test.mjs` (Playwright, 52 casos, 8790).
+- **📇 Ficha do cliente (2026-11-18, R183 do roadmap, a pedido do usuário: "como está o cliente numa tela só"):** vista **`clficha`** (módulo `16l-cliente-ficha.js` — era `16h-cliente-ficha.js` no PR; renomeado ao integrar à main de 2026-12-07 porque a main já tem `16h-parcerias-modelo.js`, prefixo **`clf`**, exceção `clFicha`), 4ª aba do grupo `admin` (📑 Contratos, depois de 🏢 Clientes · 🤝 Parceiros · 🗓 Alocação e timesheet), linha recuada no menu Negócio, URL `?v=clficha&cli=<id>&clp=<ciclo|ciclo-1|mes|mes-1|livre>` (+ `clde`/`clate`); sem `cli` válido mostra o seletor (e o card "Sem cliente ligado"). Assunções **A1–A8** (o usuário não respondeu às perguntas abertas; seguem como assunção): **A1** forma/URL/chip "🏢 Cliente" na 🦴 espinha do 📁 Projetos e botão 📇 no cartão da 🏢 Clientes · **A2** só leitura, nenhum `salvaCfg()` · **A3** R$ só para `CT_PAPEIS_FIN` (`clfVeFin`; lente, não segurança) · **A4** período padrão = ciclo de faturamento do cliente (`pcPeriodo`), lido até hoje, livre até 62 dias · **A5** projetos = contratos e planos com `clienteId` + frentes de parceria **pelo nome** da consultoria (`CLF_PC_POR_NOME`) · **A6** receita pela regra da Controladoria (`clfFin` espelha `ctAgrega`: `wFat`, `ctCustoBase`, `ctContratoDe`); plano cujo `p.contrato` é a parceria não gera nota própria · **A7** leituras automáticas só até 62 dias (`CLF_AUTO_DIAS`); o resto (ciclo longo, "plano desde o início") atrás de botão "ler" · **A8** semáforo só o manual da linha `sr_<KEY>` (`GET /api/config?sr=KEY`, lote de 12, 3 em paralelo, TTL 10 min). **`clFicha(cli, per, o)` é pura** (sem rede, sem gravar); só **`clfGarante(F)`**, chamada por `clfRender`, dispara leituras (`/api/tempo?desde&ate` em `estado.clf.tempo`, chave `de|ate`, uma em voo por chave, falha não se repete sozinha). Fontes únicas reusadas e os ajustes em módulos existentes: `consumoContrato(c, wl0)` e `amsConsumoCiclo(c, cyc, wl0)` aceitam a lista de worklogs; o `volta` de `ctGaranteReal` e o `rpReRender` também redesenham a ficha. **Regras:** leitores não criam objetos na `cfg` (`clfSnap`/`clfRestaura` desfazem o que os leitores de outros módulos criam); usar `clfCenario(p)` e nunca `pcLista()`/`rpPlanos()`/`rpCenario()` no render; `ctConsumoHoras`/`rpGaranteReal` só com guarda; `esc()` em texto e `escA()` em atributo para tudo da `cfg`/`sr_`; callbacks assíncronos conferem `estado.vista==='clficha'`; cada bloco é montado à parte (um que lança vira aviso só no bloco). **Revisão independente (2026-11-18):** (a) plano de horas sem `p.contrato` cujo `p.projeto` é `f.proj` de parceria ligada não gera nota própria (`donoPar` em `clfNotas`) e a linha da parceria diz "(inclui o plano …)"; (b) **`estado.clf.forca`**: o ↻ Atualizar liga; as leituras seguintes vão com `nocache=1`, `clfTempoAcha`/AMS ignoram `estado.ctrl.tempo`/`estado.ams.dados`, `ctGaranteReal(c, forca)` relê as horas abertas e a flag desliga sozinha quando não há leitura em voo; (c) `clfDataValida` (AAAA-MM-DD possível, ano ≥ 2000) vale em `clfPeriodo`, `leURL` e `clfTempoPede` (nunca pede `desde>ate`); campo de data ignora ano < 2000 e espera 400 ms; período > `CLF_AUTO_DIAS` sem leitura mostra `[data-clf-ler-per]`; (d) AMS futuro/encerrado = consumo `fora` ("fora da vigência"), sem `lerChave`; `[data-clf-apur]` só no AMS; (e) `clfDtBR` escapa; `clfSnap` também desfaz `equipe[].regras`. Testes agora: calc 42, tela 130 (26 casos). **Fora:** evolução de 12 meses, cliente explícito na parceria, PDF/resumo, saldo desde o início da vigência, R$ recortado no servidor — desdobrados em **R218–R222**. **Testes** (fora do repo, em `clientes-plano/`, porta **8796**): `ficha-calc-test.mjs` (36, `node --test`) e `ficha-tela-test.mjs` (Playwright, 100 asserções, 19 casos, via `roda.sh 8796 ficha-tela-test.mjs`) sobre `servidor-ficha.mjs`. Plano em `clientes-plano/plano-fable.md`; desenho em `docs/ficha-cliente-2026-11-18.md`.
 - **📑 Contratos de clientes: manutenção (AMS · horas abertas · horas fechadas) + JI-299 (2026-11-18, a pedido do usuário: "verificar as funções
   de editar e fazer manutenção dos contratos de AMS e de horas abertas e fechadas, resolva também esse issue JI-299"):** o JI-299 (🐞 Reportar:
   "não consigo mudar o campo do ciclo de faturamento — não aparecem opções … no cadastramento de novo contrato") tinha duas causas: o `<select>` só
@@ -332,6 +819,37 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   breakpoints 1100→1300 e 760→880, tooltip duplicado, setas do ⋯ presas com o foco fora, contador da aba velho,
   ⏱ do ⋯ sem motivo de identidade, `listar` falho sem saída, `para` do histórico com o rótulo da option — todos
   corrigidos. Desdobramentos: R191 (aviso no Teams ao transferir) e R192 (concluir com horas e em lote).
+  **👍 No prazo num clique (2026-11-19, a pedido do usuário: "um botão no Status report para itens que estão todos ok e sem risco
+  — só marcar que está planejado e sem risco"):** tipo novo `noprazo` em `SR_TIPOS` (🟢 "No prazo, sem risco", `cor:'good'`) e modelo
+  padrão `t-noprazo` ("Planejado e sem risco: segue no prazo de {data}."); o botão `[data-sr-ok]` (primeiro da coluna de ação,
+  `srAcoesLinhaHTML`) chama **`srOkRapido(k)`**: SEM modal, publica o comentário com o marcador (o modelo `noprazo` de
+  `cfg.srTemplates` se houver, senão o padrão; `{data}` = vencimento; sem data some o "de {data}"), em projeto AMS como 🔒 nota
+  interna, `logAcao('status-report',…,false)` + UMA `salvaCfg()`, `srAplicaLocal` + `sujo`; falha = toast e nada gravado.
+  Item **vencido não tem o botão** (não está "no prazo") e o marcado hoje vira `.sr-ok-feito` "👍 Marcado". Teste:
+  `status-report-ok-test.mjs` (Playwright, 23 casos, contra o `servidor-sr.mjs`). Desdobramento: R251 (em lote).
+  **⏱ Horas da semana no status report (2026-11-20, a pedido do usuário: "uma visão de quantas horas o pessoal apontou nos dias
+  anteriores vs o que está planejado no planejamento semanal; ver como o pessoal vem gastando seu tempo"):** decisões — **D1** aparece
+  quem tem atividade NESTE projeto no 📋 plano da semana OU apontou nele na janela, com as horas do projeto e, ao lado, o total do dia
+  da pessoa em todos os projetos · **D2** janela = semana corrente até ontem, dia a dia, com ‹ › (até 26 semanas) · **D3** por pessoa e
+  dia planejado × apontado no projeto, colorido pelo desvio, e o detalhe "onde mais foi o tempo". **Sem servidor novo, nada na `cfg`,
+  sem R$** — só leitura: `POST /api/config?plan=1 {acao:'relatorio'}` (aberto a todo identificado, como o 📊 planrel) + `GET
+  /api/tempo?desde=<segunda>&ate=<domingo>` (MESMA URL de semana cheia do planrel, para dividir o cache do servidor). Módulo
+  `public/js/20e-status-horas.js` (prefixo `srh`, sem DOM nem listeners): `srhJanela(hoje,w)` (semana padrão = a do último dia útil
+  antes de hoje, então **na segunda — ou no 1º dia útil depois de feriado — mostra a semana passada inteira**; hoje nunca entra),
+  `srhCarrega(w,forca)` (uma leitura por SEMANA, não por projeto: trocar de projeto só recalcula; TTL `SRH_CACHE_MIN`=5; `/api/tempo`
+  que cai nos 7 dias em silêncio vira erro por `meta.janela!=='custom'`/`startDate`; plano que falha = estado parcial só com o
+  apontado; falha não insiste sozinha; cache de outra identidade descartado), `srhCalc(proj,jan,dd)` (PURA, fonte ÚNICA da conta;
+  "sem plano" ≠ 0h planejadas — a célula fica sem cor de desvio) e `srhResumo`. **`mpSitDe(pl,re)`** (04) é a régua extraída do
+  `mpComparativo`: o mesmo desvio tem a mesma cor aqui, no Meu Planejamento e no planrel. Tela no `20c` (`srhSecaoHTML`/
+  `srhCorpoHTML`/`srhPinta`/`srhAoChegar`/`srhAbrePessoa`): `<details id="sr-horas">` recolhido por padrão, **nada é lido enquanto
+  fechado**; `srhPinta` troca só `#sr-horas-corpo` e `#sr-horas-res` (não chama `renderSr`: não fecha o ⋯ nem rouba foco). **Guarda
+  obrigatória** no listener de `toggle`: `h.aberto===d.open` → sai, porque o `replaceChildren` do `renderSr` recria o `<details open>`
+  e dispara `toggle` de novo (laço). Cor nunca é o único sinal (✓ ▲ ▼ ∅); no celular a tabela vira cartão por pessoa (`mobile.css`,
+  `ipad.css`). URL `srh=1` e `srhw` (só quando ≠ semana padrão; futuro cai na padrão). O texto do 📋 Copiar leva o bloco ⏱ só com a
+  seção aberta e carregada. Teste (scratchpad `status-plano/`, contra `servidor-sr.mjs`, porta 8791): `status-report-horas-test.mjs`
+  (Playwright, 106 asserções, blocos A–L; achou e corrigiu Enter/Espaço na linha da pessoa e `srhw` no futuro; o E10 é da revisão do PR #238: o total da pessoa conta todos os dias da janela, inclusive sábado só em outro projeto, e o % do modal nunca passa de 100); regressão `status-report-test` 28, `-at` 47, `-cab` 34, `-acoes` 179, `-tipos` 37, `-ok` 23, `sr-achar` 28, `boot` 6 verdes. Documento: `docs/status-horas-2026-11-20.md`.
+  Desdobramentos no roadmap: R252 (recorte por papel e "só planos enviados"), R253 (na 🧭 Pendências e na sexta), R254 (tendência de
+  várias semanas), R255 (hoje parcial e alerta de desvio).
 - **🔗 Custo/h das pessoas vindo do Odoo (2026-11-06, a pedido do usuário: "onde está o custo dos funcionários usado no
   Jira Insight? É para vir do Odoo"):** o custo/h morava SÓ em `cfg.custosPessoa` (R$/h por accountId), digitado no ⚙️ da
   🏦 Controladoria — a rota `GET /api/usuarios?custos=1` lia o `hourly_cost` do `hr.employee`, mas o único botão que a
@@ -488,6 +1006,31 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   retorno do apontar ignoram o painel 🧩 (`.ap-trans:not(.aph-painel)`, `.ap-log .ap-fb`). Testes: `hierarquia-test.mjs`
   (Playwright, 91 casos; fixture `POST /api/_hier {ligar|falha|limpar}` no `servidor-mini.mjs`, desligada por padrão) e
   `agsem/hier-servidor-test.mjs` (handlers reais, Jira falso, 25 casos).
+  **R156 (2026-11-18) — o mesmo caminho e o mesmo seletor na 🛠 Gestão (Lista, Tabela, Quadro), na ficha 🔍 e no 📆 Hoje:** o
+  13b deixou de ler só o mapa do Apontar. `aphFontes(extra)` devolve as fontes de pais na ordem **extra → mapa da tela
+  aberta (Gestão se a vista é `gestao`, senão `aphDados()`) → `aphDados()` → fichas de `recDet` → demais `porData` →
+  `g.dados` → `acoes.venc` → a ficha aberta → `_aphFichas`**; `aphNodo/aphTicketDe/aphCadeia(t, extra)/aphCadeiaHTML/
+  aphLinhaHTML` varrem essa lista, e `aphGuardaNodo` grava em todo `pais` que já existe (só cria o de `aphDados()`) —
+  leitor nunca cria nada na `cfg`. O `extra` é a ficha aberta (`aphExtraDe(elm)` dentro de `#modal-body`; `gxFichaAtual()`).
+  **Vínculo:** `aphDepoisDeVincular` atualiza `t.pai`/`paiResumo` e `pais[k].pai` em todas as fontes e acende três
+  `paiSujo` (`estado.apontar`, `estado.gestao`, `estado.acoes`; o `carregaGestao` e o `axCarregaVenc` leem e apagam) e o
+  `aphFichaSuja()` (4 min): a próxima leitura da lista, dos candidatos e da ficha (`?detalhe=`) vai com `nocache=1`. Uma
+  gravação da config por ação, `logAcao` antes. **Painel único** (`.aph-painel`, delegado no `document`, só age dentro de
+  `#conteudo`/`#modal-body`): o hospedeiro é `[data-aph-host]` (ou `.ap-row`), o ponto de ancoragem `[data-aph-ancora]` (ou
+  `.ap-l2`), `data-aph-sem-lote` tira o "vários soltos" (a ficha não o tem). `[data-aph-pai-ficha=K]` (Tabela, ⋯ do Hoje,
+  "trocar" da linha) abre a ficha com o seletor (`abreModalTicket(k,null,{seletor:true})`); sem identidade, a ficha pede
+  a identidade e reabre sozinha. **Ficha:** `#gx-det-hier` (`gxFichaHierHTML`, repintado por `gxFichaHierPinta` depois do
+  vínculo, sem fechar o `<details>`); subir de pai em pai empilha (`_gxDet.pilha`, `gxFichaVai`) e "↩ Voltar a KEY"
+  (`gxFichaVolta`) desempilha; épico e iniciativa não têm botão (o Jira não os reparenta por aqui). **Hoje:** o item do dia
+  NÃO guarda o pai (o contrato `?dia=1` não muda); o pai vem das fontes em memória e, para o que não está nelas,
+  `aphGaranteFichas(ks)` lê `?detalhe=` (até 24 por voo, 4 em paralelo, uma vez por chave — `_aphFichas`, erro
+  também fica marcado) com a guarda `h._hierP`; nunca grava o dia. Ficou de fora (R157, R235–R238): tirar do épico e
+  virar sub-tarefa, Dia do time/Pendências/Inbox/Analytics, leitura de pais em lote, agrupar a Gestão por épico raiz, o
+  seletor direto na linha do Hoje. CSS: `.aph-linha`/`.aph-troca` no `app.css`; o toque (44 px) no `mobile.css`/`ipad.css`
+  dentro dos @media do grupo. **Teste:** fora do repositório (`r156-plano/`: `servidor-r156.mjs` + `hierarquia-test.mjs`,
+  blocos A Apontar, G Gestão, F ficha, H Hoje, M celular 360×740 — 65 casos; `bash roda.sh 8797 hierarquia-test.mjs` sobe e
+  derruba a fixture no mesmo comando). Processo em 4 tarefas, um commit cada (T1 13b por fontes, T2 telas e CSS, T3 teste,
+  T4 guias/Novidades/Roadmap/este parágrafo).
 - **🤝 Contratos de parceria (2026-09-15, a pedido do usuário):** além do cadastro, cada contrato guarda a
   **📂 pasta do SharePoint** e os **📄 documentos** (`c.pasta`, `c.docs[]`) — só **links** validados por `pcUrl`
   (http/https), abertos em nova aba com a conta de quem clica: **o painel nunca guarda o arquivo nem
@@ -1155,6 +1698,22 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   requisição, nunca persistido).
 - Deploy: a branch **`main`** publica na Vercel.
 
+## 🧠 Planejar no Fable, executar em modelo mais barato — SEMPRE (acordo de 2026-12-03, a pedido do usuário)
+
+> Pedido: *"planeje no Fable, execute em outro modelo mais barato; de agora em diante sempre faça assim"* (vinha sendo pedido
+> entrega a entrega desde 2026-11-05). Vale para **toda entrega de código a pedido do usuário**, mesmo quando ele não repetir.
+
+1. **Plano pelo Fable** (subagente com o modelo Fable): lê o código e escreve o plano no scratchpad (`<tema>-plano/plano-fable.md`)
+   com diagnóstico (arquivo:linha), **as decisões do usuário** (no máximo 4, uma recomendada em cada), o desenho, as tarefas T1..Tn
+   autossuficientes (arquivos, contratos, o que não tocar, os testes de cada uma — alguns têm de FALHAR no código antigo), a
+   regressão e o checklist de entrega. Antes, quem orquestra confere os fatos que o plano precisa (dados reais do Jira etc.).
+2. **Decisões ao usuário** pelo diálogo de múltipla escolha, com a recomendada primeiro; nada é construído antes da resposta.
+3. **Execução por um modelo mais barato** (Sonnet), uma tarefa por vez numa worktree no scratchpad (em paralelo só quando as
+   tarefas não dependem uma da outra nem dividem a fixture), cada uma com commit próprio e relatório com números.
+4. **Quem orquestra confere** os números (roda os testes de novo), olha as screenshots, corrige o que for pequeno, pede uma
+   **revisão independente** do diff antes do PR e faz a rotina de entrega (PR, Jira, Notion, Novidades, Roadmap, Guias).
+   Correção de uma linha ou ajuste de texto não precisa do ciclo inteiro — o acordo é para entregas.
+
 ## 📘 Documentação no Notion — MANTER ATUALIZADA
 
 > **Mudança de 2026-09-01 (a pedido do usuário):** a documentação deixou de ser uma
@@ -1199,6 +1758,8 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
   | TI-14-026 | Status report do projeto: situação, itens da semana e bugs, atualização por modelo de comentário | `40fc6937-1e17-81b6-8a6e-f578ee7e8190` |
   | TI-14-027 | Dashboard de KPIs em Insights: fotos semanais/mensais dos indicadores, linha do tempo e 🏦 Controladoria rápida por ano | `411c6937-1e17-8196-9b04-c38185acfaae` |
   | TI-14-028 | Dexterity Hub de classe iPad: camada iPad, barra lateral, Web Push e offline de leitura | `413c6937-1e17-815a-88f7-fb381e20dfe8` |
+| TI-14-029 | Pendências e bloqueios: nível, quem destrava e prazo no ticket do Jira, avisos e escalonamento | `41ec6937-1e17-81d9-9a45-ccdb2eb602bf` |
+| TI-14-030 | Parceiros: contrato, projetos, alocação e timesheet (previsto × realizado por profissional e dia) | `428c6937-1e17-81f4-8c36-f68a0d75a5d9` |
 
   (O 📅 Marcos e Cronograma — inclusive a edição na própria tela, 2026-10-21 — mora na seção 6 do TI-14-012.)
 
@@ -1224,6 +1785,10 @@ Painel **"Dexterity Hub"** (antes "Insights de Uso (Jira + Clockwork)") da Dexte
    então o caminho prático é o usuário arrastar o PNG na página ou o app ganhar uma URL
    pública que o Notion consiga baixar.
 
+**Desde 2026-11-23 o texto desses processos aparece DENTRO do app** (painel ❓ Ajuda, só para quem está identificado), copiado
+uma vez por dia pela fase `ajuda` do cron — então manter os processos em dia é também manter a ajuda do app em dia; processo novo
+precisa de uma linha em `AJUDA_FONTES` (`api/_lib/ajuda.js`) e de entradas no `AJUDA_MAPA` (`public/js/25c-ajuda-painel.js`).
+
 Ferramentas MCP: `mcp__Notion__notion-fetch` para ler, `mcp__Notion__notion-update-page`
 para editar, `mcp__Notion__notion-create-pages` para criar processos. Carregar os
 schemas via `ToolSearch` quando necessário.
@@ -1241,6 +1806,12 @@ schemas via `ToolSearch` quando necessário.
 > data original e o autor original citado no comentário ("Transferido do TAD-xxx…").
 > **NÃO recopiar essas horas** — a transferência está completa; as horas do TAD-829
 > são duplicatas históricas (a API não move nem apaga worklogs; limpeza só pela UI).
+
+> **Mudança de 2026-11-18 (a pedido do usuário):** a entrega de **item do roadmap** NÃO cria mais Tarefa solta sob JI-7..JI-13: usa a **História
+> `R###`** do item (`labels = roadmap-R###`) — as **SUBTAREFAS** da construção e o **worklog** vão nela — e, ao entregar, marca a História como Feito.
+> Entrega **fora do roadmap** (correção, ajuste pedido na hora) → **Tarefa sob o épico da área** (JI-303 Hub · JI-304 Entrega · JI-305 Negócio ·
+> JI-306 Insights · JI-307 Plataforma · JI-308 Teams e bot · JI-309 Mac e detector · JI-310 Portal do cliente). O **[Manual step]** segue igual, no
+> mesmo épico.
 
 A cada **entrega/commit** desta ferramenta:
 
@@ -1356,6 +1927,14 @@ A cada commit:
    **reescrever** a descrição do que foi entregue em parte (dizer o que já existe e o que falta).
 3. **Acrescentar** os pedidos novos do usuário e os desdobramentos naturais do que
    acabou de ser feito (o que ficou de fora do escopo, a evolução óbvia).
+   **Sugestão que veio de um issue do GitHub** (o 🐞 Reportar abre issue pela conta `dfg-dexterity`; o nome de quem
+   sugeriu está no corpo, em "Reportado/Relatado por") **começa a descrição com quem sugeriu**:
+   `Sugestão de <Nome> (GitHub #<n>, DD/MM/AAAA): …` (vários: `Sugestões de A (GitHub #1, #2, data) e B (GitHub #3, data)`;
+   sem nome no issue: `Sugestão registrada no GitHub sem nome do autor (GitHub #<n>, data)`) — só o nome, nunca o e-mail
+   (o repositório é público). Issue já entregue não entra no roadmap: vira candidato a fechar no GitHub. Acordo de
+   2026-12-04, a pedido do usuário: *"pegue todos os issues que estão no GitHub e coloque no roadmap; deixe explícito de
+   quem foi a sugestão"* — a 1ª leva entrou como R314–R326 e reescreveu R004, R031, R038, R097, R264 e R267; a base do
+   Notion tem o campo **Sugerido por**.
 4. **Carimbar** `const ROADMAP_REV='AAAA-MM-DD'` com a data do dia — e, se já foi
    carimbado hoje, com o sufixo da revisão do dia (`'AAAA-MM-DD.2'`, `.3`…). Mesmo que
    nada mais mude, o carimbo é a confirmação de que a lista foi relida.
@@ -1378,7 +1957,7 @@ push na main, `.github/workflows/check.yml`, com `fetch-depth: 0`):
 Na tela, o card do Roadmap mostra **"🔄 Lista revisada em DD/MM/AAAA"** com a contagem
 de itens — quem lê sabe se está olhando algo atual.
 
-## 🗂 Roadmap no Notion — MANTER SINCRONIZADO (acordo de 2026-10-21, a pedido do usuário)
+## 🗂 Roadmap no Notion e no Jira — MANTER SINCRONIZADO (acordo de 2026-10-21 no Notion; 2026-11-18 no Jira, a pedido do usuário)
 
 > Pedido literal: *"crie uma página vinculada a essa igual às demais do Notion; nessa página crie uma base
 > de dados do Notion com o Roadmap, com mais campos — categoria da melhoria, esforço em tokens estimado,
@@ -1410,5 +1989,21 @@ de itens — quem lê sabe se está olhando algo atual.
   ambiente: o script é testado contra um Notion falso (`roadmap-notion-test.mjs` no scratchpad; o servidor falso vive
   no mesmo processo, por isso o script roda com `execFile` assíncrono — `execFileSync` bloqueia o laço e o filho
   nunca recebe resposta).
+- **No Jira (desde 2026-11-18):** cada item do roadmap tem uma **História** no projeto `JI` (tipo "História", id 11113), com os rótulos
+  `dexterity-hub`, `roadmap` e **`roadmap-R###`** (a chave que liga o item à História), sob o **épico da sua área**: Hub (pessoa) JI-303 ·
+  Entrega (gestão) JI-304 · Negócio JI-305 · Insights JI-306 · Plataforma JI-307 · Teams e bot JI-308 · Mac e detector JI-309 · Portal do cliente
+  JI-310. Transições do JI: 11 A fazer · 21 Fazendo · 31 Em análise · 41 Feito.
+- **Quem manda em quê (as três pontas):** o **app** manda em título (resumo `R### <título>`), descrição **acima da linha `---`** e estágio; o
+  **Notion** manda nas dimensões de planejamento; o **Jira** manda no épico certo, nas subtarefas, nas horas e no status Feito da entrega. Tudo da
+  linha `---` para baixo na descrição da História é do Notion/da entrega e a sincronização nunca toca.
+- **Regra de cancelamento:** se não vamos criar a funcionalidade, ela **sai do array `ROADMAP`** (a CI manda o id em `saidas`) e o Jira acompanha: História A fazer → **cancelada**
+  (Feito + resolução "Won't Do"/"Não será feito" + rótulo `cancelado` + comentário); em andamento → tratada como **entregue** (Feito + comentário "confira
+  a entrega"); Feito nunca muda. Se o item **voltar** ao array, a História cancelada é **reaberta**. No Notion a linha vira "Fora do roadmap" como antes.
+- **Rota** `POST /api/teams?tipo=roadmap-jira[&dry=1][&confirmar=1]` (`CRON_SECRET`), chamada pelo job `jira` da CI **depois do deploy** (gatilho
+  `deployment_status`; escrita só com a variável `ROADMAP_JIRA_ESCREVER=1`) — detalhes e regras do plano em `api/_lib/roadmapJira.js` e no primeiro bullet deste arquivo.
+- **O que a entrega faz pelo MCP** (a CI só mantém título/descrição/estágio): (a) **classifica** a História nova (rótulo `sem-area`, no JI-307) no
+  **épico da área** e preenche a **parte de baixo da descrição** (a linha `---` com categoria, onda, tamanho, impacto, áreas, telas, Notion);
+  (b) cria as **SUBTAREFAS da construção** (tipo "Subtarefa", id 10010) sob a História do item e aponta as horas nelas/na História; (c) marca a
+  História como **Feito** e grava `Ticket Jira` + `Entregue em` no Notion.
 - **Para o time:** a tela 🗺️ Roadmap do app mostra o id de cada item e linka a base (`[data-rm-notion]`); mudar o
   estágio de um item é mudança no app (pedir na entrega ou pelo 🐞 Reportar), não no Notion.

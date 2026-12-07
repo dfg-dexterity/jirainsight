@@ -154,7 +154,7 @@ function renderConfig(){
   const nMetas=Object.keys(cfg.metasPessoa||{}).length, nAus=(cfg.ausencias||[]).length,
     nOc=(cfg.ocultos||[]).length, nFer=Object.keys(cfg.feriadosExtra||{}).length+(cfg.feriadosRemovidos||[]).length,
     nCat=Object.keys(cfg.projTipos||{}).length, nCusto=Object.keys(cfg.custosPessoa||{}).length,
-    nTravas=Object.keys(cfg.alocTravas||{}).length, nAud=(cfg.auditoria||[]).length,
+    nTravas=Object.keys(cfg.alocTravas||{}).length,
     nPlanejadas=(cfg.pessoasPlanejadas||[]).length, nTpl=(cfg.planTemplates||[]).length;
   const chip=(v,l)=>`<span class="cfgc-chip"><b>${esc(String(v))}</b> ${esc(l)}</span>`;
   const diasSem=[[1,'segunda-feira'],[2,'terça-feira'],[3,'quarta-feira'],[4,'quinta-feira'],[5,'sexta-feira']];
@@ -212,6 +212,7 @@ function renderConfig(){
               <input id="cf-sem-parado" type="number" min="1" max="60" step="1" value="${escA(String(s.parado||5))}" data-tip="Ticket em andamento sem nenhuma atualização há N dias conta como parado — na foto e na tela 🧭 Pendências do projeto"></div>
           </div>
         </div>
+        ${typeof lmbTimeHTML==='function'?lmbTimeHTML():''}
         <div class="ap-fb" id="cf-fb" hidden style="margin-top:10px"></div>
       </div>
 
@@ -293,6 +294,8 @@ function renderConfig(){
 
       ${typeof pshCardHTML==='function'?pshCardHTML():''}
 
+      ${typeof lmbCardHTML==='function'?lmbCardHTML():''}
+
       <div class="card cfgc">
         <h2>🔑 Identidade no Jira (apontar/criar)</h2>
         <div class="muted small">${id
@@ -303,8 +306,8 @@ function renderConfig(){
 
       <div class="card cfgc">
         <h2>🗒 Auditoria &amp; templates</h2>
-        <div class="cfgc-chips">${chip(nAud,'ações registradas')}${chip(nTpl,'templates de planejamento')}</div>
-        <div class="muted small">Histórico das ações feitas pelo painel (compartilhado, últimas 300) e os templates salvos da Criação de Ticket.</div>
+        <div class="cfgc-chips">${chip('🗒','histórico de ações')}${chip(nTpl,'templates de planejamento')}</div>
+        <div class="muted small">Histórico das ações feitas pelo painel (compartilhado, guardado por 180 dias) e os templates salvos da Criação de Ticket.</div>
         <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn" id="cf-abrir-log">Ver histórico de ações</button>
           <button class="btn" data-goto="planejar">Abrir Criação de Ticket</button>
@@ -327,6 +330,7 @@ function renderConfig(){
     </div>
   </div>`));
   if(typeof pshGarante==='function') pshGarante();   // 🔔 cartão de notificações: lê o estado do servidor uma vez
+  if(typeof lmbGarante==='function') lmbGarante();   // ⏰ cartão dos lembretes: lê as preferências da pessoa uma vez (nada sem identidade)
 }
 // 🧭 Tabela pessoa × papel (gestor · negócio · diretoria · admin) para a Central de configurações.
 // Consultor é o padrão implícito (não se marca). Chaves de cfg.papeis: accountId; o campo extra aceita

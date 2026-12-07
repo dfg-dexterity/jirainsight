@@ -3,7 +3,7 @@
 Pedido: uma tela que responda "como está o cliente?" juntando o que hoje está espalhado entre 📑 Contratos, 📁 Projetos, 📋 Status report, 💹 Rentabilidade e o ciclo de faturamento.
 
 ## Desenho
-- Vista `clficha` (módulo `public/js/16h-cliente-ficha.js`, prefixo `clf`), 3ª aba do grupo `admin`, também no menu Dexterity Negócio, no Ctrl+K, no botão 📇 do cartão da 🏢 Clientes e no chip 🏢 Cliente da 🦴 espinha do projeto.
+- Vista `clficha` (módulo `public/js/16l-cliente-ficha.js`, prefixo `clf`), 4ª aba do grupo `admin`, também no menu Dexterity Negócio, no Ctrl+K, no botão 📇 do cartão da 🏢 Clientes e no chip 🏢 Cliente da 🦴 espinha do projeto.
 - URL: `?v=clficha&cli=<id>&clp=<ciclo|ciclo-1|mes|mes-1|livre>` e, no livre, `clde`/`clate`. Sem `cli` válido: seletor de clientes e o card "Sem cliente ligado".
 - Só leitura: nunca chama `salvaCfg()`. Leitores de outros módulos que criam listas ou campos vazios na `cfg` são desfeitos por `clfSnap`/`clfRestaura`.
 

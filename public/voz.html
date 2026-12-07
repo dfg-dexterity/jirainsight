@@ -10,6 +10,7 @@
      prévia editável → criar. A identidade (e-mail + token de API do Jira)
      fica salva NESTE aparelho (localStorage; no iOS o app instalado tem o
      próprio armazenamento — o formulário aparece uma vez no primeiro uso). -->
+<link rel="icon" type="image/svg+xml" href="/icons/marca/dexterity-hub-favicon.svg" />
 <link rel="manifest" href="/voz.webmanifest" />
 <link rel="apple-touch-icon" href="/icons/icon-180.png" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -139,6 +140,8 @@ function pintaMencoes(){
   $('pv-menc-add').value='';
 }
 function ident(){ try{ const o=JSON.parse(localStorage.getItem(ID_KEY)); if(o&&o.email&&o.token) return o; }catch(e){} return null; }
+// 🔑 Quem entrou no painel pela Microsoft tem e-mail + sessão, mas o token do Jira só é pedido quando for gravar — e aqui TUDO grava no seu nome.
+function semTokenDoPainel(){ try{ const o=JSON.parse(localStorage.getItem(ID_KEY)); return (o&&o.email&&!o.token)?o:null; }catch(e){} return null; }
 function mostra(tela){ ['tela-id','tela-pedido','tela-previa','tela-fim'].forEach(t=>$(t).classList.toggle('oculto', t!==tela)); }
 function fb(id, cls, msg){ const e=$(id); e.className='fb '+cls; e.textContent=msg; }
 function limpaFb(id){ const e=$(id); e.className='fb'; e.textContent=''; }
@@ -146,6 +149,8 @@ function esc(s){ const d=document.createElement('div'); d.textContent=String(s==
 
 function inicia(){
   mostra(ident()?'tela-pedido':'tela-id');
+  const so=semTokenDoPainel();
+  if(!ident()&&so){ $('id-email').value=so.email; fb('id-fb','info','Você entrou no painel com a Microsoft, mas o token de API do Jira ainda não foi informado neste aparelho — e criar ticket grava no seu nome. Abra o painel e informe o token do Jira (uma vez), ou cole o token abaixo.'); }
   // dica de instalação: só no navegador (não no app já instalado)
   const standalone=window.navigator.standalone===true||window.matchMedia('(display-mode: standalone)').matches;
   $('dica-instalar').hidden=standalone;
@@ -155,7 +160,9 @@ function inicia(){
 $('id-salvar').addEventListener('click',()=>{
   const email=$('id-email').value.trim().toLowerCase(), token=$('id-token').value.trim();
   if(!email.includes('@')||!token) return fb('id-fb','err','Preencha o e-mail e o token de API.');
-  localStorage.setItem(ID_KEY, JSON.stringify({email, token, nome:email.split('@')[0]}));
+  let ant=null; try{ ant=JSON.parse(localStorage.getItem(ID_KEY)||'null'); }catch(e2){}
+  const igual=!!(ant&&String(ant.email||'').trim().toLowerCase()===email);   // 🔑 a mesma pessoa mantém nome, accountId e a sessão da Microsoft
+  localStorage.setItem(ID_KEY, JSON.stringify(Object.assign({nome:email.split('@')[0]}, igual?ant:{}, {email, token})));
   limpaFb('id-fb'); mostra('tela-pedido');
 });
 $('trocar-id').addEventListener('click',(e)=>{ e.preventDefault(); localStorage.removeItem(ID_KEY); mostra('tela-id'); });
