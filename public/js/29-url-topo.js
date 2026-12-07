@@ -1,7 +1,7 @@
 // Jira Insights · 29 · 🔗 ESTADO NA URL (links compartilháveis), PERIODOS/VISTAS, recarrega(), gaveta e menus do topo.
 // ---- Estado na URL (links compartilháveis) ----
 const PERIODOS=['hoje','ontem','estaSemana','semanaPassada','7d','esteMes','mesPassado','30d','esteAno','anoPassado'];
-const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','controladoria','admin','parcerias','parctime','config','uso','semanal','gp','statusrep','cockpit','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
+const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','controladoria','admin','parcerias','clficha','parctime','config','uso','semanal','gp','statusrep','cockpit','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
 // 🔗 Links antigos nunca quebram: slug aposentado → tela que o substitui (+ aviso na tela). Vale para ?v=,
 // favoritos salvos e links do Teams/Notion. Cada fusão futura entra aqui ANTES de a tela antiga sumir.
 const VISTA_ALIAS={
@@ -55,6 +55,9 @@ function leURL(){
   if(/^[A-Z][A-Z0-9_]*$/.test(p.get('mproj')||'')) estado.metricas.proj=p.get('mproj');   // 📈 Métricas: projeto em foco
   if(/^rp[a-z0-9]+$/.test(p.get('rpid')||'')) estado.rentab.sel=p.get('rpid');   // 💹 Rentabilidade: plano aberto
   if(/^[A-Z][A-Z0-9_]*$/.test(p.get('cproj')||'')) estado.cronograma.proj=p.get('cproj');   // 📅 Cronograma: projeto
+  if(vURL==='clficha'&&estado.clf){ const cf=estado.clf; const ci=p.get('cli')||'';   // 📇 Ficha do cliente: cli (id), clp (período) e, no livre, clde/clate
+    cf.cli=(typeof CLF_RE_ID!=='undefined'&&CLF_RE_ID.test(ci))?ci:''; const cp=p.get('clp'); cf.per=(typeof CLF_PERS!=='undefined'&&CLF_PERS.some(x=>x[0]===cp))?cp:'ciclo';
+    const okD=(x)=>(typeof clfDataValida==='function'?clfDataValida(x):/^\d{4}-\d{2}-\d{2}$/.test(x)); cf.de=okD(p.get('clde')||'')?p.get('clde'):''; cf.ate=okD(p.get('clate')||'')?p.get('clate'):''; }
   if(/^[A-Z][A-Z0-9_]*$/.test((p.get('srproj')||'').toUpperCase())&&estado.sr) estado.sr.proj=p.get('srproj').toUpperCase();   // 📋 Status report: projeto
   if(typeof ptgSt==='function'&&(vURL==='parctime'||p.get('pte')==='1')){ const pt=ptgSt();   // 🗓 grade do parceiro: ptc contrato · ptf projeto · ptd AAAA-MM · pte=1 minha alocação
     if(/^[A-Za-z0-9_-]{1,80}$/.test(p.get('ptc')||'')) pt.cid=p.get('ptc'); if(/^[A-Za-z0-9_-]{1,40}$/.test(p.get('ptf')||'')) pt.fid=p.get('ptf');
@@ -138,6 +141,8 @@ function estadoParaURL(){
     if(estado.sr.horas.w&&typeof srhJanela==='function'&&estado.sr.horas.w!==srhJanela(hojeSP(),'').w) p.set('srhw',estado.sr.horas.w);
     if(estado.sr.horas.modo==='tend'){ p.set('srhm','t'); if(estado.sr.horas.tn&&estado.sr.horas.tn!==8) p.set('srhn',String(estado.sr.horas.tn)); } }
   if(estado.vista==='semanal' && estado.semanal && estado.semanal.sel) p.set('semana',estado.semanal.sel);
+  if(estado.vista==='clficha' && estado.clf){ const cf=estado.clf;   // 📇 Ficha do cliente: só o que foge do padrão
+    if(cf.cli){ p.set('cli',cf.cli); if(cf.per!=='ciclo') p.set('clp',cf.per); if(cf.per==='livre'){ if(cf.de) p.set('clde',cf.de); if(cf.ate) p.set('clate',cf.ate); } } }
   if(estado.vista==='cockpit' && estado.cockpit){ const ck=estado.cockpit;   // 🧭 Meus projetos: só o que foge do padrão
     if(ck.escopo==='todos') p.set('cke','t'); if(ck.cat) p.set('ckc',ck.cat); if(ck.ger&&ck.escopo==='todos') p.set('ckg',ck.ger); if(ck.ord&&ck.ord!=='urg') p.set('cko',ck.ord); }
   if(estado.vista==='bloqueios' && estado.bq){ const bq=estado.bq;   // 🚧 Bloqueios: só o que foge do padrão (bqk é lido e consumido, não regravado)
