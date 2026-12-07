@@ -104,6 +104,7 @@ o PR se alguém quebrar a ordem — por isso dá para dividir sem medo.
 | `13-apontar.js` | ⏱ Apontar (identidade, minhas horas, transições, reagendar, convites, reunião em grupo) |
 | `13c-login.js` | 🔑 Login: "Entrar com a Microsoft" (PKCE, volta pelo fragmento), a sobreposição que pede o token do Jira uma vez por aparelho e o Sair |
 | `13b-apontar-pai.js` | 🧩 Hierarquia no ⏱ Apontar: caminho do pai no cartão (até 4 níveis), agrupar por épico/pai, seletor de pai por nível e vínculo em lote |
+| `13d-apontar-continuar.js` | 🕑 "Continuar de onde parei" no topo do ⏱ Apontar (último ticket + dois anteriores, linha aberta no topo) e chips "até a meta" / "desde as HH:MM" em cada linha |
 | `14-planejar.js` | 📝 Planejar em lote, 🌳 colar estrutura, árvore "onde crio", CSV, templates |
 | `14b-meus-tickets.js` | 🧾 Preciso criar meus tickets: relato em texto livre por projeto → achar/criar o ticket → horas → status → confirmar tudo (`POST /api/criar {meus:1}`) |
 | `14c-chamadas.js` | 📞 Ligações (Call tracking): recebe do detector do Mac a ligação encerrada (`#ct=` no fragmento), guarda no navegador e o modal cria o ticket e/ou aponta no horário real, casando com a reunião da 📅 Agenda, e 👥 convida quem estava na ligação a apontar |
