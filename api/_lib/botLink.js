@@ -5,8 +5,10 @@
 // o link só prova "este pedido é desta pessoa e ainda vale".
 //
 // FORMATO v1 (token) = base64url(JSON) + '.' + base64url(HMAC-SHA256(corpo, chave))
-//   JSON = { t:'pv', k:<chave da pessoa no teams_bot>, n:<nonce 16 hex>, exp:<ms> }      prévia de ticket (confirmar | cancelar | ver)
-//        | { t:'cv', id:<id do convite>, a:<accountId>, exp:<ms> }                       pedido de horas do bot (cancelar | ver)
+//   JSON = { t:'pv', k:<hash da chave da pessoa: botLinkChaveHash>, n:<nonce 16 hex>, ac:'confirmar'|'cancelar', exp:<ms> }   prévia de ticket
+//        | { t:'cv', id:<id do convite>, a:<accountId>, exp:<ms> }                       pedido de horas do bot (só cancelar; ver)
+//   A AÇÃO VALE A DO TOKEN (`ac`; no `cv` sempre cancelar): o servidor trata pedido de ação diferente da do token como `ver`, então o `a=` do
+//   fragmento da URL não escolhe nada. `k` é sha256(chave) em hex (16): a chave é o e-mail da pessoa e a URL é legível (base64url, sem cifra).
 //   chave = sha256('bot-link|' + (HUB_SEGREDO || TEAMS_BOT_SECRET || CRON_SECRET)); sem nenhum dos três botLinkChave() = null e os cartões
 //           saem SEM botões (a confirmação por "sim" continua valendo).
 //   vale 30 min (BOT_LINK_TTL_MS); uso único por construção: a prévia é reivindicada com escrita condicional (api/teams.js › botPendReivindica).
@@ -48,6 +50,9 @@ export function botLinkVerifica(tok) {
   if (!o || typeof o !== 'object' || !TIPOS.has(o.t) || !(Number(o.exp) > Date.now())) return null;
   return o;
 }
+
+/** Hash curto (16 hex) da chave da pessoa no teams_bot — é o que vai no token no lugar do e-mail. */
+export function botLinkChaveHash(chave) { return crypto.createHash('sha256').update(String(chave || '')).digest('hex').slice(0, 16); }
 
 /** O link do botão. `acao` ∈ confirmar | cancelar. */
 export function botLinkUrl(painel, tok, acao) {

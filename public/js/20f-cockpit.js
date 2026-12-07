@@ -360,10 +360,21 @@ function ckpLinhaHTML(l, S, N){
     <td class="ckp-c-por" data-rot="Por quê">${por}</td></tr>`;
 }
 function ckpFocoGuarda(){ const a=document.activeElement; if(!a||a===document.body) return null; const c=document.getElementById('conteudo'); if(!c||!c.contains(a)) return null;
-  if(a.id) return '#'+a.id; if(a.hasAttribute('data-ckp-p')) return `[data-ckp-p="${a.getAttribute('data-ckp-p')}"]`;
-  for(const at of ['data-ckp-esc','data-ckp-ord','data-ckp-rel','data-ckp-copia']) if(a.hasAttribute(at)) return `[${at}="${a.getAttribute(at)}"]`;
+  if(a.id) return '#'+a.id;
+  const tr=a.closest&&a.closest('tr[data-ckp-p]');
+  if(tr&&tr!==a){   // controle DENTRO de uma linha (número, ficha, motivo): a mesma linha + o mesmo controle (a n-ésima ocorrência do atributo)
+    for(const at of ['data-ckp-ir','data-proj-ficha']) if(a.hasAttribute(at)){ const v=a.getAttribute(at); const mesmos=[...tr.querySelectorAll('['+at+']')].filter(x=>x.getAttribute(at)===v);
+      return { p:tr.getAttribute('data-ckp-p'), at, v, i:mesmos.indexOf(a) }; }
+  }
+  if(a.hasAttribute('data-ckp-p')) return `[data-ckp-p="${a.getAttribute('data-ckp-p')}"]`;
+  for(const at of ['data-ckp-esc','data-ckp-ord','data-ckp-rel','data-ckp-copia','data-ckp-retry']) if(a.hasAttribute(at)) return `[${at}="${a.getAttribute(at)}"]`;
   return null; }
-function ckpFocoRestaura(sel){ if(!sel) return; try{ const n=document.querySelector('#conteudo '+sel); if(n&&n.focus) n.focus({ preventScroll:true }); }catch(e){} }
+function ckpFocoRestaura(sel){ if(!sel) return;
+  try{
+    if(typeof sel==='object'){ const tr=[...document.querySelectorAll('#conteudo tr[data-ckp-p]')].find(t=>t.getAttribute('data-ckp-p')===sel.p); if(!tr) return;
+      const mesmos=[...tr.querySelectorAll('['+sel.at+']')].filter(x=>x.getAttribute(sel.at)===sel.v); const n=mesmos[Math.max(0,sel.i)]||mesmos[0]; if(n&&n.focus) n.focus({ preventScroll:true }); return; }
+    const n=document.querySelector('#conteudo '+sel); if(n&&n.focus) n.focus({ preventScroll:true });
+  }catch(e){} }
 const ckpSemIdHTML=()=>`<div class="ckp-tela"><div class="card full ckp-topo"><h2>🧭 Meus projetos <span>o cockpit do gerente</span></h2>
   <div class="estado">🔐 O cockpit mostra os projetos que você gerencia — o painel precisa saber quem você é.<br>Identifique-se uma vez (e-mail + token do Jira) no ⏱ Apontar e volte aqui.</div>
   <div style="margin-top:10px"><button type="button" class="btn" data-ckp-apontar="1">⏱ Ir para o Apontar e me identificar</button></div></div></div>`;
@@ -378,7 +389,8 @@ function renderCockpit(){
   const sem=ckpLinhas(F,Object.assign({},o,{ cat:'', ger:'' }));
   const cats=[...new Set(sem.map(l=>l.cat).filter(Boolean))].sort();
   const gers=[...new Map(sem.reduce((a,l)=>a.concat(l.gerIds.map((id,i)=>[id,l.gerentes[i]||id])),[])).entries()].sort((x,y)=>String(x[1]).localeCompare(String(y[1]),'pt-BR'));
-  if(c.cat&&!cats.includes(c.cat)&&S.an.s==='ok'&&S.srs.s==='ok') c.cat='';
+  const catOk=(typeof _projetosCache==='undefined')||!!_projetosCache;   // sem o catálogo a lista de categorias vem vazia: não é motivo para apagar o ckc= do link
+  if(c.cat&&catOk&&!cats.includes(c.cat)&&S.an.s==='ok'&&S.srs.s==='ok') c.cat='';
   const ls=ckpLinhas(F,Object.assign({},o,{ cat:c.cat, ger:e.escopo==='todos'?c.ger:'' }));
   const R=ckpResumo(ls); const foco=ckpFocoGuarda();
   const kpi=(rot,v,sev,tip)=>`<div class="vg-k ${sev||''}" data-tip="${escA(tip)}"><div class="v">${v==null?'?':v}</div><div class="l">${rot}</div></div>`;

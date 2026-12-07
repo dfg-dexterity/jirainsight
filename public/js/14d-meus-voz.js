@@ -12,7 +12,7 @@
 // ---------------------------------------- PURAS ----------------------------------------
 function mtvNorm(s){
   return String(s==null?'':s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'')
-    .replace(/[^a-z0-9:,.\s]/g,' ').replace(/(?<!\d)[.,:]+|[.,:]+(?!\d)/g,' ').replace(/\s+/g,' ').trim();
+    .replace(/[^a-z0-9:,.\s]/g,' ').replace(/[.,:]+/g,(m,i,t)=>(m.length===1&&i>0&&/\d/.test(t[i-1])&&/\d/.test(t[i+1]||''))?m:' ')   /* sem lookbehind (Safari < 16.4): só um separador ENTRE dígitos fica (1,5 · 1:30) */.replace(/\s+/g,' ').trim();
 }
 const MTV_UN={zero:0,um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,dez:10,onze:11,doze:12,treze:13,catorze:14,quatorze:14,
   quinze:15,dezesseis:16,dezessete:17,dezoito:18,dezenove:19,vinte:20};

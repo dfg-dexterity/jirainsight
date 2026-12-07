@@ -266,8 +266,8 @@ function carregaInbox(forca){
   const ib=estado.inbox; const id=idApontar(); if(!id||!id.accountId) return;
   ib.carregando=true; ib.erro='';
   const pC=fetch(`/api/apontar?convites=1&accountId=${encodeURIComponent(id.accountId)}`)
-    .then(r=>r.json()).then(j=>{ estado.apontar.convites=(j&&j.convites)||[]; pintaBadgeConvites(estado.apontar.convites.length); })
-    .catch(()=>{});
+    .then(r=>r.json()).then(j=>{ if(!j||j.erro||!Array.isArray(j.convites)){ ib.convErro=true; return; } ib.convErro=false; estado.apontar.convites=j.convites; pintaBadgeConvites(estado.apontar.convites.length); })
+    .catch(()=>{ ib.convErro=true; });
   const pM=fetch(`/api/vencimentos?mencoes=1&accountId=${encodeURIComponent(id.accountId)}&dias=${estado.mencoes.dias||14}${forca?'&nocache=1':''}`)
     .then(r=>r.json()).then(j=>{ if(j&&!j.erro){ ib.mencoes=j; estado.mencoes.dados=j; } else if(j&&j.erro) ib.erro=j.erro; })
     .catch(e=>{ ib.erro=String(e.message||e); });

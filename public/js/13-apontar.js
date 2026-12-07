@@ -1393,6 +1393,15 @@ async function respondeConvite(btn, recusa, opt){
   opt=opt||{};
   const row=btn.closest('.cv-row'); if(!row) return null;
   const cid=btn.getAttribute(recusa?'data-cv-rec':'data-cv-conf');
+  // 🤖 qualquer resposta manual para a contagem do ?cvc= ANTES de enviar (senão o fim dela dispararia um 2º pedido para o mesmo convite)
+  if(!opt.doLink&&typeof cvLinkParar==='function') cvLinkParar(false);
+  const voo=(estado.apontar.cvEmVoo=estado.apontar.cvEmVoo||new Set());
+  if(voo.has(cid)) return null;   // já há um pedido em voo para este convite
+  voo.add(cid);
+  try{ return await respondeConviteImpl(btn,recusa,opt,row,cid); }
+  finally{ voo.delete(cid); }
+}
+async function respondeConviteImpl(btn, recusa, opt, row, cid){
   const id=idApontar(); if(!id){ abreIdentidade(); return null; }
   const fb=row.querySelector('.ap-fb'); fb.hidden=false; fb.className='ap-fb';
   if(!recusa&&!opt.gateOk){ const cv=(estado.apontar.convites||[]).find(c=>c.id===cid);
@@ -1464,8 +1473,10 @@ async function cvLinkLanca(){
   L.fase='lancando'; cvLinkPinta();
   const row=[...document.querySelectorAll('.cv-row')].find(r=>r.getAttribute('data-cv-id')===L.alvo);
   const btn=row&&row.querySelector('[data-cv-conf]');
-  if(!btn||estado.vista!=='inbox'){ L.fase=''; return; }
-  const r=await respondeConvite(btn,false);
+  const pendente=(estado.apontar.convites||[]).some(x=>x.id===L.alvo);
+  const voo=estado.apontar.cvEmVoo;
+  if(!btn||btn.disabled||!pendente||(voo&&voo.has(L.alvo))||estado.vista!=='inbox'){ L.fase=''; cvLinkPinta(); return; }
+  const r=await respondeConvite(btn,false,{doLink:true});
   L.fase='';
   if(r===true) L.alvo=''; else toast('Não lancei agora — confira e toque em ✓ Apontar.','warn');   // null = a trava do planejamento/identidade barrou; false = erro (a linha diz qual)
   cvLinkPinta();
@@ -1488,6 +1499,8 @@ function cvLinkTenta(){
     return;
   }
   const ib=estado.inbox; if(!ib||!ib.carregou) return;
+  if(ib.convErro){   // a leitura dos convites falhou: não dá para dizer que o pedido "já foi confirmado" — mantém o link para a próxima leitura
+    L.feito=false; if(!L.avisouErro){ L.avisouErro=true; toast('Não consegui ler os seus convites agora — tente de novo.','warn'); } return; }
   L.feito=true;
   const c=(estado.apontar.convites||[]).find(x=>x.id===L.id);
   if(!c){ toast('Esse pedido já foi confirmado, recusado ou expirou.','warn'); return; }
@@ -1503,6 +1516,7 @@ document.addEventListener('click',(e)=>{ const b=e.target&&e.target.closest&&e.t
 // Confirma todos os convites pendentes: 3 por vez (⚡ era um a um), com a trava do planejamento conferida ANTES, uma vez por
 // DIA distinto (um aviso por dia, não um por convite — o aviso é uma sobreposição só). Um convite que falha não derruba os outros.
 async function confirmaTodosConvites(btn){
+  if(typeof cvLinkParar==='function') cvLinkParar(false);
   btn.disabled=true;
   const botoes=[...document.querySelectorAll('[data-cv-conf]')].filter(b=>!b.disabled);
   const porId=new Map((estado.apontar.convites||[]).map(c=>[c.id,c]));

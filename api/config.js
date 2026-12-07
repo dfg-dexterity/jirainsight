@@ -780,7 +780,7 @@ async function statusReportLote(req, res, base, headers) {
   if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
   let rows;
   try {
-    rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=like.sr_*&select=id,data,updated_at&limit=${SRS_LIMITE}`));
+    rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=like.sr_*&select=id,data,updated_at&order=id&limit=${SRS_LIMITE}`));
   } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui ler as situações dos projetos agora.' }); }
   const lista = Array.isArray(rows) ? rows : [];
   const itens = {};

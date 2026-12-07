@@ -72,7 +72,8 @@ async function sbSelect(s, query) {
 // PostgREST responde 400 PGRST204 no insert e 42703 no select. O código então repete SEM a coluna e lembra por 10 min (depois tenta
 // de novo — é assim que o servidor percebe o SQL aplicado).
 const HORA_MEMO_MS = 10 * 60 * 1000;
-const RE_COLUNA_HORA = /PGRST204|42703|\bhora\b/i;
+// Só é "coluna ausente" com o CÓDIGO do PostgREST/Postgres E a palavra hora (um 23502/23514 que ecoa "1 hora extra" não arma o memo).
+const RE_COLUNA_HORA = { test: (t) => /PGRST204|42703/.test(String(t)) && /\bhora\b/i.test(String(t)) };
 let _semHoraAte = 0;
 export function convitesHoraMemoZera() { _semHoraAte = 0; }
 async function sbInsertConvites(s, rows, { ret = false } = {}) {

@@ -173,7 +173,7 @@ function acoesConvite(painel, id, accountId) {
   if (!painel || !id) return acaoPainel(painel, 'inbox', 'Confirmar no painel');
   const raiz = String(painel).replace(/\/+$/, '');
   const acoes = [{ type: 'Action.OpenUrl', title: '✓ Confirmar agora', url: `${raiz}/?v=inbox&cvc=${encodeURIComponent(id)}` }];
-  if (botLinkChave()) acoes.push({ type: 'Action.OpenUrl', title: '✕ Desistir', url: botLinkUrl(raiz, botLinkAssina({ t: 'cv', id: String(id), a: String(accountId) }), 'cancelar') });
+  if (botLinkChave()) acoes.push({ type: 'Action.OpenUrl', title: '✕ Desistir', url: botLinkUrl(raiz, botLinkAssina({ t: 'cv', id: String(id), a: String(accountId), ac: 'cancelar' }), 'cancelar') });
   return acoes;
 }
 

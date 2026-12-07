@@ -68,7 +68,7 @@ import { magicoCore } from './criar.js';
 import { avisaTeamsDM } from './apontar.js';
 import { botHoras } from './_lib/botHoras.js';
 import { botRelato } from './_lib/botRelato.js';
-import { botLinkChave, botLinkAssina, botLinkVerifica, botLinkUrl } from './_lib/botLink.js';
+import { botLinkChave, botLinkAssina, botLinkVerifica, botLinkUrl, botLinkChaveHash } from './_lib/botLink.js';
 import { conviteRecusaBot } from './apontar.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { montaFotoSemanal, gravaFoto, marcaRealFechado, anotaFoto, leFotos, comparaFotos, segundaDe, diaFotoSemana, dataValida } from './_lib/semanal.js';
@@ -1012,6 +1012,12 @@ async function botPendReivindica(chave, n, { cancela = false } = {}) {
   return r.ok && r.mudou ? entrada : null;
 }
 
+// Marca o `feito:<n>` como falho (melhor esforço): o link mostra "não consegui criar" em vez de "já está sendo criado".
+async function botMarcaErro(n) {
+  if (!n) return;
+  try { await botPendMuta((d) => { if (!d[`feito:${n}`]) return false; d[`feito:${n}`].erro = true; return true; }); } catch (e) { /* melhor esforço */ }
+}
+
 function botCartao(titulo, linhas, acoes) {
   const body = [
     { type: 'TextBlock', size: 'Large', weight: 'Bolder', wrap: true, text: titulo },
@@ -1117,9 +1123,11 @@ async function botHandler(res, pedido) {
           : 'Não achei uma prévia sua para confirmar (elas valem por 30 minutos, ou já foi criada/cancelada).',
         `_Exemplo:_ ${BOT_EXEMPLO}`]));
     }
-    const { out, eu } = await botCriaDaPrevia(p, quem.email, base, headers);
+    let out; let eu;
+    try { ({ out, eu } = await botCriaDaPrevia(p, quem.email, base, headers)); } catch (e) { out = { ok: false, erro: String((e && e.message) || e) }; }
     if (reiv.n && out.ok && out.key) await botPendMuta((d) => { if (!d[`feito:${reiv.n}`]) return false; d[`feito:${reiv.n}`].key = out.key; return true; });
     if (!out.ok || !out.key) {
+      if (reiv.n) await botMarcaErro(reiv.n);
       return json(res, 200, botCartao('🤖 Não consegui criar', [String(out.erro || 'erro no Jira').slice(0, 400)]));
     }
     const feitas = (out.acoes || []).filter((a) => a.ok).map((a) => `✓ ${a.detalhe}`);
@@ -1150,11 +1158,15 @@ async function botHandler(res, pedido) {
       '_(criei direto porque o bot está sem o Supabase para guardar a prévia)_']));
   }
   const nonce = crypto.randomBytes(8).toString('hex');
-  await botPendMuta((d) => { d[chave] = { q: Date.now(), previa: p, n: nonce, nome: String(quem.nome || '').slice(0, 80), email: String(quem.email || '').slice(0, 120) }; return true; });
+  const guardou = await botPendMuta((d) => { d[chave] = { q: Date.now(), previa: p, n: nonce, nome: String(quem.nome || '').slice(0, 80), email: String(quem.email || '').slice(0, 120) }; return true; });
+  if (!guardou.ok) {   // sem a prévia guardada nem o "sim" nem os botões funcionariam
+    return json(res, 200, botCartao('🎫 Confira antes de eu criar', [...botLinhasPrevia(p), '', '⚠ Não consegui guardar a prévia — repita o pedido em instantes.']));
+  }
   const chaveLink = botLinkChave();
+  const kh = botLinkChaveHash(chave);
   const acoes = chaveLink ? [
-    { type: 'Action.OpenUrl', title: '✅ Criar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: chave, n: nonce }), 'confirmar') },
-    { type: 'Action.OpenUrl', title: '✕ Cancelar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: chave, n: nonce }), 'cancelar') },
+    { type: 'Action.OpenUrl', title: '✅ Criar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: kh, n: nonce, ac: 'confirmar' }), 'confirmar') },
+    { type: 'Action.OpenUrl', title: '✕ Cancelar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: kh, n: nonce, ac: 'cancelar' }), 'cancelar') },
   ] : [];
   return json(res, 200, botCartao('🎫 Confira antes de eu criar', [
     ...botLinhasPrevia(p),
@@ -1171,9 +1183,12 @@ async function botLinkRota(res, b) {
   res.setHeader('Cache-Control', 'no-store');
   const resp = (o) => json(res, 200, { ok: true, linhas: [], ...o });
   if (!botLinkChave()) return resp({ ok: false, estado: 'desligado', titulo: 'Links desligados', linhas: ['Este bot está sem segredo para assinar links. Use o painel.'] });
-  const acao = b && ['ver', 'confirmar', 'cancelar'].includes(b.acao) ? b.acao : 'ver';
+  const pedida = b && ['ver', 'confirmar', 'cancelar'].includes(b.acao) ? b.acao : 'ver';
   const v = botLinkVerifica(b && b.tok);
   if (!v) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido ou vencido', linhas: ['Este link não vale mais (eles duram 30 minutos). Peça de novo ao bot.'] });
+  // A ação vale a do TOKEN (assinada): o fragmento `a=` e o corpo do POST não escolhem nada. Pedido de ação diferente da do token = só ver.
+  const ac = v.t === 'cv' ? 'cancelar' : (v.ac === 'confirmar' || v.ac === 'cancelar' ? v.ac : '');
+  const acao = pedida !== 'ver' && pedida === ac ? pedida : 'ver';
 
   // ---- pedido de horas do bot: só dá para desistir (confirmar é no app, com o token da pessoa) ----
   if (v.t === 'cv') {
@@ -1183,23 +1198,28 @@ async function botLinkRota(res, b) {
     const min = Math.round((Number(r.segundos) || 0) / 60);
     const tempo = min >= 60 ? `${Math.floor(min / 60)}h${min % 60 ? String(min % 60).padStart(2, '0') : ''}` : `${min}m`;
     const sobre = r.issue ? `${tempo} em ${r.issue}${r.inicio ? ` (${String(r.inicio).split('-').reverse().join('/')})` : ''}` : '';
-    if (r.estado === 'pendente') return resp({ tipo: 'cv', estado: 'pendente', titulo: `Pedido de horas — ${sobre}`, linhas: ['Você pediu este apontamento pelo Teams e ele ainda não foi lançado.'], url });
+    if (r.estado === 'pendente') return resp({ tipo: 'cv', estado: 'pendente', ac, titulo: `Pedido de horas — ${sobre}`, linhas: ['Você pediu este apontamento pelo Teams e ele ainda não foi lançado.'], url });
     if (r.estado === 'cancelado') return resp({ tipo: 'cv', estado: 'cancelado', titulo: 'Pedido cancelado', linhas: [`${sobre ? `${sobre} — ` : ''}nada foi lançado.`] });
     if (r.estado === 'feito') return resp({ tipo: 'cv', estado: 'feito', titulo: 'Já foi lançado', linhas: [`${sobre ? `${sobre} — ` : ''}esse pedido já foi confirmado no painel.`] });
     return resp({ tipo: 'cv', estado: 'expirado', titulo: 'Pedido não encontrado', linhas: ['Esse pedido não existe mais (ou não é seu).'] });
   }
 
   // ---- prévia de ticket ----
-  const k = String(v.k || ''); const n = String(v.n || '');
-  if (v.t === 'pv' && (!k || !n)) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido', linhas: [] });
+  const kh = String(v.k || ''); const n = String(v.n || '');
+  if (v.t === 'pv' && (!kh || !n)) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido', linhas: [] });
+  // O token leva só um hash da chave da pessoa (a chave é o e-mail e a URL é legível); acha a entrada comparando os hashes.
+  let k = '';
+  const achaK = (d) => Object.keys(d || {}).find((x) => !x.startsWith('feito:') && botLinkChaveHash(x) === kh) || '';
   const estadoDe = async () => {
     const d = await botPendentes();
     if (d === null) return { estado: 'desligado', titulo: 'Bot sem banco', linhas: ['Sem o Supabase eu não guardo prévias — peça o ticket de novo.'] };
-    const e = d[k];
+    k = achaK(d);
+    const e = k ? d[k] : null;
     if (e && e.previa && e.n === n && Number(e.q) > Date.now() - BOT_PREVIA_MS) {
-      return { estado: 'pendente', titulo: 'Confira antes de eu criar', linhas: botLinhasPrevia(e.previa).filter(Boolean).map(botSemMarkdown), de: String(e.nome || '') };
+      return { estado: 'pendente', ac, titulo: 'Confira antes de eu criar', linhas: botLinhasPrevia(e.previa).filter(Boolean).map(botSemMarkdown), de: String(e.nome || '') };
     }
     const f = d[`feito:${n}`];
+    if (f && f.erro) return { estado: 'erro', titulo: 'Não consegui criar', linhas: ['Não consegui criar — peça de novo ao bot.'] };
     if (f && f.cancelado) return { estado: 'cancelado', titulo: 'Pedido cancelado', linhas: ['Não criei nada.'] };
     if (f && f.key) return { estado: 'feito', titulo: `Criado ${f.key}`, linhas: ['Esse ticket já foi criado.'], key: f.key, url: `${jiraBase()}/browse/${encodeURIComponent(f.key)}` };
     if (f) return { estado: 'feito', titulo: 'Já está sendo criado', linhas: ['Este pedido já foi confirmado — o ticket sai em instantes.'] };
@@ -1208,15 +1228,20 @@ async function botLinkRota(res, b) {
   if (v.t !== 'pv') return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido', linhas: [] });
   if (acao === 'ver') return resp({ tipo: 'pv', ...(await estadoDe()) });
   if (acao === 'cancelar') {
-    const e = await botPendReivindica(k, n, { cancela: true });
+    k = achaK(await botPendentes());
+    const e = k ? await botPendReivindica(k, n, { cancela: true }) : null;
     return e ? resp({ tipo: 'pv', estado: 'cancelado', titulo: 'Pedido cancelado', linhas: ['Não criei nada.'] }) : resp({ tipo: 'pv', ...(await estadoDe()) });
   }
   const { email, token } = botCredenciais();
   if (!email || !token) return resp({ ok: false, tipo: 'pv', estado: 'pendente', titulo: 'Bot sem credenciais', linhas: ['O bot está sem as credenciais do Jira — use o painel.'] });
-  const e = await botPendReivindica(k, n);
+  if (acao !== 'confirmar') return resp({ tipo: 'pv', ...(await estadoDe()) });   // ação pedida ≠ ação do token: só mostra
+  k = achaK(await botPendentes());
+  const e = k ? await botPendReivindica(k, n) : null;
   if (!e) return resp({ tipo: 'pv', ...(await estadoDe()) });
   const headers = { Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'), Accept: 'application/json', 'Content-Type': 'application/json' };
-  const { out, eu } = await botCriaDaPrevia(e.previa, e.email, jiraBase(), headers);
+  let out; let eu;
+  try { ({ out, eu } = await botCriaDaPrevia(e.previa, e.email, jiraBase(), headers)); } catch (err) { out = { ok: false, erro: String((err && err.message) || err) }; }
+  if (!out.ok || !out.key) await botMarcaErro(n);
   if (!out.ok || !out.key) return resp({ ok: false, tipo: 'pv', estado: 'erro', titulo: 'Não consegui criar', linhas: [String(out.erro || 'erro no Jira').slice(0, 300), 'Peça o ticket de novo ao bot.'] });
   await botPendMuta((d) => { if (!d[`feito:${n}`]) return false; d[`feito:${n}`].key = out.key; return true; });
   return resp({ tipo: 'pv', estado: 'feito', titulo: `Criado ${out.key}`, linhas: [botSemMarkdown(`**${e.previa.resumo}**`), eu ? `Relator: ${eu.nome}` : ''].filter(Boolean),
