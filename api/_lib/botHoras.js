@@ -8,12 +8,14 @@
 //
 // REGRAS:
 //  · o bot NUNCA grava worklog e nunca guarda o token de ninguém: "aponte…" cria um CONVITE PARA SI MESMO (a mesma linha de um convite de
-//    reunião, criado_por 'bot:teams', endereçada a quem pediu). A pessoa confirma com 1 clique no 📥 Inbox e o worklog sai no usuário DELA,
-//    com o token dela e passando pela trava do planejamento (api/apontar.js › conviteProprio).
+//    reunião, criado_por 'bot:teams', endereçada a quem pediu). A pessoa confirma com 1 toque: o botão "✓ Confirmar agora" do cartão abre o
+//    painel em /?v=inbox&cvc=<id do convite> e é O APP, com o token dela e a trava do planejamento, que lança o worklog no usuário DELA
+//    (api/apontar.js › conviteProprio). O botão "✕ Desistir" é um link assinado (api/_lib/botLink.js) que só recusa esse convite.
 //  · só é "apontar" quando há verbo no INÍCIO + chave de ticket + tempo; sem chave a intenção é null e o texto segue para o mágico (criar ticket).
 //  · "consulta" lê o Clockwork com a conta de serviço e mostra SÓ as horas de quem perguntou; nenhum valor em R$ sai daqui.
 import { clockworkRaw, jiraUsuariosAtivos, configCompartilhada } from './util.js';
 import { conviteProprio, convitesPendentesDe, CONVITE_ORIGEM_BOT } from '../apontar.js';
+import { botLinkChave, botLinkAssina, botLinkUrl } from './botLink.js';
 import { magicoTempoSeg, magicoTempoFmt } from '../criar.js';
 import { discPublico, discEhUtil } from './disciplina.js';
 import { addDias, diaSemana } from './rentab.js';
@@ -166,6 +168,14 @@ const exemplo = '_Exemplo:_ **aponte 1h30 no COPEL-42 ontem** · **quanto eu apo
 
 function cartaoErro(titulo, ...linhas) { return { titulo, linhas, acoes: [] }; }
 const acaoPainel = (painel, v, titulo) => (painel ? [{ type: 'Action.OpenUrl', title: titulo, url: `${String(painel).replace(/\/+$/, '')}/?v=${v}` }] : []);
+// Botões do pedido de horas: "✓ Confirmar agora" (abre o app já apontando para o convite) e, com segredo, "✕ Desistir" (link assinado).
+function acoesConvite(painel, id, accountId) {
+  if (!painel || !id) return acaoPainel(painel, 'inbox', 'Confirmar no painel');
+  const raiz = String(painel).replace(/\/+$/, '');
+  const acoes = [{ type: 'Action.OpenUrl', title: '✓ Confirmar agora', url: `${raiz}/?v=inbox&cvc=${encodeURIComponent(id)}` }];
+  if (botLinkChave()) acoes.push({ type: 'Action.OpenUrl', title: '✕ Desistir', url: botLinkUrl(raiz, botLinkAssina({ t: 'cv', id: String(id), a: String(accountId) }), 'cancelar') });
+  return acoes;
+}
 
 // Os worklogs DA PESSOA no intervalo (o Clockwork já recorta em São Paulo — tz na leitura).
 async function minhasHoras(deps, de, ate, accountId) {
@@ -199,7 +209,7 @@ async function apontar(i, { eu, headersBot, baseJira, painel }, deps) {
     && Number(c.segundos) === i.seg && (Date.now() - new Date(c.created_at).getTime()) < BOT_HORAS_DUP_MS);
   if (dup) {
     return { titulo: `⏱ Já está no seu Inbox — ${fmt(i.seg)} em ${i.issue}`, linhas: [
-      `Você já me pediu isso há pouco (${i.diaRot}). Falta só **confirmar no painel**.`], acoes: acaoPainel(painel, 'inbox', 'Confirmar no painel') };
+      `Você já me pediu isso há pouco (${i.diaRot}). Falta só **tocar em Confirmar agora** (abre o painel e lança no SEU usuário).`], acoes: acoesConvite(painel, dup.id, eu.accountId) };
   }
   let apontado = null;
   try { apontado = (await minhasHoras(deps, i.dia, i.dia, eu.accountId)).reduce((s, w) => s + w.seg, 0); } catch (e) { apontado = null; }
@@ -216,14 +226,14 @@ async function apontar(i, { eu, headersBot, baseJira, painel }, deps) {
   const linhas = [
     `**${resumo || i.issue}**`,
     `📅 Dia: **${i.diaRot}**${i.coment ? ` · 💬 "${i.coment}"` : ''}`,
-    'Deixei pronto no seu 📥 Inbox. Confirme lá e o worklog sai no **SEU** usuário (eu não guardo o seu token).',
+    'Toque em **Confirmar agora** — abre o painel e lança no **SEU** usuário (eu não guardo o seu token). Também fica no seu 📥 Inbox.',
     concluido ? '⚠ Este ticket está concluído.' : '',
     apontado === null
       ? '_Não conferi o total do dia agora._'
       : `⏳ Total do dia com este lançamento: **${fmt(total)}** (apontado ${horaTxt(apontado)}${pendDia ? ` + pendente no Inbox ${fmt(pendDia)}` : ''}).`,
     total > BOT_HORAS_AVISO_SEG ? '⚠ Esse dia passa de 12h — confira antes de confirmar.' : '',
   ].filter(Boolean);
-  return { titulo: `⏱ Falta 1 clique — ${fmt(i.seg)} em ${i.issue}`, linhas, acoes: acaoPainel(painel, 'inbox', 'Confirmar no painel') };
+  return { titulo: `⏱ Falta 1 clique — ${fmt(i.seg)} em ${i.issue}`, linhas, acoes: acoesConvite(painel, r.id, eu.accountId) };
 }
 
 async function consultar(i, { eu, baseJira, painel }, deps) {

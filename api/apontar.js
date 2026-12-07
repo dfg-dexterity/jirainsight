@@ -308,8 +308,45 @@ export async function conviteProprio({ accountId, nome, issue, resumo, segundos,
     account_id: String(accountId), nome: String(nome || ''), status: 'pendente', worklog_id: '', erro: '',
     ...(RE_HORA.test(String(hora || '')) ? { hora: String(hora) } : {}),
   };
-  try { await sbInsertConvites(s, [row]); } catch (e) { return { ok: false, erro: String((e && e.message) || e).slice(0, 200) }; }
-  return { ok: true, grupo: row.grupo };
+  let id = '';
+  try {
+    const ins = await sbInsertConvites(s, [row], { ret: true });
+    id = String((ins.rows[0] && ins.rows[0].id) || '');
+    if (!id) {   // o banco não devolveu a linha: busca pelo grupo (único) para o bot poder apontar o botão para ELA
+      const achadas = await sbSelect(s, `grupo=eq.${encodeURIComponent(row.grupo)}&select=id&limit=1`).catch(() => []);
+      id = String((achadas && achadas[0] && achadas[0].id) || '');
+    }
+  } catch (e) { return { ok: false, erro: String((e && e.message) || e).slice(0, 200) }; }
+  return { ok: true, grupo: row.grupo, id };
+}
+
+// 🤖 "✕ Desistir" do cartão do bot (R117): recusa o pedido de horas que o BOT criou para a própria pessoa. Só mexe em convite da pessoa
+// (account_id), criado pelo bot e ainda pendente (a escrita é condicional ao status: um "✓ Apontar" no mesmo instante vence).
+// `ver` só lê. → { ok, estado:'pendente'|'cancelado'|'feito'|'nao', issue?, segundos?, inicio?, hora? } (ok:false = o banco não respondeu).
+export async function conviteRecusaBot(id, accountId, { ver = false } = {}) {
+  const s = sb();
+  const cid = String(id || '').trim();
+  if (!s) return { ok: false, estado: 'nao', erro: 'Sem a configuração compartilhada (Supabase).' };
+  if (!/^[A-Za-z0-9-]{1,64}$/.test(cid) || !accountId) return { ok: true, estado: 'nao' };
+  const le = async () => (await sbSelect(s, `id=eq.${encodeURIComponent(cid)}&select=id,issue,segundos,inicio,account_id,criado_por,status`))[0] || null;
+  try {
+    let cv = await le();
+    if (!cv || cv.account_id !== String(accountId) || cv.criado_por !== CONVITE_ORIGEM_BOT) return { ok: true, estado: 'nao' };
+    const info = { issue: cv.issue, segundos: cv.segundos, inicio: cv.inicio };
+    if (cv.status === 'confirmado') return { ok: true, estado: 'feito', ...info };
+    if (cv.status === 'recusado') return { ok: true, estado: 'cancelado', ...info };
+    if (cv.status !== 'pendente') return { ok: true, estado: 'nao' };
+    if (ver) return { ok: true, estado: 'pendente', ...info };
+    const r = await fetch(`${s.base}/rest/v1/${TABELA}?id=eq.${encodeURIComponent(cid)}&status=eq.pendente`, {
+      method: 'PATCH', headers: { ...s.headers, Prefer: 'return=representation' },
+      body: JSON.stringify({ status: 'recusado', updated_at: new Date().toISOString() }),
+    });
+    if (!r.ok) throw new Error(`Supabase ${r.status}`);
+    const lin = await r.json().catch(() => []);
+    if (Array.isArray(lin) && lin.length) return { ok: true, estado: 'cancelado', ...info };
+    cv = await le();   // perdeu a corrida: alguém confirmou ou recusou no meio
+    return { ok: true, estado: cv && cv.status === 'confirmado' ? 'feito' : 'cancelado', ...info };
+  } catch (e) { return { ok: false, estado: 'nao', erro: String((e && e.message) || e).slice(0, 200) }; }
 }
 
 async function listarConvites(req, res) {

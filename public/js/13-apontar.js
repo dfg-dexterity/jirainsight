@@ -1426,6 +1426,80 @@ async function respondeConvite(btn, recusa, opt){
   return resultado;
 }
 
+// 🤖 Botão "✓ Confirmar agora" do cartão do bot do Teams (R308): /?v=inbox&cvc=<id do convite> (o parâmetro é lido e retirado da URL no 29).
+// O bot NUNCA lança nada: quem lança é este painel, com o token da pessoa e a 🚧 trava do planejamento (respondeConvite). O convite é achado
+// pelo id, destacado (.cv-alvo) e — só se foi pedido PELO BOT há ≤ 30 min — o painel avisa "⏱ Lançando… em 3…" no topo do Inbox, com
+// "Não lançar agora"; terminada a contagem, e só com a aba visível, chama o mesmo respondeConvite do ✓ Apontar. Qualquer outro convite só é
+// destacado. Uma vez por abertura (`cvLink.feito`).
+const CV_LINK_AUTO_MS=30*60*1000, CV_LINK_CONTA_S=3;
+let _cvLinkTimer=null;
+function cvLinkHora(iso){ const d=new Date(iso); if(isNaN(d)) return ''; try{ return new Intl.DateTimeFormat('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}).format(d); }catch(e){ return ''; } }
+function cvLinkTexto(L){
+  const c=(estado.apontar.convites||[]).find(x=>x.id===L.alvo); if(!c) return '';
+  const quando=cvLinkHora(c.criadoEm);
+  const pedido=quando?` (pedido seu no Teams às ${quando})`:' (pedido seu no Teams)';
+  const resta=document.visibilityState==='visible'?` em ${L.resta}…`:' — volte a esta aba para lançar.';
+  return `⏱ Lançando ${fmtH(c.segundos)} em ${c.issue} — ${fmtBR(c.inicio)}${/^\d{2}:\d{2}$/.test(c.hora||'')?` às ${c.hora}`:''}${pedido}${resta}`;
+}
+function cvLinkPinta(){
+  const L=estado.apontar.cvLink; const cont=document.getElementById('conteudo'); if(!L||!cont) return;
+  cont.querySelectorAll('.cv-row.cv-alvo').forEach(r=>{ if(r.getAttribute('data-cv-id')!==L.alvo) r.classList.remove('cv-alvo'); });
+  if(L.alvo){ const row=[...cont.querySelectorAll('.cv-row')].find(r=>r.getAttribute('data-cv-id')===L.alvo); if(row) row.classList.add('cv-alvo'); }
+  let av=document.getElementById('cv-link-aviso');
+  if(L.fase==='contando'){
+    if(!av){ av=document.createElement('div'); av.id='cv-link-aviso'; av.className='aviso cv-link-aviso'; av.setAttribute('role','status'); av.setAttribute('aria-live','polite');
+      const tx=document.createElement('span'); tx.className='cv-link-tx';
+      const b=document.createElement('button'); b.type='button'; b.className='btn'; b.setAttribute('data-cv-link-parar',''); b.textContent='Não lançar agora';
+      av.append(tx,b); cont.prepend(av); }
+    av.querySelector('.cv-link-tx').textContent=cvLinkTexto(L);
+  } else if(av) av.remove();
+}
+function cvLinkParaTimer(){ if(_cvLinkTimer){ clearInterval(_cvLinkTimer); _cvLinkTimer=null; } }
+function cvLinkParar(avisa){
+  const L=estado.apontar.cvLink; cvLinkParaTimer(); if(!L||L.fase!=='contando') return;
+  L.fase=''; cvLinkPinta(); if(avisa) toast('Parei. Confira e toque em ✓ Apontar.','warn');
+}
+async function cvLinkLanca(){
+  const L=estado.apontar.cvLink; cvLinkParaTimer(); if(!L||L.fase!=='contando') return;
+  L.fase='lancando'; cvLinkPinta();
+  const row=[...document.querySelectorAll('.cv-row')].find(r=>r.getAttribute('data-cv-id')===L.alvo);
+  const btn=row&&row.querySelector('[data-cv-conf]');
+  if(!btn||estado.vista!=='inbox'){ L.fase=''; return; }
+  const r=await respondeConvite(btn,false);
+  L.fase='';
+  if(r===true) L.alvo=''; else toast('Não lancei agora — confira e toque em ✓ Apontar.','warn');   // null = a trava do planejamento/identidade barrou; false = erro (a linha diz qual)
+  cvLinkPinta();
+}
+function cvLinkTick(){
+  const L=estado.apontar.cvLink;
+  if(!L||L.fase!=='contando'){ cvLinkParaTimer(); return; }
+  if(estado.vista!=='inbox'){ cvLinkParar(false); return; }   // saiu do Inbox: nada é lançado sozinho
+  if(document.visibilityState!=='visible'){ cvLinkPinta(); return; }   // aba escondida: a contagem espera
+  L.resta-=1;
+  if(L.resta<=0) cvLinkLanca(); else cvLinkPinta();
+}
+function cvLinkTenta(){
+  const L=estado.apontar.cvLink; if(!L) return;
+  if(L.feito){ cvLinkPinta(); return; }   // redesenho do Inbox no meio da contagem: refaz o destaque e o aviso
+  if(estado.vista!=='inbox'){ vaiPara('inbox'); return; }   // o renderInbox chama de novo
+  const id=idApontar();
+  if(!id||!id.accountId){
+    if(!L.pediuId){ L.pediuId=true; abreIdentidade('confirmar o que você pediu no Teams',{ depois:()=>{ L.pediuId=false; render(); } }); }
+    return;
+  }
+  const ib=estado.inbox; if(!ib||!ib.carregou) return;
+  L.feito=true;
+  const c=(estado.apontar.convites||[]).find(x=>x.id===L.id);
+  if(!c){ toast('Esse pedido já foi confirmado, recusado ou expirou.','warn'); return; }
+  L.alvo=c.id;
+  const recente=c.origem==='bot'&&(Date.now()-Date.parse(c.criadoEm))<=CV_LINK_AUTO_MS;
+  if(recente){ L.fase='contando'; L.resta=CV_LINK_CONTA_S; cvLinkPinta(); _cvLinkTimer=setInterval(cvLinkTick,1000); }
+  else { cvLinkPinta(); toast('Confira e toque em ✓ Apontar.','info'); }
+  const row=[...document.querySelectorAll('.cv-row')].find(r=>r.getAttribute('data-cv-id')===c.id);
+  if(row&&row.scrollIntoView) row.scrollIntoView({block:'center'});
+}
+document.addEventListener('click',(e)=>{ const b=e.target&&e.target.closest&&e.target.closest('[data-cv-link-parar]'); if(b) cvLinkParar(true); });
+
 // Confirma todos os convites pendentes: 3 por vez (⚡ era um a um), com a trava do planejamento conferida ANTES, uma vez por
 // DIA distinto (um aviso por dia, não um por convite — o aviso é uma sobreposição só). Um convite que falha não derruba os outros.
 async function confirmaTodosConvites(btn){

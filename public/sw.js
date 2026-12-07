@@ -181,6 +181,9 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
+  // 🔗 /bot.html (botões do cartão do bot do Teams): página avulsa, nunca cópia do app — sem isto o `redePrimeiro(req, '/')` abaixo a guardaria como a página inicial.
+  if (url.pathname === '/bot.html') return;
+
   // Navegação (a própria página): rede primeiro; se offline, última cópia boa.
   if (req.mode === 'navigate') {
     e.respondWith(

@@ -67,6 +67,8 @@ import { chamaClaude } from './_lib/ia.js';
 import { magicoCore } from './criar.js';
 import { avisaTeamsDM } from './apontar.js';
 import { botHoras } from './_lib/botHoras.js';
+import { botLinkChave, botLinkAssina, botLinkVerifica, botLinkUrl } from './_lib/botLink.js';
+import { conviteRecusaBot } from './apontar.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { montaFotoSemanal, gravaFoto, marcaRealFechado, anotaFoto, leFotos, comparaFotos, segundaDe, diaFotoSemana, dataValida } from './_lib/semanal.js';
 import { rentabFotos, RPFOTO_DIAS_MAX } from './_lib/rentabFoto.js';
@@ -916,6 +918,13 @@ function cartaoAviso(titulo, linhas, link, mencoes) {
 // ⏱ HORAS (R116, 2026-12-02): "aponte 2h no COPEL-42 [ontem|segunda|28/11] [: comentário]" cria um convite para a própria pessoa no 📥 Inbox
 // (o bot NUNCA grava worklog nem guarda token) e "quanto eu apontei hoje/ontem/na semana?" responde com as horas dela — api/_lib/botHoras.js.
 //
+// 🔗 LINKS ASSINADOS (R117 + R308, 2026-12-07): o fluxo do Power Automate só publica Action.OpenUrl, então os botões do cartão são links
+// (api/_lib/botLink.js, 30 min) para /bot.html: "✅ Criar" / "✕ Cancelar" na prévia do ticket e "✕ Desistir" no pedido de horas. A página faz
+// POST /api/teams {botlink:{tok,acao}} (rota ANTES do gate do CRON_SECRET: o token assinado é a prova; GET nunca muda nada). A prévia é
+// reivindicada com escrita condicional ao updated_at (botPendReivindica) — o "sim" por mensagem e o botão disputam a MESMA prévia, então um
+// pedido vira UM ticket. O botão "✓ Confirmar agora" do pedido de horas abre o APP (?cvc=<id do convite>): quem lança o worklog é o app, com o
+// token da pessoa — o bot continua sem gravar worklog nem guardar token.
+//
 // Credenciais do Jira: TEAMS_BOT_JIRA_EMAIL / TEAMS_BOT_JIRA_TOKEN (caem para as
 // da Alexa e depois para a conta de serviço). O ticket sai na conta do bot, mas o
 // RELATOR é a pessoa que pediu, casada pelo e-mail do Teams com o Jira.
@@ -935,35 +944,71 @@ function botTextoLimpo(t) {
 }
 const botNorm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 
-// Estado das prévias pendentes (uma por pessoa), na mesma tabela de config do
-// Supabase (id='teams_bot'). Sem Supabase o bot cria direto e avisa disso.
-async function botPendentes() {
+// Estado das prévias pendentes (uma por pessoa), na mesma tabela de config do Supabase (id='teams_bot'), formato:
+//   { [chave da pessoa]: { q, previa, n:<nonce 16 hex>, nome, email }, 'feito:<n>': { q, chave, key?, cancelado? } }
+// Entradas com mais de 30 min saem na próxima gravação. Sem Supabase o bot cria direto e avisa disso.
+const BOT_PREVIA_MS = 30 * 60 * 1000;   // a prévia (e o link dela) vale 30 min
+const botSbCtx = () => {
   const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
   const key = process.env.SUPABASE_ANON_KEY || '';
   if (!base || !key) return null;
+  return { base, h: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' } };
+};
+async function botPendentes() {
+  const c = botSbCtx();
+  if (!c) return null;
   try {
-    const r = await fetch(`${base}/rest/v1/jirainsight_config?id=eq.teams_bot&select=data`,
-      { headers: { apikey: key, Authorization: `Bearer ${key}` } });
+    const r = await fetch(`${c.base}/rest/v1/jirainsight_config?id=eq.teams_bot&select=data`, { headers: c.h });
     if (!r.ok) return {};
     const rows = await r.json();
     return (rows && rows[0] && rows[0].data) || {};
   } catch (e) { return {}; }
 }
-async function gravaBotPendentes(mapa) {
-  const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
-  const key = process.env.SUPABASE_ANON_KEY || '';
-  if (!base || !key) return;
-  // Limpa o que passou de 30 min — prévia velha não deve ser confirmada por engano.
-  const corte = Date.now() - 30 * 60 * 1000;
-  const limpo = {};
-  Object.entries(mapa || {}).forEach(([k, v]) => { if (v && Number(v.q) > corte) limpo[k] = v; });
-  try {
-    await fetch(`${base}/rest/v1/jirainsight_config`, {
-      method: 'POST',
-      headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
-      body: JSON.stringify({ id: 'teams_bot', data: limpo }),
-    });
-  } catch (e) { /* pior caso: a pessoa repete o pedido */ }
+// Lê-altera-grava a linha teams_bot com escrita CONDICIONAL ao updated_at (3 tentativas): dois pedidos ao mesmo tempo nunca se sobrescrevem.
+// `fn(dados)` muda o mapa e devolve true; false/undefined = nada a gravar. → { ok, mudou }
+async function botPendMuta(fn) {
+  const c = botSbCtx();
+  if (!c) return { ok: false, mudou: false };
+  const corte = Date.now() - BOT_PREVIA_MS;
+  for (let tent = 0; tent < 3; tent += 1) {
+    let linha = null;
+    try {
+      const r = await fetch(`${c.base}/rest/v1/jirainsight_config?id=eq.teams_bot&select=data,updated_at`, { headers: c.h });
+      if (!r.ok) return { ok: false, mudou: false };
+      linha = ((await r.json()) || [])[0] || null;
+    } catch (e) { return { ok: false, mudou: false }; }
+    const dados = JSON.parse(JSON.stringify((linha && linha.data) || {}));
+    if (!fn(dados)) return { ok: true, mudou: false };
+    Object.keys(dados).forEach((k) => { if (!(dados[k] && Number(dados[k].q) > corte)) delete dados[k]; });
+    const agora = new Date(Math.max(Date.now(), linha && linha.updated_at ? Date.parse(linha.updated_at) + 1 : 0)).toISOString();
+    try {
+      let r;
+      if (linha) {
+        const filtro = linha.updated_at ? `&updated_at=eq.${encodeURIComponent(linha.updated_at)}` : '&updated_at=is.null';
+        r = await fetch(`${c.base}/rest/v1/jirainsight_config?id=eq.teams_bot${filtro}`, { method: 'PATCH', headers: { ...c.h, Prefer: 'return=representation' }, body: JSON.stringify({ data: dados, updated_at: agora }) });
+      } else {
+        r = await fetch(`${c.base}/rest/v1/jirainsight_config?on_conflict=id`, { method: 'POST', headers: { ...c.h, Prefer: 'return=representation,resolution=ignore-duplicates' }, body: JSON.stringify([{ id: 'teams_bot', data: dados, updated_at: agora }]) });
+      }
+      if (!r.ok) return { ok: false, mudou: false };
+      const lin = await r.json().catch(() => []);
+      if (Array.isArray(lin) && lin.length) return { ok: true, mudou: true };
+    } catch (e) { return { ok: false, mudou: false }; }
+  }
+  return { ok: false, mudou: false };
+}
+// Reivindica a prévia da pessoa: só QUEM ganha a escrita condicional recebe a entrada (e a prévia sai do mapa). `n` vazio = o "sim" por
+// mensagem (vale a que houver); com `n` (botão) a prévia tem de ser a mesma do link. `cancela` marca o `feito:<n>` como cancelado.
+async function botPendReivindica(chave, n, { cancela = false } = {}) {
+  let entrada = null;
+  const r = await botPendMuta((d) => {
+    entrada = null;
+    const e = d[chave];
+    if (!e || !e.previa || !(Number(e.q) > Date.now() - BOT_PREVIA_MS) || (n && e.n !== n)) return false;
+    entrada = e; delete d[chave];
+    if (e.n) d[`feito:${e.n}`] = { q: Date.now(), chave, ...(cancela ? { cancelado: true } : {}) };
+    return true;
+  });
+  return r.ok && r.mudou ? entrada : null;
 }
 
 function botCartao(titulo, linhas, acoes) {
@@ -992,6 +1037,9 @@ function botLinhasPrevia(p) {
   ];
 }
 
+// A prévia em texto puro (a página /bot.html mostra por textContent): sem negrito, itálico nem links em markdown.
+const botSemMarkdown = (t) => String(t || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*/g, '').replace(/(^|\s)_([^_]+)_(?=\s|$|[.,;])/g, '$1$2');
+
 // Casa a pessoa do Teams com o usuário do Jira pelo e-mail (para virar o relator).
 async function botAchaJira(email) {
   if (!email) return null;
@@ -1001,6 +1049,16 @@ async function botAchaJira(email) {
     const hit = Object.entries(us || {}).find(([, u]) => botNorm(u.email) === alvo);
     return hit ? { accountId: hit[0], nome: hit[1].nome } : null;
   } catch (e) { return null; }
+}
+
+// Cria o ticket da prévia (a MESMA função para o "sim" por mensagem, para o botão ✅ Criar e para o bot sem Supabase). → { out, eu }
+async function botCriaDaPrevia(p, email, base, headers) {
+  const eu = await botAchaJira(email);
+  const out = await magicoCore({ confirmar: 1, projeto: p.projeto, epicoKey: p.epicoKey || '',
+    resumo: p.resumo, descricao: p.descricao || '', venc: p.venc || '', respId: p.respId || '',
+    tempoSeg: p.tempoSeg || 0, statusNome: p.statusNome || '', comentario: p.comentario || '',
+    mencoes: p.mencoes || [], reporterId: (eu && eu.accountId) || '' }, base, headers);
+  return { out, eu };
 }
 
 async function botHandler(res, pedido) {
@@ -1023,9 +1081,9 @@ async function botHandler(res, pedido) {
       'Descreva o ticket em português que eu monto e mostro a prévia antes de criar.',
       `_Exemplo:_ ${BOT_EXEMPLO}`,
       'Posso também **atribuir a alguém**, **apontar horas**, **comentar marcando pessoas** e **mudar o status** no mesmo pedido.',
-      '⏱ **aponte 2h no COPEL-42 ontem** — deixo pronto no seu 📥 Inbox, você confirma com 1 clique.',
+      '⏱ **aponte 2h no COPEL-42 ontem** — deixo pronto e o botão **Confirmar agora** do cartão lança com 1 toque (no seu usuário).',
       '📊 **quanto eu apontei hoje?** — respondo com as suas horas.',
-      'Responda **sim** para confirmar a prévia, ou **não** para cancelar.']));
+      'Na prévia, toque em **Criar** (ou responda **sim**) para confirmar, ou em **Cancelar** (ou **não**).']));
   }
 
   // ⏱ Horas pelo chat (R116): "aponte 2h no COPEL-42" cria um CONVITE PARA SI MESMO (a pessoa confirma no 📥 Inbox, com o token dela — o bot
@@ -1038,25 +1096,22 @@ async function botHandler(res, pedido) {
 
   // ---- cancelar ----
   if (/^(nao|n|cancela|cancelar|deixa|esquece)\b/.test(n)) {
-    if (!semEstado && pend[chave]) { delete pend[chave]; await gravaBotPendentes(pend); }
+    if (!semEstado && pend[chave]) await botPendReivindica(chave, '', { cancela: true });
     return json(res, 200, botCartao('🤖 Cancelado', ['Beleza, não criei nada. É só me chamar de novo quando quiser.']));
   }
 
   // ---- confirmar ----
   if (/^(sim|s|pode|pode criar|confirma|confirmar|isso|ok|manda|cria|criar)\b/.test(n)) {
-    const p = semEstado ? null : (pend[chave] && pend[chave].previa);
+    const reiv = semEstado ? null : await botPendReivindica(chave, '');   // quem ganha a escrita condicional cria; o botão ✅ disputa a MESMA prévia
+    const p = reiv && reiv.previa;
     if (!p) {
       return json(res, 200, botCartao('🤖 Não tenho nada pendente', [
         semEstado ? 'Sem o Supabase configurado eu não consigo guardar a prévia entre mensagens — descreva o ticket e eu crio na hora.'
-          : 'Não achei uma prévia sua para confirmar (elas valem por 30 minutos).',
+          : 'Não achei uma prévia sua para confirmar (elas valem por 30 minutos, ou já foi criada/cancelada).',
         `_Exemplo:_ ${BOT_EXEMPLO}`]));
     }
-    const eu = await botAchaJira(quem.email);
-    const out = await magicoCore({ confirmar: 1, projeto: p.projeto, epicoKey: p.epicoKey || '',
-      resumo: p.resumo, descricao: p.descricao || '', venc: p.venc || '', respId: p.respId || '',
-      tempoSeg: p.tempoSeg || 0, statusNome: p.statusNome || '', comentario: p.comentario || '',
-      mencoes: p.mencoes || [], reporterId: (eu && eu.accountId) || '' }, base, headers);
-    delete pend[chave]; await gravaBotPendentes(pend);
+    const { out, eu } = await botCriaDaPrevia(p, quem.email, base, headers);
+    if (reiv.n && out.ok && out.key) await botPendMuta((d) => { if (!d[`feito:${reiv.n}`]) return false; d[`feito:${reiv.n}`].key = out.key; return true; });
     if (!out.ok || !out.key) {
       return json(res, 200, botCartao('🤖 Não consegui criar', [String(out.erro || 'erro no Jira').slice(0, 400)]));
     }
@@ -1080,23 +1135,85 @@ async function botHandler(res, pedido) {
   const p = out.previa;
   if (semEstado) {
     // Sem Supabase não dá para guardar a prévia entre mensagens: cria na hora e avisa.
-    const eu = await botAchaJira(quem.email);
-    const fim = await magicoCore({ confirmar: 1, projeto: p.projeto, epicoKey: p.epicoKey || '',
-      resumo: p.resumo, descricao: p.descricao || '', venc: p.venc || '', respId: p.respId || '',
-      tempoSeg: p.tempoSeg || 0, statusNome: p.statusNome || '', comentario: p.comentario || '',
-      mencoes: p.mencoes || [], reporterId: (eu && eu.accountId) || '' }, base, headers);
+    const { out: fim } = await botCriaDaPrevia(p, quem.email, base, headers);
     if (!fim.ok || !fim.key) return json(res, 200, botCartao('🤖 Não consegui criar', [String(fim.erro || 'erro no Jira').slice(0, 400)]));
     return json(res, 200, botCartao(`🎫 Criado ${fim.key}`, [
       `${botLink(fim.key)} — **${p.resumo}**`,
       ...(fim.acoes || []).filter((a) => a.ok).map((a) => `✓ ${a.detalhe}`),
       '_(criei direto porque o bot está sem o Supabase para guardar a prévia)_']));
   }
-  pend[chave] = { q: Date.now(), previa: p };
-  await gravaBotPendentes(pend);
+  const nonce = crypto.randomBytes(8).toString('hex');
+  await botPendMuta((d) => { d[chave] = { q: Date.now(), previa: p, n: nonce, nome: String(quem.nome || '').slice(0, 80), email: String(quem.email || '').slice(0, 120) }; return true; });
+  const chaveLink = botLinkChave();
+  const acoes = chaveLink ? [
+    { type: 'Action.OpenUrl', title: '✅ Criar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: chave, n: nonce }), 'confirmar') },
+    { type: 'Action.OpenUrl', title: '✕ Cancelar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: chave, n: nonce }), 'cancelar') },
+  ] : [];
   return json(res, 200, botCartao('🎫 Confira antes de eu criar', [
     ...botLinhasPrevia(p),
     '',
-    'Responda **sim** para eu criar, ou **não** para cancelar. A prévia vale por 30 minutos.']));
+    chaveLink
+      ? 'Toque em **Criar** (ou responda **sim**) para eu criar, ou em **Cancelar** (ou **não**). A prévia vale por 30 minutos.'
+      : 'Responda **sim** para eu criar, ou **não** para cancelar. A prévia vale por 30 minutos.'], acoes));
+}
+
+// 🔗 POST /api/teams {botlink:{tok, acao:'ver'|'confirmar'|'cancelar'}} — a página /bot.html (R117). Sempre 200 e no-store; o token assinado é a
+// prova (vale 30 min, uso único porque a prévia é reivindicada com escrita condicional). Só POST muda algo: abrir o link (GET) não faz nada.
+// → { ok, tipo:'pv'|'cv', estado:'pendente'|'feito'|'cancelado'|'expirado'|'invalido'|'desligado'|'erro', titulo, linhas:[texto], key?, url?, de?, erro? }
+async function botLinkRota(res, b) {
+  res.setHeader('Cache-Control', 'no-store');
+  const resp = (o) => json(res, 200, { ok: true, linhas: [], ...o });
+  if (!botLinkChave()) return resp({ ok: false, estado: 'desligado', titulo: 'Links desligados', linhas: ['Este bot está sem segredo para assinar links. Use o painel.'] });
+  const acao = b && ['ver', 'confirmar', 'cancelar'].includes(b.acao) ? b.acao : 'ver';
+  const v = botLinkVerifica(b && b.tok);
+  if (!v) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido ou vencido', linhas: ['Este link não vale mais (eles duram 30 minutos). Peça de novo ao bot.'] });
+
+  // ---- pedido de horas do bot: só dá para desistir (confirmar é no app, com o token da pessoa) ----
+  if (v.t === 'cv') {
+    const r = await conviteRecusaBot(v.id, v.a, { ver: acao !== 'cancelar' });
+    const url = `${APP_URL}/?v=inbox&cvc=${encodeURIComponent(String(v.id || ''))}`;
+    if (!r.ok) return resp({ ok: false, tipo: 'cv', estado: 'pendente', titulo: 'Não consegui agora', linhas: ['O banco não respondeu. Tente de novo em instantes.'], url });
+    const min = Math.round((Number(r.segundos) || 0) / 60);
+    const tempo = min >= 60 ? `${Math.floor(min / 60)}h${min % 60 ? String(min % 60).padStart(2, '0') : ''}` : `${min}m`;
+    const sobre = r.issue ? `${tempo} em ${r.issue}${r.inicio ? ` (${String(r.inicio).split('-').reverse().join('/')})` : ''}` : '';
+    if (r.estado === 'pendente') return resp({ tipo: 'cv', estado: 'pendente', titulo: `Pedido de horas — ${sobre}`, linhas: ['Você pediu este apontamento pelo Teams e ele ainda não foi lançado.'], url });
+    if (r.estado === 'cancelado') return resp({ tipo: 'cv', estado: 'cancelado', titulo: 'Pedido cancelado', linhas: [`${sobre ? `${sobre} — ` : ''}nada foi lançado.`] });
+    if (r.estado === 'feito') return resp({ tipo: 'cv', estado: 'feito', titulo: 'Já foi lançado', linhas: [`${sobre ? `${sobre} — ` : ''}esse pedido já foi confirmado no painel.`] });
+    return resp({ tipo: 'cv', estado: 'expirado', titulo: 'Pedido não encontrado', linhas: ['Esse pedido não existe mais (ou não é seu).'] });
+  }
+
+  // ---- prévia de ticket ----
+  const k = String(v.k || ''); const n = String(v.n || '');
+  if (v.t === 'pv' && (!k || !n)) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido', linhas: [] });
+  const estadoDe = async () => {
+    const d = await botPendentes();
+    if (d === null) return { estado: 'desligado', titulo: 'Bot sem banco', linhas: ['Sem o Supabase eu não guardo prévias — peça o ticket de novo.'] };
+    const e = d[k];
+    if (e && e.previa && e.n === n && Number(e.q) > Date.now() - BOT_PREVIA_MS) {
+      return { estado: 'pendente', titulo: 'Confira antes de eu criar', linhas: botLinhasPrevia(e.previa).filter(Boolean).map(botSemMarkdown), de: String(e.nome || '') };
+    }
+    const f = d[`feito:${n}`];
+    if (f && f.cancelado) return { estado: 'cancelado', titulo: 'Pedido cancelado', linhas: ['Não criei nada.'] };
+    if (f && f.key) return { estado: 'feito', titulo: `Criado ${f.key}`, linhas: ['Esse ticket já foi criado.'], key: f.key, url: `${jiraBase()}/browse/${encodeURIComponent(f.key)}` };
+    if (f) return { estado: 'feito', titulo: 'Já está sendo criado', linhas: ['Este pedido já foi confirmado — o ticket sai em instantes.'] };
+    return { estado: 'expirado', titulo: 'Prévia expirada', linhas: ['Esta prévia já não existe (vale 30 minutos, ou já foi criada/cancelada). Peça de novo ao bot.'] };
+  };
+  if (v.t !== 'pv') return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido', linhas: [] });
+  if (acao === 'ver') return resp({ tipo: 'pv', ...(await estadoDe()) });
+  if (acao === 'cancelar') {
+    const e = await botPendReivindica(k, n, { cancela: true });
+    return e ? resp({ tipo: 'pv', estado: 'cancelado', titulo: 'Pedido cancelado', linhas: ['Não criei nada.'] }) : resp({ tipo: 'pv', ...(await estadoDe()) });
+  }
+  const { email, token } = botCredenciais();
+  if (!email || !token) return resp({ ok: false, tipo: 'pv', estado: 'pendente', titulo: 'Bot sem credenciais', linhas: ['O bot está sem as credenciais do Jira — use o painel.'] });
+  const e = await botPendReivindica(k, n);
+  if (!e) return resp({ tipo: 'pv', ...(await estadoDe()) });
+  const headers = { Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'), Accept: 'application/json', 'Content-Type': 'application/json' };
+  const { out, eu } = await botCriaDaPrevia(e.previa, e.email, jiraBase(), headers);
+  if (!out.ok || !out.key) return resp({ ok: false, tipo: 'pv', estado: 'erro', titulo: 'Não consegui criar', linhas: [String(out.erro || 'erro no Jira').slice(0, 300), 'Peça o ticket de novo ao bot.'] });
+  await botPendMuta((d) => { if (!d[`feito:${n}`]) return false; d[`feito:${n}`].key = out.key; return true; });
+  return resp({ tipo: 'pv', estado: 'feito', titulo: `Criado ${out.key}`, linhas: [botSemMarkdown(`**${e.previa.resumo}**`), eu ? `Relator: ${eu.nome}` : ''].filter(Boolean),
+    key: out.key, url: `${jiraBase()}/browse/${encodeURIComponent(out.key)}` });
 }
 
 // Confere a assinatura HMAC do webhook de saída do Teams sobre o corpo cru.
@@ -1150,6 +1267,8 @@ export default async function handler(req, res) {
     // ---- 🤖 BOT DO TEAMS (autenticação própria, antes do gate do CRON_SECRET) ----
     // Aceita { bot:{texto,usuario} } (fluxo do Teams, com Bearer) e a atividade
     // crua do webhook de saída ({type:'message',text,from}, com HMAC).
+    // 🔗 /bot.html (botões do cartão): token assinado, nada a ver com o CRON_SECRET — só POST traz corpo, então o GET nunca confirma.
+    if (corpo && corpo.botlink && typeof corpo.botlink === 'object') return await botLinkRota(res, corpo.botlink);
     const segBot = process.env.TEAMS_BOT_SECRET || '';
     const ehAtividadeTeams = corpo && corpo.type === 'message' && typeof corpo.text === 'string';
     if (corpo && corpo.bot) {

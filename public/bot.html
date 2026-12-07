@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="color-scheme" content="light dark">
+<title>Dexterity Hub · Bot do Teams</title>
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<style>
+  :root{--fundo:#f4f5f4;--cartao:#fff;--texto:#1b1b1b;--suave:#5b6160;--linha:#d9dddc;--marca:#009994;--marca-t:#fff;--err:#b3261e;--ok:#1d6b3a}
+  @media (prefers-color-scheme:dark){:root{--fundo:#141515;--cartao:#1f2121;--texto:#eceeed;--suave:#a5adab;--linha:#363a3a;--marca:#2fc4be;--marca-t:#08201f;--err:#ff8a80;--ok:#6fd49a}}
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--fundo);color:var(--texto);font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  main{max-width:520px;margin:0 auto;padding:24px 16px 48px}
+  .marca{display:flex;align-items:center;gap:10px;margin:0 0 16px;color:var(--suave);font-size:14px}
+  .marca img{width:28px;height:28px}
+  .cartao{background:var(--cartao);border:1px solid var(--linha);border-radius:12px;padding:20px}
+  h1{font-size:20px;line-height:1.25;margin:0 0 12px;overflow-wrap:anywhere}
+  .linhas p{margin:0 0 8px;overflow-wrap:anywhere}
+  .de{color:var(--suave);font-size:14px}
+  #bl-conta{margin:16px 0 0;font-weight:600}
+  .acoes{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
+  button,a.btn{min-height:44px;padding:10px 18px;border-radius:10px;border:1px solid var(--linha);background:var(--cartao);color:var(--texto);font:inherit;font-weight:600;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+  button.primario{background:var(--marca);border-color:var(--marca);color:var(--marca-t)}
+  button:disabled{opacity:.55;cursor:default}
+  [hidden]{display:none!important}
+  #bl-res{margin-top:16px;font-weight:600}
+  #bl-res.ok{color:var(--ok)} #bl-res.err{color:var(--err)}
+  .rodape{margin-top:20px;color:var(--suave);font-size:13px}
+</style>
+</head>
+<body>
+<main>
+  <div class="marca"><img src="/logo.svg" alt="" width="28" height="28"><span>Dexterity Hub · Bot do Teams</span></div>
+  <section class="cartao" aria-live="polite">
+    <h1 id="bl-titulo">Carregando…</h1>
+    <div id="bl-linhas" class="linhas"></div>
+    <p id="bl-de" class="de" hidden></p>
+    <p id="bl-conta" hidden></p>
+    <div class="acoes">
+      <button id="bl-parar" type="button" hidden>Não fazer agora</button>
+      <button id="bl-ir" class="primario" type="button" hidden></button>
+      <button id="bl-nao" type="button" hidden></button>
+      <a id="bl-link" class="btn" href="#" hidden target="_blank" rel="noopener noreferrer"></a>
+    </div>
+    <p id="bl-res" role="status" hidden></p>
+  </section>
+  <p class="rodape">Este link vale 30 minutos e funciona uma vez. Eu nunca guardo o seu token do Jira.</p>
+</main>
+<script>
+(function(){
+  'use strict';
+  var $=function(id){ return document.getElementById(id); };
+  var ESPERA_S=2;
+  // 1) o token mora no FRAGMENTO (não vai a log de servidor nem a Referer); some da barra de endereço logo ao abrir
+  var frag=new URLSearchParams((location.hash||'').replace(/^#/,''));
+  var tok=frag.get('t')||''; var acaoUrl=frag.get('a')||'';
+  try{ history.replaceState(null,'',location.pathname+location.search); }catch(e){}
+  var tipo=''; var cronometro=null; var feito=false;
+
+  function visivel(){ return document.visibilityState==='visible'; }
+  function mostra(el,v){ el.hidden=!v; }
+  function pinta(j){
+    $('bl-titulo').textContent=j.titulo||'—';
+    var cx=$('bl-linhas'); cx.textContent='';
+    (j.linhas||[]).forEach(function(t){ var p=document.createElement('p'); p.textContent=String(t); cx.appendChild(p); });
+    var de=$('bl-de'); if(j.de){ de.textContent='Pedido de '+j.de; mostra(de,true); } else mostra(de,false);
+    var l=$('bl-link');
+    if(j.url&&/^https:\/\//.test(j.url)){ l.href=j.url; l.textContent=j.tipo==='cv'?'Abrir o painel':'Abrir no Jira'; mostra(l,true); } else mostra(l,false);
+  }
+  function semBotoes(){ ['bl-parar','bl-ir','bl-nao','bl-conta'].forEach(function(i){ mostra($(i),false); }); if(cronometro){ clearInterval(cronometro); cronometro=null; } }
+  function resultado(txt,cls){ var r=$('bl-res'); r.textContent=txt; r.className=cls||''; mostra(r,true); }
+  async function chama(acao){
+    var r=await fetch('/api/teams',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
+      body:JSON.stringify({botlink:{tok:tok,acao:acao}})});
+    if(!r.ok) throw new Error('HTTP '+r.status);
+    return r.json();
+  }
+  async function executa(acao){
+    semBotoes(); resultado(acao==='cancelar'?'Cancelando…':'Criando…','');
+    var j;
+    try{ j=await chama(acao); }catch(e){ resultado('Não consegui falar com o servidor. Tente de novo em instantes.','err'); mostra($('bl-ir'),true); $('bl-ir').textContent='Tentar de novo'; return; }
+    feito=true; pinta(j);
+    if(j.estado==='feito') resultado('✓ Pronto.','ok');
+    else if(j.estado==='cancelado') resultado('Cancelado.','ok');
+    else if(j.ok===false||j.estado==='erro') resultado(j.titulo||'Não deu.','err');
+    else mostra($('bl-res'),false);
+  }
+  function botoes(j,acaoPedida){
+    var pv=(j.tipo==='pv'), cv=(j.tipo==='cv');
+    var ir=$('bl-ir'), nao=$('bl-nao');
+    ir.onclick=function(){ executa(pv?'confirmar':'cancelar'); };
+    if(pv){ ir.textContent='✅ Criar o ticket'; nao.textContent='✕ Cancelar'; nao.onclick=function(){ executa('cancelar'); }; }
+    else { ir.textContent='✕ Desistir do pedido'; }
+    // a ação pedida pelo link roda sozinha SÓ com a aba visível e depois de 2 s (um verificador de links não confirma nada)
+    var auto=(acaoPedida==='confirmar'&&pv)||(acaoPedida==='cancelar');
+    if(!auto||!visivel()){ mostra(ir,true); mostra(nao,pv); return; }
+    var acao=(acaoPedida==='confirmar'&&pv)?'confirmar':'cancelar';
+    var resta=ESPERA_S; var c=$('bl-conta');
+    var txt=function(){ c.textContent=(acao==='confirmar'?'Criando em ':'Cancelando em ')+resta+'…'; };
+    txt(); mostra(c,true); mostra($('bl-parar'),true);
+    $('bl-parar').onclick=function(){
+      if(cronometro){ clearInterval(cronometro); cronometro=null; }
+      mostra(c,false); mostra($('bl-parar'),false);
+      ir.textContent=pv?'✅ Criar o ticket':'✕ Desistir do pedido'; mostra(ir,true); mostra(nao,pv);
+      resultado('Parei. Nada foi feito.','');
+    };
+    cronometro=setInterval(function(){
+      if(!visivel()){   // saiu da aba no meio: não executa; deixa o botão
+        clearInterval(cronometro); cronometro=null; mostra(c,false); mostra($('bl-parar'),false); mostra(ir,true); mostra(nao,pv); return;
+      }
+      resta-=1;
+      if(resta<=0){ clearInterval(cronometro); cronometro=null; executa(acao); } else txt();
+    },1000);
+  }
+  async function inicia(){
+    if(!tok){ pinta({titulo:'Link inválido',linhas:['Faltou o código do link. Abra-o pelo botão do cartão do bot.']}); return; }
+    var j;
+    try{ j=await chama('ver'); }catch(e){ pinta({titulo:'Sem conexão',linhas:['Não consegui falar com o servidor. Tente de novo em instantes.']}); return; }
+    tipo=j.tipo||''; pinta(j);
+    if(j.estado==='pendente'&&j.ok!==false) botoes(j,acaoUrl);
+    else if(j.estado==='pendente'){ resultado(j.titulo||'Tente de novo.','err'); }
+  }
+  inicia();
+})();
+</script>
+</body>
+</html>

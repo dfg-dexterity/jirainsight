@@ -293,6 +293,7 @@ function renderInbox(){
     cont.replaceChildren(el(`<div><div class="card full"><h2>📥 Inbox <span>suas pendências em um só lugar</span></h2>
       <div class="estado">Identifique-se (e-mail + token do Jira) para montarmos a SUA caixa de entrada.<br>
         <button class="btn primario" data-ap-act="config-id" style="margin-top:10px">Identificar-se</button></div></div></div>`));
+    if(typeof cvLinkTenta==='function') cvLinkTenta();   // 🤖 veio do botão do Teams sem identidade: pede e continua
     return;
   }
   if(!ib.carregou && !ib.carregando){ carregaInbox(false); }
@@ -476,6 +477,7 @@ function renderInbox(){
     ${secMen}
     ${secApr}
   </div>`));
+  if(typeof cvLinkTenta==='function') cvLinkTenta();   // 🤖 ?cvc=<convite>: destaca (e, se for pedido recente do bot, lança em 3 s) o convite do botão do Teams
 }
 // ⏰ Alerta de fim do dia: 📝 Criar agora (abre o 📝 da reunião pela chave comum — a agenda carrega se preciso) e ✕.
 document.getElementById('conteudo').addEventListener('click',(e)=>{
