@@ -37,6 +37,10 @@
 //                                           tabela (nunca na config compartilhada). Leitura pública (sem R$ nem dado pessoal);
 //                                           gravação com identidade (planAuth) e trava otimista pelo updated_at.
 //
+// GET  /api/config?srs=1                 -> 🧭 MEUS PROJETOS (R262, 2026-12-07): as situações de TODOS os projetos numa leitura só (uma consulta `id=like.sr_*`).
+//                                           { ok, em, n, truncado, itens:{ KEY:{saude, resumo (≤ 280), atualizadoEm, por (nome), proximos (nº), riscos (boolean), rev} } }.
+//                                           Identidade obrigatória (planAuth); sem `hist`, sem accountId; sempre no-store; banco fora = 502.
+//
 // GET  /api/config?parc=real&contrato=<id>&de=AAAA-MM-DD&ate=AAAA-MM-DD -> 🤝 REALIZADO DO TIMESHEET DO PARCEIRO (2026-11-29): as células dia × profissional × projeto
 //                                           do contrato (linhas `pcr_<contrato>_<AAAA-MM>`, formato em api/_lib/parcerias.js; nunca na config). Até 124 dias.
 //                                           { ok, cel:{ "<frente>|<pid>|<dia>":{h,o,por,em,obs?} }, rev:{ "AAAA-MM": updated_at } }. Nenhum R$. Sempre no-store.
@@ -762,6 +766,42 @@ async function statusReportRow(req, res, base, headers) {
     if (!row) return conflito(await leLinha(id));   // duas abas criando ao mesmo tempo
   }
   return json(res, 200, { ok: true, proj, rev: row.updated_at || agora, dados: row.data || data });
+}
+
+// 🧭 Leitura em lote das situações (GET /api/config?srs=1, R262): o cockpit "Meus projetos" lê todas as linhas `sr_<KEY>` de uma vez em vez
+// de uma chamada `?sr=KEY` por projeto. O `_` do LIKE é curinga (pega `srhist_…`), por isso o regex confere a chave de verdade.
+// Devolve só o resumo do semáforo — nunca `hist`, nunca o accountId de quem escreveu.
+const SRS_LIMITE = 1000;
+const RE_SR_ID = /^sr_([A-Z][A-Z0-9_]*)$/;
+async function statusReportLote(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET') return json(res, 405, { ok: false, erro: 'Use GET' });
+  const quem = await planAuth(req);
+  if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
+  let rows;
+  try {
+    rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=like.sr_*&select=id,data,updated_at&limit=${SRS_LIMITE}`));
+  } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui ler as situações dos projetos agora.' }); }
+  const lista = Array.isArray(rows) ? rows : [];
+  const itens = {};
+  for (const r of lista) {
+    const m = RE_SR_ID.exec(String((r && r.id) || ''));
+    if (!m) continue;
+    const d = (r.data && typeof r.data === 'object') ? r.data : {};
+    const saude = RE_SAUDE_SR.test(String(d.saude || '')) ? String(d.saude || '') : '';
+    const resumo = String(d.resumo || '').trim();
+    const por = (d.por && typeof d.por === 'object') ? String(d.por.nome || '') : '';
+    itens[m[1]] = {
+      saude,
+      resumo: resumo.length > 280 ? `${resumo.slice(0, 280)}…` : resumo,
+      atualizadoEm: String(d.atualizadoEm || r.updated_at || ''),
+      por,
+      proximos: Array.isArray(d.proximos) ? d.proximos.length : 0,
+      riscos: !!String(d.riscos || '').trim(),
+      rev: String(r.updated_at || ''),
+    };
+  }
+  return json(res, 200, { ok: true, em: new Date().toISOString(), n: Object.keys(itens).length, truncado: lista.length >= SRS_LIMITE, itens });
 }
 
 // ============================================================================
@@ -2062,6 +2102,9 @@ export default async function handler(req, res) {
 
     // ⏰ Lembretes individuais: preferências da pessoa, o que o time liga e o exemplo (GET/POST, identidade obrigatória).
     if (req.query && req.query.lemb) return await lembRota(req, res, base, headers);
+
+    // 🧭 Meus projetos: as situações de todos os projetos numa leitura só (GET, identidade obrigatória).
+    if (req.query && req.query.srs) return await statusReportLote(req, res, base, headers);
 
     // 📋 Status report: a situação do projeto (GET público / POST com identidade do Jira).
     if (req.query && req.query.sr) return await statusReportRow(req, res, base, headers);

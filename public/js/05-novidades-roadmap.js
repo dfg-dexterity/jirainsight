@@ -14,7 +14,7 @@
 //   • scripts/check-entrega.mjs — ROADMAP_REV para trás da última entrada de NOVIDADES.
 // É a garantia de que o roadmap não envelhece calado.
 // 2026-12-02: 🎫 roadmap no Jira portado para a main — entram R240, R241, R242 e R244; 🔔 R243 entregue (aviso no Teams) e novo R306
-const ROADMAP_REV='2026-12-06.14';   // 🩹 R296 · R210 · R103 · R299: correções da revisão independente (9 achados; novo R332: resumo semanal em times grandes — leitura das horas por pessoa ou guardada entre tiques) · antes: 📝 R296 · R210 · R103 · R299 T6 (entregues: saem R296, R210, R103 e R299; novos R327 (tirar cfg.auditoria de vez), R328 (histórico: exportar, …
+const ROADMAP_REV='2026-12-07.5';   // 🧭 R262 (servidor): GET /api/config?srs=1 lê as situações de todos os projetos numa leitura só (sem mudança no roadmap) · antes: 🩹 R296 · R210 · R103 · R299: correções da revisão independente (9 achados; novo R332: resumo semanal em times grandes — leitura das horas por pessoa ou guardada entre tiques) · antes: 📝 R296 · R210 · R103 · R299 T6 (entregues: saem R296, R210, R103 e R299; novos R327 (tirar cfg.auditoria de vez), R328 (histórico: exportar, …
 // Cada item tem um `id` ESTÁVEL (R###): é a chave que liga este array à base "Roadmap da solução" no Notion
 // (processo TI-14-024, scripts/roadmap-notion.mjs). Item novo = próximo número livre; o id nunca muda nem é
 // reaproveitado, mesmo que o título seja reescrito — scripts/check-entrega.mjs reprova id ausente ou repetido.
