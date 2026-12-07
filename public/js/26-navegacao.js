@@ -61,6 +61,7 @@ function renderVista(){
   if(estado.vista==='reuvinc') return renderReuVinc();
   if(estado.vista==='gestao') return renderGestao();
   if(estado.vista==='gp') return renderGp();
+  if(estado.vista==='cockpit') return renderCockpit();   // 🧭 Meus projetos — o cockpit do gerente (20f, aba do 📁 Projetos)
   if(estado.vista==='statusrep') return renderSr();
   if(estado.vista==='bloqueios') return renderBloqueios();   // 🚧 pendências e bloqueios (20d, aba do 📥 Inbox)
   if(estado.vista==='alertas') return renderAlertas();
@@ -117,7 +118,7 @@ const ABAS=[
   { id:'gestao',       rot:'🛠 Tickets do time',        abas:[ {v:'gestao',rot:'🛠 Ações em massa'}, {v:'tickets',rot:'📋 Lista do período'}, {v:'qualidade',rot:'🔎 Qualidade (IA)'}, {v:'audit',rot:'✅ Regras TI-04-014'} ] },
   { id:'reclassificar',rot:'🗂 Reuniões',               abas:[ {v:'reclassificar',rot:'↔ Reclassificar'}, {v:'reuvinc',rot:'🔗 Vincular a tickets'} ] },
   // 2026-11-05: o 🧭 Pendências do projeto (R29) mudou do 🛠 Tickets do time para o 📁 Projetos — é a visão do gerente DO PROJETO, ao lado do 📋 Status report.
-  { id:'projetos',     rot:'📁 Projetos',               abas:[ {v:'projetos',rot:'📁 Portfólio e ficha'}, {v:'cronograma',rot:'📅 Marcos e Cronograma'}, {v:'statusrep',rot:'📋 Status report'}, {v:'gp',rot:'🧭 Pendências do projeto'} ] },
+  { id:'projetos',     rot:'📁 Projetos',               abas:[ {v:'projetos',rot:'📁 Portfólio e ficha'}, {v:'cockpit',rot:'🧭 Meus projetos'}, {v:'cronograma',rot:'📅 Marcos e Cronograma'}, {v:'statusrep',rot:'📋 Status report'}, {v:'gp',rot:'🧭 Pendências do projeto'} ] },
   { id:'timesheet',    rot:'⏱ Horas do time',           abas:[ {v:'timesheet',rot:'⏱ Timesheet'}, {v:'ranking',rot:'🏆 Ranking'} ] },
   { id:'planrel',      rot:'📊 Planejamento do time',   abas:[ {v:'planrel',aud:'gestor',rot:'👥 Por gestor'}, {v:'planrel',aud:'exec',rot:'👔 Visão executiva'}, {v:'planrel',aud:'proj',rot:'📁 Por projetos'} ] },
   // fase 3 — Dexterity Negócio
@@ -153,6 +154,7 @@ const ABAS_N={
   bloqueios: { n:()=>(typeof bqParaMimN==='function')?bqParaMimN():null, tip:'bloqueio(s) esperando você destravar' },
   gestao:  { n:()=>(typeof gestaoVencidos==='function')?gestaoVencidos():null, tip:'ticket(s) vencido(s) entre os abertos' },
   gp:      { n:()=>(typeof gpPendN==='function')?gpPendN():null, tip:'ticket(s) vencido(s) ou parado(s) nos projetos em foco' },
+  cockpit: { n:()=>(typeof ckpPendN==='function')?ckpPendN():null, tip:'projeto(s) crítico(s) no cockpit (bloqueio vencido, semáforo vermelho, vários vencidos…)' },
   statusrep: { n:()=>(typeof srPendN==='function')?srPendN():null, tip:'item(ns) vencido(s) no status report do projeto em foco' },
   agcontrole: { n:()=>{ const p=(typeof agPendentes==='function')?agPendentes():null; return p?p.length:null; }, tip:'reunião(ões) sem ticket — qualquer participante cria' },
   chamadas: { n:()=>(typeof chmPendentes==='function')?chmPendentes().length:null, tip:'ligação(ões) do Mac esperando ticket ou apontamento' },
@@ -318,6 +320,7 @@ const NAVCAT=[
   ['projetos','📁 Projetos › 📁 Portfólio e ficha','entrega','bi ficha portfolio epicos saude consolidado analise'],
   ['acao:projficha','🔎 Abrir a ficha de um projeto…','entrega','ficha do projeto abrir projeto escolher projeto seletor espinha contrato plano cronograma apuracao resultado portfolio'],
   ['cronograma','📁 Projetos › 📅 Marcos e Cronograma','entrega','r04 cronograma gantt cascata waterfall marcos epicos fases datas atraso previsao dependencias evolucao burnup analise'],
+  ['cockpit','📁 Projetos › 🧭 Meus projetos','entrega','cockpit gerente meus projetos semaforo status report atrasado vencidos parados bloqueios urgente'],
   ['statusrep','📁 Projetos › 📋 Status report do projeto','entrega','status report situacao do projeto semaforo saude vencidos esta semana proxima semana bugs abertos atualizar comentario modelo template proximos passos riscos reuniao de status r01 ata copiar relatorio'],
   ['timesheet','⏱ Horas do time › ⏱ Timesheet','entrega','horas planilha clockwork pessoa dia lacuna analise timesheet'],
   ['ranking','⏱ Horas do time › 🏆 Ranking','entrega','engajamento cumprimento apontamento analise ranking'],

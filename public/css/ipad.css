@@ -680,6 +680,25 @@
 }}
 /* ---- fim: gp ---- */
 
+/* ---- 🍎 grupo: cockpit (🧭 Meus projetos) ---- */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #conteudo .ckp-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}
+  #conteudo .ckp-num,#conteudo .ckp-por{min-height:44px}
+  #conteudo .ckp-filtros .btn,#conteudo .ckp-filtros .chip,#conteudo .ckp-filtros select,#conteudo .ckp-fontes .btn{min-height:44px}
+  #conteudo .ckp-tab th{font-size:12px}
+  #conteudo .ckp-tab td{padding-top:10px;padding-bottom:10px}
+}
+@media screen and (hover:none) and (pointer:coarse) and (min-width:761px) and (max-width:1023px){
+  #conteudo .ckp-res{max-width:200px}
+  #conteudo .ckp-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (pointer:coarse){
+@media (min-width:601px) and (max-width:760px){
+  #conteudo .ckp-num,#conteudo .ckp-por{min-height:44px}
+  #conteudo .ckp-filtros .btn,#conteudo .ckp-filtros .chip,#conteudo .ckp-filtros select{min-height:44px}
+}}
+/* ---- fim: cockpit ---- */
+
 /* ---- 🍎 grupo: statusrep (📋 Status report) ---- */
 @media (hover:none) and (pointer:coarse) and (min-width:761px){
   #conteudo .sr-tab-h>div,#conteudo .sr-atraso,#conteudo .sr-hoje,#conteudo .sr-sel,#conteudo .sr-c-st .badge,#conteudo .sr-fora .lnk-ficha,#conteudo label.sr-so-sem{font-size:12px}

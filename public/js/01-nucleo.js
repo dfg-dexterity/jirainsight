@@ -77,6 +77,8 @@ const estado = { periodo:'7d', vista:'acoes', tempo:null, atividade:null, usuari
   // Tela "Reclassificar": mover tickets de reunião do RDF para outro projeto.
   // 🔗 Vincular a tickets (2026-11-29): chamados ABERTOS de todos os projetos e tipos — escopo 'meus'|'todos', projeto (vai ao servidor), tipo e busca (na memória).
   reuvinc:{ escopo:'meus', proj:'', tipo:'', dados:null, chave:'', carregando:false, erro:'', busca:'', seq:0 },
+  // 🧭 Meus projetos (R262, 20f): o cockpit do gerente — escopo, filtros, ordem e as leituras (a tela normaliza o estado em ckpEstado).
+  cockpit:{},
   // 📁 Visão por Projetos: consolidado (todos) + ficha por projeto (direto do Jira).
   projetos:{ sel:'', aba:'geral', consolidado:null, fichas:{}, carregando:false, erro:'', ord:'total', dir:-1, incAberta:{} },
   // 📅 Marcos e Cronograma (R04): projeto, filtro/ordem/escala do Gantt, épico aberto no
@@ -461,6 +463,7 @@ function tkPoda(k){
   try{ poda(estado.metricas&&estado.metricas.abertos,'tickets'); }catch(e){}
   try{ if(typeof _tkbCache!=='undefined') Object.keys(_tkbCache).forEach(c=>poda(_tkbCache[c],'tickets')); }catch(e){}   // 🎫 busca (12b)
   try{ poda(estado.reuvinc&&estado.reuvinc.dados,'tickets'); }catch(e){}   // 🔗 Vincular a tickets (24)
+  try{ const ck=estado.cockpit; if(ck&&ck.an&&ck.an.m) Object.keys(ck.an.m).forEach(c=>poda(ck.an.m[c]&&ck.an.m[c].dados,'abertos')); }catch(e){}   // 🧭 Meus projetos (20f)
 }
 function tkSaiu(k){
   k=tkChave(k); if(!k) return;
@@ -1067,7 +1070,7 @@ const VCHROME={
   visao:{per:1,exp:1}, acoes:{}, resumo:{per:1,fil:1,exp:1}, timesheet:{per:1,fil:1,exp:1},
   ranking:{per:1,fil:1,exp:1}, tickets:{per:1,fil:1,exp:1}, qualidade:{}, receita:{per:1,exp:1}, controladoria:{},
   ams:{exp:1}, apontar:{}, rateio:{}, planejar:{}, ondecrio:{}, meustickets:{}, reclassificar:{},
-  reuvinc:{}, gestao:{}, alertas:{}, admin:{}, parcerias:{}, parctime:{}, config:{}, audit:{}, meudia:{}, analytics:{}, relatorios:{}, metricas:{exp:1}, rentab:{}, meutempo:{}, cronograma:{exp:1}, mencoes:{}, inbox:{}, projetos:{}, agenda:{}, chamadas:{}, minhasemana:{}, prioridades:{}, roadmap:{}, planrel:{}, uso:{}, gp:{}, statusrep:{}, bloqueios:{}, portal:{}, hoje:{}, hojetime:{}, dash:{}, dashfin:{}, dashhoras:{}, dashsaude:{}, dashtime:{}, dashdisc:{} };
+  reuvinc:{}, gestao:{}, alertas:{}, admin:{}, parcerias:{}, parctime:{}, config:{}, audit:{}, meudia:{}, analytics:{}, relatorios:{}, metricas:{exp:1}, rentab:{}, meutempo:{}, cronograma:{exp:1}, mencoes:{}, inbox:{}, projetos:{}, agenda:{}, chamadas:{}, minhasemana:{}, prioridades:{}, roadmap:{}, planrel:{}, uso:{}, gp:{}, statusrep:{}, cockpit:{}, bloqueios:{}, portal:{}, hoje:{}, hojetime:{}, dash:{}, dashfin:{}, dashhoras:{}, dashsaude:{}, dashtime:{}, dashdisc:{} };
 function aplicaChrome(){
   const c=VCHROME[estado.vista]||{per:1,fil:1,exp:1};
   const mostra=(sel,on)=>{ const e=document.querySelector(sel); if(e) e.style.display=on?'':'none'; };
