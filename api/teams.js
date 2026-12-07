@@ -7,12 +7,14 @@
 // Configuração:
 //   TEAMS_WEBHOOK_URL  (obrigatória)  URL do webhook do canal
 //   CRON_SECRET        (opcional)     se definida, exige Authorization: Bearer <segredo>
-//                                     (OBRIGATÓRIA para o ?tipo=semanal, ?tipo=rentab, ?tipo=kpis e ?tipo=agenda-alerta — dados por pessoa / custo e R$)
+//                                     (OBRIGATÓRIA para o ?tipo=semanal, ?tipo=rentab, ?tipo=kpis, ?tipo=roadmap-jira e ?tipo=agenda-alerta — dados por pessoa / custo e R$)
 //   ANTHROPIC_API_KEY  (p/ o resumo)  chave da API do Claude (opcional no relatório semanal)
 //   TEAMS_GESTORES_WEBHOOK_URL        canal dos gestores (cartão do relatório semanal; sem ela, não envia)
 //   TEAMS_DM_WEBHOOK_URL              fluxo de mensagem direta (pendências para cada gerente de projeto)
 //   AGENDA_ALERTA_HORA   (opcional)   ⏰ hora do alerta "reunião sua sem ticket" ao organizador (padrão 18:00)
 //   AGENDA_ALERTA_TEAMS  (opcional)   0 = o alerta fica só no 📥 Inbox do app, sem a mensagem direta no Teams
+//   ROADMAP_AVISO_EMAIL  (opcional)   🔔 R243: e-mail do dono do roadmap que recebe a DM do ?tipo=roadmap-jira (cancelou/reabriu/entregou, freio 409,
+//                                     criação em massa); sem ela o e-mail vem do Jira pelo accountId ROADMAP_JIRA_RESPONSAVEL. Estado: teams_estado.roadmapJiraAviso
 // Parâmetros: ?dry=1 visualiza o cartão sem enviar · ?forcar=1 envia mesmo em fim
 // de semana/feriado · ?tipo=resumo aciona o resumo IA · ?cron=1 (agendador): decide
 // pelos horários configurados no painel (cfg.teamsHora, cfg.teamsResumo e cfg.relSemanal).
@@ -36,6 +38,26 @@
 // discRetro; a resposta do cron traz SÓ contagens (nenhum nome). Manual: ?tipo=disciplina[&dia=AAAA-MM-DD][&dry=1][&confirmar=1][&forcar=1] (exige
 // CRON_SECRET; sem dry grava; não carimba o agendador; com dry=1 devolve a `foto` inteira — é a prévia de quem tem o segredo).
 //
+// 🚧 BLOQUEIOS (2026-11-19, issue #230): no cron a fase `bloqueios` roda 1× por dia útil (1º tique ≥ BQ_ESCALA_HORA, 09:00), depois do ⏰ alerta da agenda:
+// lembra quem destrava no dia do prazo e ESCALA ao gerente do projeto (cfg.projGerentes; sem ele, cfg.gestores) o bloqueio 🔴/🟡 com prazo vencido — uma
+// mensagem agregada por destinatário (Teams DM + push), reescala a cada 3 dias (máx. 3). Cursor teams_estado.ultimaEscalaBloq só com a leitura e o estado
+// gravados; a resposta do cron traz SÓ contagens (nenhuma chave de ticket, nome ou texto). Manual: ?tipo=bloqueios[&dry=1][&confirmar=1] (exige CRON_SECRET;
+// sem dry envia e grava `bloq_estado`; não carimba o agendador; com dry=1 devolve o `detalhe` — chaves e destinatários — para quem tem o segredo).
+//
+// ⏰ LEMBRETES INDIVIDUAIS (R210, 2026-12-06): no cron a fase `lembretes` (depois do teste de dia útil, ANTES do ranking; só entre 06:30 e 14:30 e só se o time
+// ligou em cfg.lembretes) manda por DM do Teams + push "planeje o seu dia" a quem ainda não planejou, na hora de cada pessoa (padrão 09:30, de 07:00 a 12:00;
+// ela pode desligar). A marca do dia (`lbdia_<dia>`) é gravada ANTES do envio — dois tiques não mandam em dobro; falha do Teams tenta uma vez mais. O cartão do
+// ranking do dia seguinte leva só a CONTAGEM ("enviado a N; M planejaram depois"). Formato e regras em api/_lib/lembretes.js; a resposta traz SÓ contagens.
+// Manual: ?tipo=lembretes&qual=plano[&dry=1][&confirmar=1][&agora=HH:MM] (exige CRON_SECRET; sem dry marca e envia; não carimba o agendador).
+// ⏳ R103: a fase `resumoPessoal` (faseResumoPessoal, depois do relatório de sexta) manda o resumo semanal do Meu tempo; manual com &qual=resumo (mesmas regras).
+//
+// 📘 AJUDA (2026-11-22): no cron a fase `ajuda` copia a documentação dos processos do Notion (TI-14-0NN) para o banco do painel (linhas
+// ajuda_indice / ajuda_p_*, formato em api/_lib/ajuda.js) — 1 rodada por dia de SP, no 1º tique com orçamento (o tique noturno ?so=disciplina também a
+// roda, logo depois da foto) e retomável nos tiques seguintes enquanto houver fila. Precisa de NOTION_TOKEN (sem ele: "sem chave", nada é gravado) e
+// NÃO exige CRON_SECRET (não há dado por pessoa). Cursor teams_estado.ultimaSincAjuda só quando a rodada COMPLETA; a resposta traz SÓ contagens.
+// Manual: ?tipo=ajuda[&dry=1][&confirmar=1][&forcar=1][&so=ti-14-007] (exige CRON_SECRET; sem dry grava → confirmar=1; não carimba o agendador;
+// com dry=1 devolve `diag` por página — estado, nº de seções, bytes, tipos ignorados, trechos mascarados — nunca o texto).
+//
 // 🤖 BOT DO TEAMS (2026-09-01): este mesmo endpoint atende o bot de criação de
 // tickets por IA no chat — ver a seção "BOT DO TEAMS" mais abaixo.
 import crypto from 'node:crypto';
@@ -44,12 +66,20 @@ import { coletaAtividade } from './_lib/atividade.js';
 import { chamaClaude } from './_lib/ia.js';
 import { magicoCore } from './criar.js';
 import { avisaTeamsDM } from './apontar.js';
+import { botHoras } from './_lib/botHoras.js';
+import { botRelato } from './_lib/botRelato.js';
+import { botLinkChave, botLinkAssina, botLinkVerifica, botLinkUrl, botLinkChaveHash } from './_lib/botLink.js';
+import { conviteRecusaBot } from './apontar.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { montaFotoSemanal, gravaFoto, marcaRealFechado, anotaFoto, leFotos, comparaFotos, segundaDe, diaFotoSemana, dataValida } from './_lib/semanal.js';
 import { rentabFotos, RPFOTO_DIAS_MAX } from './_lib/rentabFoto.js';
 import { alertaFimDoDia } from './_lib/agenda.js';
 import { sincronizaCustos, odooEnv, CUSTOS_ODOO_HORA } from './_lib/custosOdoo.js';
 import { fotosKpi, kpisPendentes, leIdsKpi, KPI_HORA, KPI_MAX_TIQUE } from './_lib/kpi.js';
+import { bqEscalaRoda, BQ_ESCALA_HORA } from './_lib/bloqueios.js';
+import { lembCfg, lembPlanoRoda, lembResumoRoda, lembLeDia, LEMB_ORCAMENTO_MS } from './_lib/lembretes.js';
+import { ajudaSincroniza, fonteDeAjuda } from './_lib/ajuda.js';
+import { rjValidaCorpo, rjSincroniza, rjAvisa } from './_lib/roadmapJira.js';
 import { discPublico, discAlvo, discEhUtil, fotoDisc, leIdsDisc, leDisc, discCompara, discDiaSP, discHoraSP, discPendentesRetro, DISC_RETRO_TIQUE, DISC_NOITE_ATE, DISC_MEDIA_DIAS } from './_lib/disciplina.js';
 
 // O corpo é lido CRU (sem body parser) porque a assinatura HMAC do webhook de
@@ -224,7 +254,7 @@ function discDelta(d, antDia, baixoEhBom, unidade) {
   const bom = (d < 0) === baixoEhBom;
   return `${bom ? '🟢' : '🔴'} ${d > 0 ? '▲' : '▼'} ${Math.abs(d)}${unidade === 'pp' ? ' pp' : ''} contra ${ref}`;
 }
-function blocosDisciplina(dia, fotos) {
+function blocosDisciplina(dia, fotos, lemb) {
   const lista = (Array.isArray(fotos) ? fotos : []).filter((f) => f && f.dia && f.time);
   const foto = lista.find((f) => f.dia === dia) || null;
   if (!foto) {
@@ -269,7 +299,13 @@ function blocosDisciplina(dia, fotos) {
     const md = mediaTxt(c.plan, `${c.plan.media}%`); if (md) pl.push(md);
     const tarde = (Number(t.plan) || 0) - (Number(t.cedo) || 0); if (tarde > 0) pl.push(`${tarde} depois do meio-dia`); }
   const naoPlan = pessoas.filter((p) => !p.plan).map((p) => nomeLimpo(p.nome)).sort((a, b) => a.localeCompare(b, 'pt'));
-  const linhaP = `${pl.join(' · ')}\n\n${naoPlan.length ? `Não planejaram: ${nomesTxt(naoPlan)}` : 'todos planejaram 🎉'}`;
+  let linhaP = `${pl.join(' · ')}\n\n${naoPlan.length ? `Não planejaram: ${nomesTxt(naoPlan)}` : 'todos planejaram 🎉'}`;
+  // 🔔 R210: só a CONTAGEM do lembrete individual (nunca quem foi lembrado). N = pessoas com envio confirmado; M = dessas, quantas planejaram depois.
+  { const marcas = Object.entries((lemb && lemb.plano && typeof lemb.plano === 'object') ? lemb.plano : {}).filter(([, m]) => m && m.ok === true);
+    if (marcas.length) {
+      const depois = marcas.filter(([a]) => ((foto.porPessoa || {})[a] || {}).plan).length;
+      linhaP += `\n\n🔔 Lembrete de planejar: enviado a ${marcas.length} pessoa(s); ${depois} planejaram depois.`;
+    } }
   // 🌙 fecharam
   const fe = [`🌙 **Fecharam o dia: ${t.fech} de ${esp} (${pct(t.fech)}%)**`];
   { const dl = discDelta(c.fech.dAnt, c.fech.antDia, false, c.fech.unidade); if (dl) fe.push(dl);
@@ -356,8 +392,11 @@ async function montaRanking(cfg, extras, removidos, hoje) {
   ];
   // 🧭 Disciplina do dia: lê a foto da meia-noite (nunca recalcula); falha de leitura NUNCA derruba o ranking — vira o aviso de "sem foto".
   let disc;
-  try { disc = blocosDisciplina(dia, await leDisc({ ate: dia, n: DISC_MEDIA_DIAS + 1 }, sbTeams())); }
-  catch (e) { disc = blocosDisciplina(dia, []); }
+  try {
+    // 🔔 R210: as marcas do lembrete de planejar do mesmo dia; leitura que falha vira "sem linha" (nunca derruba o ranking).
+    const [fotosD, lembD] = await Promise.all([leDisc({ ate: dia, n: DISC_MEDIA_DIAS + 1 }, sbTeams()), Promise.resolve().then(() => lembLeDia(sbTeams(), dia)).catch(() => null)]);
+    disc = blocosDisciplina(dia, fotosD, lembD);
+  } catch (e) { disc = blocosDisciplina(dia, []); }
   blocos.push(...disc.blocos);
   const uso = [];
   if (criados != null) uso.push(`Chamados criados: **${criados}**`);
@@ -408,6 +447,61 @@ async function faseDisciplina({ cfg, hoje, agora, estado, semSupabase, segredo, 
     }
   } catch (e) { out.erro = String(e && e.message ? e.message : e).slice(0, 200); }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// ⏰ LEMBRETES INDIVIDUAIS (R210, 2026-12-06) — a fase do ?cron=1 que manda "planeje o seu dia" a quem ainda não planejou (Teams DM + push). Roda DEPOIS do teste
+// de dia útil e ANTES do ranking (é barata e tem hora). Só lê o que for preciso: sai sem tocar em nada se o time não ligou, fora da faixa 06:30–14:30 ou com o
+// orçamento do tique gasto. Nunca lança e nunca muda o resto do tique. Só CONTAGENS na resposta (nenhum nome). Formato e regras em api/_lib/lembretes.js.
+// ---------------------------------------------------------------------------
+const LEMB_FASE_DE = '06:30'; const LEMB_FASE_ATE = '14:30';
+async function faseLembretes({ cfg, hoje, agora, semSupabase, t0, painel }) {
+  try {
+    if (semSupabase) return { plano: { feito: false, motivo: 'Supabase não configurado (as marcas do dia moram nele)' } };
+    if (!lembCfg(cfg).plano.ativo) return { plano: { feito: false, motivo: 'desligado para o time' } };
+    if (agora < LEMB_FASE_DE || agora > LEMB_FASE_ATE) return { plano: { feito: false, motivo: `fora da faixa ${LEMB_FASE_DE}–${LEMB_FASE_ATE}` } };
+    if (Date.now() - t0 > LEMB_ORCAMENTO_MS) return { plano: { feito: false, motivo: 'adiado para o próximo tique (orçamento de tempo)' } };
+    return { plano: await lembPlanoRoda({ cfg, hoje, agora, sb: sbTeams(), dry: false, t0, painel }) };
+  } catch (e) { return { plano: { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) } }; }
+}
+
+// ⏳ RESUMO SEMANAL DO MEU TEMPO (R103, T4): no último dia útil da semana, a partir da hora do time (padrão 16:30), manda por DM + push "Sua semana" (horas × meta,
+// onde foi o tempo, nota de qualidade dos registros). Roda DEPOIS do relatório semanal de sexta; pula com `pesado` ou com o tique já gasto (a leitura do /api/tempo é
+// pesada). O cursor teams_estado.ultimoResumoPessoal = a semana (segunda) só avança quando TODOS foram atendidos (restam 0, sem falha) — senão o tique seguinte retoma.
+// Nunca lança e nunca muda o resto do tique. Só CONTAGENS na resposta.
+export async function faseResumoPessoal({ cfg, hoje, agora, estado, semSupabase, t0, pesado, painel }) {
+  try {
+    if (semSupabase) return { feito: false, motivo: 'Supabase não configurado (as marcas moram nele)' };
+    if (!lembCfg(cfg).resumo.ativo) return { feito: false, motivo: 'desligado para o time' };
+    if (pesado || Date.now() - t0 > LEMB_ORCAMENTO_MS) return { feito: false, motivo: 'adiado para o próximo tique (este já gastou o orçamento)' };
+    const ultimo = String((estado || {}).ultimoResumoPessoal || '');
+    const r = await lembResumoRoda({ cfg, hoje, agora, sb: sbTeams(), dry: false, t0, painel, ultimo });
+    if (r.feito && r.sem && !r.restam && !r.falhas && !r.semCanal) await gravaTeamsEstado({ ultimoResumoPessoal: r.sem }, estado);
+    return r;
+  } catch (e) { return { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) }; }
+}
+
+// ---------------------------------------------------------------------------
+// 📘 AJUDA — a fase do ?cron=1 (diurno e noturno): copia a documentação do Notion para o banco (api/_lib/ajuda.js). 1 rodada por dia de SP;
+// retomável (fila no índice). Só CONTAGENS na resposta. Cursor ultimaSincAjuda só quando a rodada completa e sem falha fatal.
+// ---------------------------------------------------------------------------
+const AJUDA_MIN_MS = 6000;
+async function faseAjuda({ hoje, estado, semSupabase, t0, noturno }) {
+  if (!process.env.NOTION_TOKEN) return { feito: false, motivo: 'sem chave (NOTION_TOKEN)' };
+  if (semSupabase) return { feito: false, motivo: 'Supabase não configurado (a documentação mora nele)' };
+  const ult = String((estado || {}).ultimaSincAjuda || '');
+  if (ult === hoje) return { feito: false, motivo: `em dia (última sincronização: ${ult})` };
+  const gasto = Date.now() - t0;
+  const orcamentoMs = noturno ? 40000 - gasto : Math.min(20000, 45000 - gasto);
+  if (orcamentoMs < AJUDA_MIN_MS) return { feito: false, motivo: 'adiado' };
+  try {
+    const r = await ajudaSincroniza({ sb: sbTeams(), orcamentoMs });
+    if (r.ok && r.completo) await gravaTeamsEstado({ ultimaSincAjuda: hoje }, estado);
+    return {
+      feito: !!r.ok, completo: !!r.completo, verificadas: r.verificadas, atualizadas: r.atualizadas, iguais: r.iguais, falhas: r.falhas, pendentes: r.pendentes, ms: r.ms,
+      ...(r.erro ? { erro: String(r.erro).slice(0, 200) } : {}), ...(r.aviso ? { aviso: r.aviso } : {}),
+    };
+  } catch (e) { return { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) }; }
 }
 
 // ---------------------------------------------------------------------------
@@ -822,6 +916,16 @@ function cartaoAviso(titulo, linhas, link, mencoes) {
 //     HMAC-SHA256; defina o mesmo segredo em TEAMS_BOT_SECRET. A resposta desta
 //     requisição já é a mensagem que aparece no canal.
 //
+// ⏱ HORAS (R116, 2026-12-02): "aponte 2h no COPEL-42 [ontem|segunda|28/11] [: comentário]" cria um convite para a própria pessoa no 📥 Inbox
+// (o bot NUNCA grava worklog nem guarda token) e "quanto eu apontei hoje/ontem/na semana?" responde com as horas dela — api/_lib/botHoras.js.
+//
+// 🔗 LINKS ASSINADOS (R117 + R308, 2026-12-07): o fluxo do Power Automate só publica Action.OpenUrl, então os botões do cartão são links
+// (api/_lib/botLink.js, 30 min) para /bot.html: "✅ Criar" / "✕ Cancelar" na prévia do ticket e "✕ Desistir" no pedido de horas. A página faz
+// POST /api/teams {botlink:{tok,acao}} (rota ANTES do gate do CRON_SECRET: o token assinado é a prova; GET nunca muda nada). A prévia é
+// reivindicada com escrita condicional ao updated_at (botPendReivindica) — o "sim" por mensagem e o botão disputam a MESMA prévia, então um
+// pedido vira UM ticket. O botão "✓ Confirmar agora" do pedido de horas abre o APP (?cvc=<id do convite>): quem lança o worklog é o app, com o
+// token da pessoa — o bot continua sem gravar worklog nem guardar token.
+//
 // Credenciais do Jira: TEAMS_BOT_JIRA_EMAIL / TEAMS_BOT_JIRA_TOKEN (caem para as
 // da Alexa e depois para a conta de serviço). O ticket sai na conta do bot, mas o
 // RELATOR é a pessoa que pediu, casada pelo e-mail do Teams com o Jira.
@@ -841,35 +945,77 @@ function botTextoLimpo(t) {
 }
 const botNorm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 
-// Estado das prévias pendentes (uma por pessoa), na mesma tabela de config do
-// Supabase (id='teams_bot'). Sem Supabase o bot cria direto e avisa disso.
-async function botPendentes() {
+// Estado das prévias pendentes (uma por pessoa), na mesma tabela de config do Supabase (id='teams_bot'), formato:
+//   { [chave da pessoa]: { q, previa, n:<nonce 16 hex>, nome, email }, 'feito:<n>': { q, chave, key?, cancelado? } }
+// Entradas com mais de 30 min saem na próxima gravação. Sem Supabase o bot cria direto e avisa disso.
+const BOT_PREVIA_MS = 30 * 60 * 1000;   // a prévia (e o link dela) vale 30 min
+const botSbCtx = () => {
   const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
   const key = process.env.SUPABASE_ANON_KEY || '';
   if (!base || !key) return null;
+  return { base, h: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' } };
+};
+async function botPendentes() {
+  const c = botSbCtx();
+  if (!c) return null;
   try {
-    const r = await fetch(`${base}/rest/v1/jirainsight_config?id=eq.teams_bot&select=data`,
-      { headers: { apikey: key, Authorization: `Bearer ${key}` } });
+    const r = await fetch(`${c.base}/rest/v1/jirainsight_config?id=eq.teams_bot&select=data`, { headers: c.h });
     if (!r.ok) return {};
     const rows = await r.json();
     return (rows && rows[0] && rows[0].data) || {};
   } catch (e) { return {}; }
 }
-async function gravaBotPendentes(mapa) {
-  const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
-  const key = process.env.SUPABASE_ANON_KEY || '';
-  if (!base || !key) return;
-  // Limpa o que passou de 30 min — prévia velha não deve ser confirmada por engano.
-  const corte = Date.now() - 30 * 60 * 1000;
-  const limpo = {};
-  Object.entries(mapa || {}).forEach(([k, v]) => { if (v && Number(v.q) > corte) limpo[k] = v; });
-  try {
-    await fetch(`${base}/rest/v1/jirainsight_config`, {
-      method: 'POST',
-      headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
-      body: JSON.stringify({ id: 'teams_bot', data: limpo }),
-    });
-  } catch (e) { /* pior caso: a pessoa repete o pedido */ }
+// Lê-altera-grava a linha teams_bot com escrita CONDICIONAL ao updated_at (3 tentativas): dois pedidos ao mesmo tempo nunca se sobrescrevem.
+// `fn(dados)` muda o mapa e devolve true; false/undefined = nada a gravar. → { ok, mudou }
+async function botPendMuta(fn) {
+  const c = botSbCtx();
+  if (!c) return { ok: false, mudou: false };
+  const corte = Date.now() - BOT_PREVIA_MS;
+  for (let tent = 0; tent < 3; tent += 1) {
+    let linha = null;
+    try {
+      const r = await fetch(`${c.base}/rest/v1/jirainsight_config?id=eq.teams_bot&select=data,updated_at`, { headers: c.h });
+      if (!r.ok) return { ok: false, mudou: false };
+      linha = ((await r.json()) || [])[0] || null;
+    } catch (e) { return { ok: false, mudou: false }; }
+    const dados = JSON.parse(JSON.stringify((linha && linha.data) || {}));
+    if (!fn(dados)) return { ok: true, mudou: false };
+    Object.keys(dados).forEach((k) => { if (!(dados[k] && Number(dados[k].q) > corte)) delete dados[k]; });
+    const agora = new Date(Math.max(Date.now(), linha && linha.updated_at ? Date.parse(linha.updated_at) + 1 : 0)).toISOString();
+    try {
+      let r;
+      if (linha) {
+        const filtro = linha.updated_at ? `&updated_at=eq.${encodeURIComponent(linha.updated_at)}` : '&updated_at=is.null';
+        r = await fetch(`${c.base}/rest/v1/jirainsight_config?id=eq.teams_bot${filtro}`, { method: 'PATCH', headers: { ...c.h, Prefer: 'return=representation' }, body: JSON.stringify({ data: dados, updated_at: agora }) });
+      } else {
+        r = await fetch(`${c.base}/rest/v1/jirainsight_config?on_conflict=id`, { method: 'POST', headers: { ...c.h, Prefer: 'return=representation,resolution=ignore-duplicates' }, body: JSON.stringify([{ id: 'teams_bot', data: dados, updated_at: agora }]) });
+      }
+      if (!r.ok) return { ok: false, mudou: false };
+      const lin = await r.json().catch(() => []);
+      if (Array.isArray(lin) && lin.length) return { ok: true, mudou: true };
+    } catch (e) { return { ok: false, mudou: false }; }
+  }
+  return { ok: false, mudou: false };
+}
+// Reivindica a prévia da pessoa: só QUEM ganha a escrita condicional recebe a entrada (e a prévia sai do mapa). `n` vazio = o "sim" por
+// mensagem (vale a que houver); com `n` (botão) a prévia tem de ser a mesma do link. `cancela` marca o `feito:<n>` como cancelado.
+async function botPendReivindica(chave, n, { cancela = false } = {}) {
+  let entrada = null;
+  const r = await botPendMuta((d) => {
+    entrada = null;
+    const e = d[chave];
+    if (!e || !e.previa || !(Number(e.q) > Date.now() - BOT_PREVIA_MS) || (n && e.n !== n)) return false;
+    entrada = e; delete d[chave];
+    if (e.n) d[`feito:${e.n}`] = { q: Date.now(), chave, ...(cancela ? { cancelado: true } : {}) };
+    return true;
+  });
+  return r.ok && r.mudou ? entrada : null;
+}
+
+// Marca o `feito:<n>` como falho (melhor esforço): o link mostra "não consegui criar" em vez de "já está sendo criado".
+async function botMarcaErro(n) {
+  if (!n) return;
+  try { await botPendMuta((d) => { if (!d[`feito:${n}`]) return false; d[`feito:${n}`].erro = true; return true; }); } catch (e) { /* melhor esforço */ }
 }
 
 function botCartao(titulo, linhas, acoes) {
@@ -891,12 +1037,15 @@ function botLinhasPrevia(p) {
     p.epicoKey ? `🎯 Épico: **${p.epicoNome || p.epicoKey}**` : '',
     p.venc ? `📅 Vencimento: **${dBR(p.venc)}**` : '',
     p.respNome ? `👤 Responsável: **${p.respNome}**` : '',
-    p.tempoTexto ? `⏱ Apontar: **${p.tempoTexto}** (no usuário do bot)` : '',
+    p.tempoTexto ? `⏱ Apontar: **${p.tempoTexto}** (no usuário do bot — para sair no seu, peça "aponte … no COPEL-42" (a chave) depois de criar)` : '',
     p.statusNome ? `🔀 Status ao criar: **${p.statusNome}**` : '',
     p.comentario ? `💬 Comentário: "${String(p.comentario).slice(0, 200)}"${(p.mencoes || []).length ? ` — marcando **${p.mencoes.map((m) => m.nome).join(', ')}**` : ''}` : '',
     ...(p.avisos || []).map((a) => `⚠ ${a}`),
   ];
 }
+
+// A prévia em texto puro (a página /bot.html mostra por textContent): sem negrito, itálico nem links em markdown.
+const botSemMarkdown = (t) => String(t || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*/g, '').replace(/(^|\s)_([^_]+)_(?=\s|$|[.,;])/g, '$1$2');
 
 // Casa a pessoa do Teams com o usuário do Jira pelo e-mail (para virar o relator).
 async function botAchaJira(email) {
@@ -907,6 +1056,16 @@ async function botAchaJira(email) {
     const hit = Object.entries(us || {}).find(([, u]) => botNorm(u.email) === alvo);
     return hit ? { accountId: hit[0], nome: hit[1].nome } : null;
   } catch (e) { return null; }
+}
+
+// Cria o ticket da prévia (a MESMA função para o "sim" por mensagem, para o botão ✅ Criar e para o bot sem Supabase). → { out, eu }
+async function botCriaDaPrevia(p, email, base, headers) {
+  const eu = await botAchaJira(email);
+  const out = await magicoCore({ confirmar: 1, projeto: p.projeto, epicoKey: p.epicoKey || '',
+    resumo: p.resumo, descricao: p.descricao || '', venc: p.venc || '', respId: p.respId || '',
+    tempoSeg: p.tempoSeg || 0, statusNome: p.statusNome || '', comentario: p.comentario || '',
+    mencoes: p.mencoes || [], reporterId: (eu && eu.accountId) || '' }, base, headers);
+  return { out, eu };
 }
 
 async function botHandler(res, pedido) {
@@ -929,34 +1088,46 @@ async function botHandler(res, pedido) {
       'Descreva o ticket em português que eu monto e mostro a prévia antes de criar.',
       `_Exemplo:_ ${BOT_EXEMPLO}`,
       'Posso também **atribuir a alguém**, **apontar horas**, **comentar marcando pessoas** e **mudar o status** no mesmo pedido.',
-      'Responda **sim** para confirmar a prévia, ou **não** para cancelar.']));
+      '⏱ **aponte 2h no COPEL-42 ontem** — deixo pronto e o botão **Confirmar agora** do cartão lança com 1 toque (no seu usuário).',
+      '📊 **quanto eu apontei hoje?** — respondo com as suas horas.',
+      '🧾 **hoje fiz …** — separo as atividades e deixo a lista pronta no painel para você conferir e confirmar.',
+      'Na prévia, toque em **Criar** (ou responda **sim**) para confirmar, ou em **Cancelar** (ou **não**).']));
   }
+
+  // ⏱ Horas pelo chat (R116): "aponte 2h no COPEL-42" cria um CONVITE PARA SI MESMO (a pessoa confirma no 📥 Inbox, com o token dela — o bot
+  // nunca grava worklog) e "quanto eu apontei hoje?" só lê. Só com verbo + chave + tempo; sem chave o texto segue para o mágico, como sempre.
+  const rh = await botHoras({ texto, quem, resolveEu: () => botAchaJira(quem.email), headersBot: headers, baseJira: base, painel: APP_URL });
+  if (rh) return json(res, 200, botCartao(rh.titulo, rh.linhas, rh.acoes));
+
+  // 🧾 Relato (R085): "hoje fiz … no projeto …" separa as atividades e deixa a lista pronta no painel (🧾 Preciso criar meus tickets); a pessoa confirma lá,
+  // com o token dela — o bot não cria, não aponta e não guarda token. Só com o gatilho no INÍCIO; "crie…"/"aponte…" seguem os fluxos de sempre.
+  const rr = await botRelato({ texto, quem, resolveEu: () => botAchaJira(quem.email), headersBot: headers, baseJira: base, painel: APP_URL });
+  if (rr) return json(res, 200, botCartao(rr.titulo, rr.linhas, rr.acoes));
 
   const pend = await botPendentes();
   const semEstado = (pend === null);
 
   // ---- cancelar ----
   if (/^(nao|n|cancela|cancelar|deixa|esquece)\b/.test(n)) {
-    if (!semEstado && pend[chave]) { delete pend[chave]; await gravaBotPendentes(pend); }
+    if (!semEstado && pend[chave]) await botPendReivindica(chave, '', { cancela: true });
     return json(res, 200, botCartao('🤖 Cancelado', ['Beleza, não criei nada. É só me chamar de novo quando quiser.']));
   }
 
   // ---- confirmar ----
   if (/^(sim|s|pode|pode criar|confirma|confirmar|isso|ok|manda|cria|criar)\b/.test(n)) {
-    const p = semEstado ? null : (pend[chave] && pend[chave].previa);
+    const reiv = semEstado ? null : await botPendReivindica(chave, '');   // quem ganha a escrita condicional cria; o botão ✅ disputa a MESMA prévia
+    const p = reiv && reiv.previa;
     if (!p) {
       return json(res, 200, botCartao('🤖 Não tenho nada pendente', [
         semEstado ? 'Sem o Supabase configurado eu não consigo guardar a prévia entre mensagens — descreva o ticket e eu crio na hora.'
-          : 'Não achei uma prévia sua para confirmar (elas valem por 30 minutos).',
+          : 'Não achei uma prévia sua para confirmar (elas valem por 30 minutos, ou já foi criada/cancelada).',
         `_Exemplo:_ ${BOT_EXEMPLO}`]));
     }
-    const eu = await botAchaJira(quem.email);
-    const out = await magicoCore({ confirmar: 1, projeto: p.projeto, epicoKey: p.epicoKey || '',
-      resumo: p.resumo, descricao: p.descricao || '', venc: p.venc || '', respId: p.respId || '',
-      tempoSeg: p.tempoSeg || 0, statusNome: p.statusNome || '', comentario: p.comentario || '',
-      mencoes: p.mencoes || [], reporterId: (eu && eu.accountId) || '' }, base, headers);
-    delete pend[chave]; await gravaBotPendentes(pend);
+    let out; let eu;
+    try { ({ out, eu } = await botCriaDaPrevia(p, quem.email, base, headers)); } catch (e) { out = { ok: false, erro: String((e && e.message) || e) }; }
+    if (reiv.n && out.ok && out.key) await botPendMuta((d) => { if (!d[`feito:${reiv.n}`]) return false; d[`feito:${reiv.n}`].key = out.key; return true; });
     if (!out.ok || !out.key) {
+      if (reiv.n) await botMarcaErro(reiv.n);
       return json(res, 200, botCartao('🤖 Não consegui criar', [String(out.erro || 'erro no Jira').slice(0, 400)]));
     }
     const feitas = (out.acoes || []).filter((a) => a.ok).map((a) => `✓ ${a.detalhe}`);
@@ -979,23 +1150,102 @@ async function botHandler(res, pedido) {
   const p = out.previa;
   if (semEstado) {
     // Sem Supabase não dá para guardar a prévia entre mensagens: cria na hora e avisa.
-    const eu = await botAchaJira(quem.email);
-    const fim = await magicoCore({ confirmar: 1, projeto: p.projeto, epicoKey: p.epicoKey || '',
-      resumo: p.resumo, descricao: p.descricao || '', venc: p.venc || '', respId: p.respId || '',
-      tempoSeg: p.tempoSeg || 0, statusNome: p.statusNome || '', comentario: p.comentario || '',
-      mencoes: p.mencoes || [], reporterId: (eu && eu.accountId) || '' }, base, headers);
+    const { out: fim } = await botCriaDaPrevia(p, quem.email, base, headers);
     if (!fim.ok || !fim.key) return json(res, 200, botCartao('🤖 Não consegui criar', [String(fim.erro || 'erro no Jira').slice(0, 400)]));
     return json(res, 200, botCartao(`🎫 Criado ${fim.key}`, [
       `${botLink(fim.key)} — **${p.resumo}**`,
       ...(fim.acoes || []).filter((a) => a.ok).map((a) => `✓ ${a.detalhe}`),
       '_(criei direto porque o bot está sem o Supabase para guardar a prévia)_']));
   }
-  pend[chave] = { q: Date.now(), previa: p };
-  await gravaBotPendentes(pend);
+  const nonce = crypto.randomBytes(8).toString('hex');
+  const guardou = await botPendMuta((d) => { d[chave] = { q: Date.now(), previa: p, n: nonce, nome: String(quem.nome || '').slice(0, 80), email: String(quem.email || '').slice(0, 120) }; return true; });
+  if (!guardou.ok) {   // sem a prévia guardada nem o "sim" nem os botões funcionariam
+    return json(res, 200, botCartao('🎫 Confira antes de eu criar', [...botLinhasPrevia(p), '', '⚠ Não consegui guardar a prévia — repita o pedido em instantes.']));
+  }
+  const chaveLink = botLinkChave();
+  const kh = botLinkChaveHash(chave);
+  const acoes = chaveLink ? [
+    { type: 'Action.OpenUrl', title: '✅ Criar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: kh, n: nonce, ac: 'confirmar' }), 'confirmar') },
+    { type: 'Action.OpenUrl', title: '✕ Cancelar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: kh, n: nonce, ac: 'cancelar' }), 'cancelar') },
+  ] : [];
   return json(res, 200, botCartao('🎫 Confira antes de eu criar', [
     ...botLinhasPrevia(p),
     '',
-    'Responda **sim** para eu criar, ou **não** para cancelar. A prévia vale por 30 minutos.']));
+    chaveLink
+      ? 'Toque em **Criar** (ou responda **sim**) para eu criar, ou em **Cancelar** (ou **não**). A prévia vale por 30 minutos.'
+      : 'Responda **sim** para eu criar, ou **não** para cancelar. A prévia vale por 30 minutos.'], acoes));
+}
+
+// 🔗 POST /api/teams {botlink:{tok, acao:'ver'|'confirmar'|'cancelar'}} — a página /bot.html (R117). Sempre 200 e no-store; o token assinado é a
+// prova (vale 30 min, uso único porque a prévia é reivindicada com escrita condicional). Só POST muda algo: abrir o link (GET) não faz nada.
+// → { ok, tipo:'pv'|'cv', estado:'pendente'|'feito'|'cancelado'|'expirado'|'invalido'|'desligado'|'erro', titulo, linhas:[texto], key?, url?, de?, erro? }
+async function botLinkRota(res, b) {
+  res.setHeader('Cache-Control', 'no-store');
+  const resp = (o) => json(res, 200, { ok: true, linhas: [], ...o });
+  if (!botLinkChave()) return resp({ ok: false, estado: 'desligado', titulo: 'Links desligados', linhas: ['Este bot está sem segredo para assinar links. Use o painel.'] });
+  const pedida = b && ['ver', 'confirmar', 'cancelar'].includes(b.acao) ? b.acao : 'ver';
+  const v = botLinkVerifica(b && b.tok);
+  if (!v) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido ou vencido', linhas: ['Este link não vale mais (eles duram 30 minutos). Peça de novo ao bot.'] });
+  // A ação vale a do TOKEN (assinada): o fragmento `a=` e o corpo do POST não escolhem nada. Pedido de ação diferente da do token = só ver.
+  const ac = v.t === 'cv' ? 'cancelar' : (v.ac === 'confirmar' || v.ac === 'cancelar' ? v.ac : '');
+  const acao = pedida !== 'ver' && pedida === ac ? pedida : 'ver';
+
+  // ---- pedido de horas do bot: só dá para desistir (confirmar é no app, com o token da pessoa) ----
+  if (v.t === 'cv') {
+    const r = await conviteRecusaBot(v.id, v.a, { ver: acao !== 'cancelar' });
+    const url = `${APP_URL}/?v=inbox&cvc=${encodeURIComponent(String(v.id || ''))}`;
+    if (!r.ok) return resp({ ok: false, tipo: 'cv', estado: 'pendente', titulo: 'Não consegui agora', linhas: ['O banco não respondeu. Tente de novo em instantes.'], url });
+    const min = Math.round((Number(r.segundos) || 0) / 60);
+    const tempo = min >= 60 ? `${Math.floor(min / 60)}h${min % 60 ? String(min % 60).padStart(2, '0') : ''}` : `${min}m`;
+    const sobre = r.issue ? `${tempo} em ${r.issue}${r.inicio ? ` (${String(r.inicio).split('-').reverse().join('/')})` : ''}` : '';
+    if (r.estado === 'pendente') return resp({ tipo: 'cv', estado: 'pendente', ac, titulo: `Pedido de horas — ${sobre}`, linhas: ['Você pediu este apontamento pelo Teams e ele ainda não foi lançado.'], url });
+    if (r.estado === 'cancelado') return resp({ tipo: 'cv', estado: 'cancelado', titulo: 'Pedido cancelado', linhas: [`${sobre ? `${sobre} — ` : ''}nada foi lançado.`] });
+    if (r.estado === 'feito') return resp({ tipo: 'cv', estado: 'feito', titulo: 'Já foi lançado', linhas: [`${sobre ? `${sobre} — ` : ''}esse pedido já foi confirmado no painel.`] });
+    return resp({ tipo: 'cv', estado: 'expirado', titulo: 'Pedido não encontrado', linhas: ['Esse pedido não existe mais (ou não é seu).'] });
+  }
+
+  // ---- prévia de ticket ----
+  const kh = String(v.k || ''); const n = String(v.n || '');
+  if (v.t === 'pv' && (!kh || !n)) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido', linhas: [] });
+  // O token leva só um hash da chave da pessoa (a chave é o e-mail e a URL é legível); acha a entrada comparando os hashes.
+  let k = '';
+  const achaK = (d) => Object.keys(d || {}).find((x) => !x.startsWith('feito:') && botLinkChaveHash(x) === kh) || '';
+  const estadoDe = async () => {
+    const d = await botPendentes();
+    if (d === null) return { estado: 'desligado', titulo: 'Bot sem banco', linhas: ['Sem o Supabase eu não guardo prévias — peça o ticket de novo.'] };
+    k = achaK(d);
+    const e = k ? d[k] : null;
+    if (e && e.previa && e.n === n && Number(e.q) > Date.now() - BOT_PREVIA_MS) {
+      return { estado: 'pendente', ac, titulo: 'Confira antes de eu criar', linhas: botLinhasPrevia(e.previa).filter(Boolean).map(botSemMarkdown), de: String(e.nome || '') };
+    }
+    const f = d[`feito:${n}`];
+    if (f && f.erro) return { estado: 'erro', titulo: 'Não consegui criar', linhas: ['Não consegui criar — peça de novo ao bot.'] };
+    if (f && f.cancelado) return { estado: 'cancelado', titulo: 'Pedido cancelado', linhas: ['Não criei nada.'] };
+    if (f && f.key) return { estado: 'feito', titulo: `Criado ${f.key}`, linhas: ['Esse ticket já foi criado.'], key: f.key, url: `${jiraBase()}/browse/${encodeURIComponent(f.key)}` };
+    if (f) return { estado: 'feito', titulo: 'Já está sendo criado', linhas: ['Este pedido já foi confirmado — o ticket sai em instantes.'] };
+    return { estado: 'expirado', titulo: 'Prévia expirada', linhas: ['Esta prévia já não existe (vale 30 minutos, ou já foi criada/cancelada). Peça de novo ao bot.'] };
+  };
+  if (v.t !== 'pv') return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido', linhas: [] });
+  if (acao === 'ver') return resp({ tipo: 'pv', ...(await estadoDe()) });
+  if (acao === 'cancelar') {
+    k = achaK(await botPendentes());
+    const e = k ? await botPendReivindica(k, n, { cancela: true }) : null;
+    return e ? resp({ tipo: 'pv', estado: 'cancelado', titulo: 'Pedido cancelado', linhas: ['Não criei nada.'] }) : resp({ tipo: 'pv', ...(await estadoDe()) });
+  }
+  const { email, token } = botCredenciais();
+  if (!email || !token) return resp({ ok: false, tipo: 'pv', estado: 'pendente', titulo: 'Bot sem credenciais', linhas: ['O bot está sem as credenciais do Jira — use o painel.'] });
+  if (acao !== 'confirmar') return resp({ tipo: 'pv', ...(await estadoDe()) });   // ação pedida ≠ ação do token: só mostra
+  k = achaK(await botPendentes());
+  const e = k ? await botPendReivindica(k, n) : null;
+  if (!e) return resp({ tipo: 'pv', ...(await estadoDe()) });
+  const headers = { Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'), Accept: 'application/json', 'Content-Type': 'application/json' };
+  let out; let eu;
+  try { ({ out, eu } = await botCriaDaPrevia(e.previa, e.email, jiraBase(), headers)); } catch (err) { out = { ok: false, erro: String((err && err.message) || err) }; }
+  if (!out.ok || !out.key) await botMarcaErro(n);
+  if (!out.ok || !out.key) return resp({ ok: false, tipo: 'pv', estado: 'erro', titulo: 'Não consegui criar', linhas: [String(out.erro || 'erro no Jira').slice(0, 300), 'Peça o ticket de novo ao bot.'] });
+  await botPendMuta((d) => { if (!d[`feito:${n}`]) return false; d[`feito:${n}`].key = out.key; return true; });
+  return resp({ tipo: 'pv', estado: 'feito', titulo: `Criado ${out.key}`, linhas: [botSemMarkdown(`**${e.previa.resumo}**`), eu ? `Relator: ${eu.nome}` : ''].filter(Boolean),
+    key: out.key, url: `${jiraBase()}/browse/${encodeURIComponent(out.key)}` });
 }
 
 // Confere a assinatura HMAC do webhook de saída do Teams sobre o corpo cru.
@@ -1031,9 +1281,16 @@ function lerCorpo(req) {
   });
 }
 
+// Comparação do Bearer em tempo constante (hash dos dois lados: tamanhos diferentes não vazam por tempo nem derrubam o timingSafeEqual).
+const sha = (t) => crypto.createHash('sha256').update(String(t)).digest();
+export const bearerOk = (auth, segredo) => !!segredo && crypto.timingSafeEqual(sha(auth), sha(`Bearer ${segredo}`));
+// ?tipo= conhecidos: um tipo explícito e desconhecido é 400 (nunca cai no ranking/cron por engano).
+const TIPOS_CONHECIDOS = new Set(['aviso', 'semanal', 'rentab', 'kpis', 'disciplina', 'bloqueios', 'ajuda', 'custos-odoo', 'roadmap-jira', 'agenda-alerta', 'prioridades', 'resumo', 'lembretes']);
+
 export default async function handler(req, res) {
   try {
     const q = req.query || {};
+    const t0 = Date.now();
     const dry = q.dry === '1' || q.dry === 'true';   // "dry=true" também é prévia (antes gravava/enviava)
     const { raw, body: corpo } = await lerCorpo(req);
     const auth = (req.headers && (req.headers.authorization || req.headers.Authorization)) || '';
@@ -1042,6 +1299,8 @@ export default async function handler(req, res) {
     // ---- 🤖 BOT DO TEAMS (autenticação própria, antes do gate do CRON_SECRET) ----
     // Aceita { bot:{texto,usuario} } (fluxo do Teams, com Bearer) e a atividade
     // crua do webhook de saída ({type:'message',text,from}, com HMAC).
+    // 🔗 /bot.html (botões do cartão): token assinado, nada a ver com o CRON_SECRET — só POST traz corpo, então o GET nunca confirma.
+    if (corpo && corpo.botlink && typeof corpo.botlink === 'object') return await botLinkRota(res, corpo.botlink);
     const segBot = process.env.TEAMS_BOT_SECRET || '';
     const ehAtividadeTeams = corpo && corpo.type === 'message' && typeof corpo.text === 'string';
     if (corpo && corpo.bot) {
@@ -1060,12 +1319,13 @@ export default async function handler(req, res) {
     }
     // Teste sem o Teams: /api/teams?bot=1&texto=... (exige o Bearer normal abaixo).
     if (q.bot === '1') {
-      if (segredo && auth !== `Bearer ${segredo}`) return json(res, 401, { erro: 'Não autorizado.' });
+      if (segredo && !bearerOk(auth, segredo)) return json(res, 401, { erro: 'Não autorizado.' });
       return await botHandler(res, { texto: String(q.texto || ''),
         usuario: { nome: String(q.nome || 'Teste'), email: String(q.email || '') } });
     }
 
-    if (segredo && auth !== `Bearer ${segredo}`) return json(res, 401, { erro: 'Não autorizado.' });
+    if (segredo && !bearerOk(auth, segredo)) return json(res, 401, { erro: 'Não autorizado.' });
+    if (q.tipo !== undefined && q.tipo !== '' && !TIPOS_CONHECIDOS.has(String(q.tipo))) return json(res, 400, { erro: `tipo desconhecido: ${String(q.tipo).slice(0, 40)}.` });
     const webhook = process.env.TEAMS_WEBHOOK_URL || '';
 
     // ---- 📣 Aviso de melhorias (POST {aviso:{titulo,linhas[,link]}} ou GET ?tipo=aviso&dry=1) ----
@@ -1182,6 +1442,48 @@ export default async function handler(req, res) {
       return json(res, rD.ok ? 200 : 502, { dry, ...contaD, ...(dry && fotoD ? { foto: fotoD } : {}) });
     }
 
+    // ---- 🚧 Bloqueios, chamada manual: ?tipo=bloqueios[&dry=1][&confirmar=1] ----
+    // A mesma rodada da fase `bloqueios` do cron, na hora. Tem chaves de ticket e nomes: EXIGE o CRON_SECRET (503 sem a env). Sem dry=1 ENVIA os avisos e
+    // grava `bloq_estado` → exige &confirmar=1. NÃO carimba o agendador.
+    if (String(q.tipo || '') === 'bloqueios') {
+      if (!segredo) return json(res, 503, { erro: 'CRON_SECRET não configurado — a rodada de bloqueios tem chaves de ticket e nomes e só roda com o segredo do cron (defina a env na Vercel).' });
+      if (!dry && q.confirmar !== '1') return json(res, 400, { erro: 'Sem dry=1 esta chamada ENVIA os avisos de bloqueio e grava bloq_estado — repita com &confirmar=1, ou use &dry=1 para a prévia.' });
+      const rB = await bqEscalaRoda({ cfg: await configCompartilhada(), hoje: spDate(new Date()), dry, painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+      return json(res, rB.ok ? 200 : 502, { dry, ...rB });
+    }
+
+    // ---- ⏰ Lembretes individuais, chamada manual: ?tipo=lembretes&qual=plano|resumo[&dry=1][&confirmar=1][&agora=HH:MM] ----
+    // A mesma rodada da fase `lembretes` do cron, na hora. Tem nomes e e-mails por pessoa: EXIGE o CRON_SECRET (503 sem a env). Sem dry=1 MARCA e ENVIA as
+    // mensagens → exige &confirmar=1. `agora=HH:MM` (opcional) só troca o relógio da janela do lembrete (prévia fora de hora); o resto das regras vale.
+    // NÃO carimba o agendador. A resposta traz só contagens (com dry=1, a mensagem de exemplo sem nome).
+    if (String(q.tipo || '') === 'lembretes') {
+      if (!segredo) return json(res, 503, { erro: 'CRON_SECRET não configurado — os lembretes têm nomes e e-mails por pessoa e só rodam com o segredo do cron (defina a env na Vercel).' });
+      const qualL = String(q.qual || 'plano');
+      if (qualL !== 'plano' && qualL !== 'resumo') return json(res, 400, { erro: 'qual inválido — use plano ou resumo.' });
+      if (!dry && q.confirmar !== '1') return json(res, 400, { erro: 'Sem dry=1 esta chamada MARCA e ENVIA os lembretes (Teams + push) — repita com &confirmar=1, ou use &dry=1 para a prévia.' });
+      const agoraQ = String(q.agora || '').trim();
+      if (agoraQ && !/^([01]\d|2[0-3]):[0-5]\d$/.test(agoraQ)) return json(res, 400, { erro: 'agora inválido — use HH:MM.' });
+      const agoraL = agoraQ || new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
+      const roda = qualL === 'resumo' ? lembResumoRoda : lembPlanoRoda;
+      const rL = await roda({ cfg: await configCompartilhada(), hoje: spDate(new Date()), agora: agoraL, sb: sbTeams(), dry, t0: Date.now(), painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+      return json(res, rL.erro ? 502 : 200, { dry, qual: qualL, ...rL });
+    }
+
+    // ---- 📘 Ajuda (documentação do Notion), chamada manual: ?tipo=ajuda[&dry=1][&confirmar=1][&forcar=1][&so=ti-14-007] ----
+    // A mesma rodada da fase `ajuda` do cron, na hora, com orçamento de 50 s. EXIGE o CRON_SECRET (503 sem a env). Sem dry=1 GRAVA ajuda_indice/ajuda_p_* →
+    // exige &confirmar=1. NÃO carimba o agendador. `forcar=1` reprocessa tudo; `so=` processa uma página só. Com dry=1 devolve `diag` (por página: estado,
+    // seções, bytes, tipos ignorados, trechos mascarados) — é a prova contra a API real do Notion; a resposta nunca traz o texto das páginas.
+    if (String(q.tipo || '') === 'ajuda') {
+      if (!segredo) return json(res, 503, { erro: 'CRON_SECRET não configurado — a sincronização da ajuda só roda manualmente com o segredo do cron (defina a env na Vercel).' });
+      if (!dry && q.confirmar !== '1') return json(res, 400, { erro: 'Sem dry=1 esta chamada GRAVA a documentação (ajuda_indice/ajuda_p_*) — repita com &confirmar=1, ou use &dry=1 para a prévia.' });
+      const soA = String(q.so || '').trim().toLowerCase();
+      if (soA && !fonteDeAjuda(soA)) return json(res, 400, { erro: 'so inválido — use o arq de uma fonte (ex.: ti-14-007).' });
+      const sbA = sbTeams();
+      if (!sbA) return json(res, 200, { ok: false, erro: 'Supabase não configurado (a documentação mora nele).' });
+      const rA = await ajudaSincroniza({ sb: sbA, orcamentoMs: 50000, forcar: q.forcar === '1', dry, so: soA });
+      return json(res, rA.ok || rA.semChave ? 200 : 502, { dry, ...rA });
+    }
+
     // ---- 💵 Custo/h do Odoo, chamada manual: ?tipo=custos-odoo[&dry=1][&confirmar=1] ----
     // A mesma sincronização do cron (fase `custos`) e do botão ↻ da Controladoria, na hora. Tem o custo/h por pessoa: EXIGE o
     // CRON_SECRET (503 sem a env). Sem dry=1 GRAVA cfg.custosPessoa/cfg.custosOdoo → exige &confirmar=1. NÃO carimba o agendador.
@@ -1193,6 +1495,29 @@ export default async function handler(req, res) {
       const rC = await sincronizaCustos({ sb: sbC, pessoas: await jiraUsuariosAtivos(), agora: new Date().toISOString(), dry });
       const { data: _cfgGravada, ...semData } = rC; void _cfgGravada;   // a config inteira não precisa voltar na resposta manual
       return json(res, rC.ok || rC.configurado === false ? 200 : 502, { dry, ...semData });
+    }
+
+    // ---- 🗺️→🎫 ROADMAP do app → Jira (JI), manutenção: POST ?tipo=roadmap-jira[&dry=1][&confirmar=1][&forcar=1] com { itens:[{id,s,t,d}] } ----
+    // Chamada pela CI (job `jira` do roadmap-notion.yml); NÃO entra no ?cron=1. Regras e formato em api/_lib/roadmapJira.js. Escreve no Jira com a conta de
+    // serviço: EXIGE o CRON_SECRET (503 sem a env), POST e — sem dry=1 — &confirmar=1. `forcar=1` libera o freio de saídas em massa (payload suspeito).
+    // A resposta traz só contagens e ids R### — nunca título nem descrição.
+    if (String(q.tipo || '') === 'roadmap-jira') {
+      if (!segredo) return json(res, 503, { erro: 'CRON_SECRET não configurado — a sincronização escreve no Jira e só roda com o segredo do cron (defina a env na Vercel).' });
+      if (req.method !== 'POST') return json(res, 405, { erro: 'Use POST com { itens: [{ id, s, t, d }] }.' });
+      const vRJ = rjValidaCorpo(corpo);
+      if (vRJ.erro) return json(res, 400, { erro: vRJ.erro });
+      if (!dry && q.confirmar !== '1') return json(res, 400, { erro: 'Sem dry=1 esta chamada ESCREVE no Jira (histórias do roadmap) — repita com &confirmar=1, ou use &dry=1 para a prévia.' });
+      let rRJ;
+      try { rRJ = await rjSincroniza(vRJ.itens, { saidas: vRJ.saidas, criadas: vRJ.criadas, dry, forcar: q.forcar === '1', t0 }); }
+      catch (e) { console.error('roadmap-jira: falha na sincronização:', e && e.message ? e.message : e); return json(res, 502, { ok: false, erro: 'Falha ao falar com o Jira — veja o log da função.' }); }
+      const { ok: okRJ, ...restoRJ } = rRJ;
+      // 🔔 R243: aviso no Teams (DM ao dono do roadmap) do que foi cancelado/reaberto/entregue, do freio e da criação em massa. Nunca lança e nunca muda o status.
+      const aviso = await rjAvisa(rRJ, { dry, t0, hoje: spDate(new Date()), base: jiraBase(), ler: teamsEstado, gravar: gravaTeamsEstado, enviar: avisaTeamsDM,
+        email: String(process.env.ROADMAP_AVISO_EMAIL || '').trim().toLowerCase() });
+      if (rRJ.bloqueado) return json(res, 409, { ok: false, erro: rRJ.bloqueado === 'saidas'
+        ? 'Saídas em massa do roadmap (entregue/cancelar) acima do limite — confira o payload; use &forcar=1 se for de propósito.'
+        : 'Edições em massa (descrição/resumo) acima do limite — confira o payload; use &forcar=1 se for de propósito.', ...restoRJ, aviso });
+      return json(res, okRJ ? 200 : 502, { ok: okRJ, ...restoRJ, aviso });
     }
 
     // O tique noturno da disciplina (?cron=1&so=disciplina) não envia nada ao Teams: não depende do webhook.
@@ -1224,10 +1549,15 @@ export default async function handler(req, res) {
       // 🧭 Disciplina do time (2026-11-16): ANTES do ranking (o cartão das 08:00 já acha a foto) e ANTES do teste de dia útil (o sábado/feriado
       // fotografa o último dia útil que terminou). No tique noturno (?so=disciplina) é só isto.
       out.disciplina = await faseDisciplina({ cfg, hoje, agora, estado, semSupabase, segredo, noturno: soDisciplina, t0 });
-      if (soDisciplina) return json(res, 200, { disciplina: out.disciplina });
+      // 📘 Ajuda (2026-11-22): logo depois da foto, no tique noturno e no diurno (feriado e fim de semana também sincronizam).
+      out.ajuda = await faseAjuda({ hoje, estado, semSupabase, t0, noturno: soDisciplina });
+      if (soDisciplina) return json(res, 200, { disciplina: out.disciplina, ajuda: out.ajuda });
       if (!ehUtilBR(hoje, extras, removidos)) {
-        return json(res, 200, { enviado: false, motivo: `Hoje (${hoje}) não é dia útil.`, disciplina: out.disciplina });
+        return json(res, 200, { enviado: false, motivo: `Hoje (${hoje}) não é dia útil.`, disciplina: out.disciplina, ajuda: out.ajuda });
       }
+
+      // ⏰ Lembretes individuais (R210): depois do teste de dia útil, antes do ranking.
+      out.lembretes = await faseLembretes({ cfg, hoje, agora, semSupabase, t0, painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
 
       const gr = gateHorario(horaRank, agora, hoje, ult('ultimoEnvio'));
       if (gr.pronto) {
@@ -1325,6 +1655,8 @@ export default async function handler(req, res) {
           } else out.semanal = { enviado: false, motivo: `já enviado nesta semana (${segSem})` };
         } catch (e) { out.semanal = { enviado: false, erro: String(e && e.message ? e.message : e) }; }
       }
+      // ⏳ Resumo semanal do Meu tempo (R103): depois do relatório de sexta, antes do que for mais pesado.
+      out.resumoPessoal = await faseResumoPessoal({ cfg, hoje, agora, estado, semSupabase, t0, pesado, painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
       // ⏰ Reunião sem ticket — alerta ao ORGANIZADOR no fim do dia (2026-10-27): uma vez por dia útil, a partir de
       // AGENDA_ALERTA_HORA. A janela vai do fim da varredura anterior (teams_estado.agendaAlertaAte, até 3 dias
       // atrás) até agora — a reunião das 18h30 de ontem entra na varredura de hoje. Só contagens na resposta do cron
@@ -1351,6 +1683,23 @@ export default async function handler(req, res) {
             const { detalhe, ...conta } = r;
             out.agendaAlerta = { enviado: completo, desde, ate, ...conta };
           } catch (e) { out.agendaAlerta = { enviado: false, erro: String(e && e.message ? e.message : e).slice(0, 200) }; }
+        }
+      }
+      // 🚧 Bloqueios (2026-11-19): 1× por dia útil, no 1º tique ≥ BQ_ESCALA_HORA — lembretes do prazo e escalonamento ao gerente. Só CONTAGENS na resposta.
+      // O cursor só avança quando a leitura do Jira e a gravação do estado deram certo (falha → o próximo tique refaz; o estado evita mensagem repetida).
+      const gastoBq = Date.now() - t0;
+      if (semSupabase) out.bloqueios = { feito: false, motivo: 'Supabase não configurado (o estado do escalonamento mora nele)' };
+      else if (pesado || gastoBq > 30000) out.bloqueios = { feito: false, motivo: `adiado para o próximo tique (este já rodou ${pesado ? 'o resumo IA' : `${Math.round(gastoBq / 1000)} s`})` };
+      else {
+        const gb = gateHorario(BQ_ESCALA_HORA, agora, hoje, ult('ultimaEscalaBloq'));
+        if (!gb.pronto) out.bloqueios = { feito: false, motivo: gb.motivo, hora: BQ_ESCALA_HORA };
+        else {
+          try {
+            const rb = await bqEscalaRoda({ cfg, hoje, dry: false, painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+            if (rb.ok) await gravaTeamsEstado({ ultimaEscalaBloq: hoje }, estado);
+            out.bloqueios = { feito: !!rb.ok, abertos: rb.abertos, vencidos: rb.vencidos, lembrados: rb.lembrados, escalados: rb.escalados, destinatarios: rb.destinatarios, falhas: rb.falhas,
+              ...(rb.semCanal ? { semCanal: true } : {}), ...(rb.ok ? {} : { erro: String(rb.erro || '').slice(0, 200) }) };
+          } catch (e) { out.bloqueios = { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) }; }
         }
       }
       // 📸 Fotos da Rentabilidade (2026-11-02): no 1º tique ≥ RENTAB_FOTO_HORA de cada dia útil, fotografa os dias que faltam até ONTEM (a partir do dia

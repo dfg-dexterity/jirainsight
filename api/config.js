@@ -37,6 +37,18 @@
 //                                           tabela (nunca na config compartilhada). Leitura pública (sem R$ nem dado pessoal);
 //                                           gravação com identidade (planAuth) e trava otimista pelo updated_at.
 //
+// GET  /api/config?srs=1                 -> 🧭 MEUS PROJETOS (R262, 2026-12-07): as situações de TODOS os projetos numa leitura só (uma consulta `id=like.sr_*`).
+//                                           { ok, em, n, truncado, itens:{ KEY:{saude, resumo (≤ 280), atualizadoEm, por (nome), proximos (nº), riscos (boolean), rev} } }.
+//                                           Identidade obrigatória (planAuth); sem `hist`, sem accountId; sempre no-store; banco fora = 502.
+//
+// GET  /api/config?parc=real&contrato=<id>&de=AAAA-MM-DD&ate=AAAA-MM-DD -> 🤝 REALIZADO DO TIMESHEET DO PARCEIRO (2026-11-29): as células dia × profissional × projeto
+//                                           do contrato (linhas `pcr_<contrato>_<AAAA-MM>`, formato em api/_lib/parcerias.js; nunca na config). Até 124 dias.
+//                                           { ok, cel:{ "<frente>|<pid>|<dia>":{h,o,por,em,obs?} }, rev:{ "AAAA-MM": updated_at } }. Nenhum R$. Sempre no-store.
+// POST /api/config?parc=1 {acao:'lancar', contrato, cels:[{f,p,d,h|null,o,obs?}]} (≤ 400) -> grava as válidas, devolve { ok, cel (null = apagada), recusadas:[{f,p,d,motivo,codigo}], avisos, rev };
+//                                           403 quando TODAS as células foram negadas por permissão (sem permissão / ciclo apurado); 409 se 3 tentativas conflitaram.
+//                                           {acao:'meus', de, ate} -> { ok, cel:{ "<contrato>|<frente>|<pid>|<dia>":… }, contratos } só do próprio accountId.
+//                                           Identidade (token do Jira OU sessão do Hub, sem exigeToken: nada vai ao Jira) — 401 sem; cfg ilegível → 502.
+//
 // GET  /api/config?semanal=1[&semana=AAAA-MM-DD][&n=8] -> 📊 fotos do relatório semanal
 //                                           (as n mais recentes até a semana), recortadas
 //                                           pelo PAPEL da pessoa — identidade conferida no
@@ -72,18 +84,34 @@
 //                                           RECORTE POR PAPEL no servidor: gestor/negócio/diretoria/admin veem a lista por pessoa; os demais recebem os
 //                                           totais do time e só a PRÓPRIA linha. Identidade (planAuth) — 401 sem; config ilegível → 502; só GET; nunca cacheado.
 //
+// GET  /api/config?ajuda=indice|proc&p=ti-14-007|busca -> 📘 AJUDA COM A DOCUMENTAÇÃO DO NOTION (2026-11-22): a cópia dos processos TI-14-0NN que o cron do
+//                                           api/teams.js grava em `ajuda_indice` / `ajuda_p_<arq>` (formato em api/_lib/ajuda.js; nunca na config). Identidade
+//                                           (planAuth) — 401 sem; Supabase fora → 502; sempre `no-store`. indice → { ok, estado:'ok'|'vazio'|'sem-chave', em,
+//                                           okEm, raiz, procs, soLink, podeSinc, semChave?, diag? (só gestor/admin) } · proc → a linha sem `busca` (404 se não
+//                                           existe, 400 se `p` inválido) · busca → { ok, itens:[{p,pt,s,st,x}] }.
+// POST /api/config?ajuda=1 {acao:'sincronizar', forcar?} -> o ↻ "Atualizar a documentação agora": gestor/admin (papeisDe), 1 chamada a cada 30 s por
+//                                           instância, orçamento de 45 s; devolve as contagens ({ok, verificadas, atualizadas, iguais, falhas, pendentes, completo,
+//                                           erros}) — a tela repete enquanto `pendentes > 0`. Sem NOTION_TOKEN → 200 { ok:false, semChave:true }.
+//
 // Guarda um único registro (id='default') na tabela `jirainsight_config` do Supabase.
 import crypto from 'node:crypto';
 import {
   json, jiraBase, jiraSearchAll, worklogsEnriquecidos, cacheGet, cacheSetTTL, jiraUsuariosAtivos,
 } from './_lib/util.js';
+import { ajudaLeIndice, ajudaLeProc, ajudaLeBusca, ajudaRecorteIndice, ajudaSincroniza, RE_ARQ_AJUDA } from './_lib/ajuda.js';
 import { leFotos, papeisDe, recorteParaPapel, segundaDe, dataValida, meusProjetos } from './_lib/semanal.js';
+import { identidade, loginEntra, entraLimiteExcedido } from './_lib/sessao.js';
+import { parcGrava, parcLe, parcLeTudo, parcOrfas, parcOrfasExecuta, parcMeus, parcPapel, parcContratoDe, parcIdValido, parcDataValida, parcDiasEntre, PARC_MAX_CELS, PARC_MAX_DIAS } from './_lib/parcerias.js';
+import { entraCfg } from './_lib/entra.js';
+import { acoesAtende } from './_lib/acoes.js';
+import { lembAtende } from './_lib/lembretes.js';
 import { sincronizaCustos } from './_lib/custosOdoo.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { pushEnviaPara, pushLe, pushInscreve, pushCancela, pushPrefs, pushConfigurado, pushChavePublica, pushIdDe } from './_lib/push.js';
 import { leKpis, recorteKpi, kpiChaves, kpiChaveDe, kpiHorizonte, fotosKpi, KPIS_MAX, KPIM_MAX } from './_lib/kpi.js';
 import { leFotosRentab, RE_ID_PLANO, RPDIA_MAX, RPSEM_MAX } from './_lib/rentabFoto.js';
 import { leDisc, leIdsDisc, discRecs, recorteDisc, discChaves, discAlvo, DISC_HOJE_DESDE, DISC_PLAN_ATE, DISC_MAX } from './_lib/disciplina.js';
+import { planDecisoesDe, planVistosMescla, planTextoTeams, planNomeDe, PLAN_AVISO, RE_CHAVE_DECISAO } from './_lib/planAviso.js';
 import {
   portalProjetoPayload, projetosPublicados, contratoDoProjeto, adminProjetos, adminConfig,
   adminItensLista, adminItemEscreve, adminDecisao, adminSugestoes, portalCacheLimpa,
@@ -105,25 +133,14 @@ function lerBody(req) {
   });
 }
 
-// ---- Autenticação da escrita: exige um token de API do Jira válido ----
-// A config é compartilhada pelo time; qualquer pessoa autenticada do Jira pode editar,
-// mas a gravação não pode ser anônima (senão qualquer um sobrescreve metas/contratos/tokens).
+// ---- Autenticação da escrita ----
+// A config é compartilhada pelo time; qualquer pessoa identificada pode editar (token de API do Jira OU a sessão do Hub, do
+// login com a Microsoft), mas a gravação não pode ser anônima (senão qualquer um sobrescreve metas/contratos/tokens).
+// Desde 2026-11-28 é uma casca da `identidade` única (api/_lib/sessao.js): mesmo retorno de antes + `via`, com o /myself em cache de 10 min.
 async function validaJira(req) {
-  const email = String((req.headers['x-jira-email'] || '')).trim();
-  const token = String((req.headers['x-jira-token'] || '')).trim();
-  if (!email || !email.includes('@') || !token) {
-    return { ok: false, erro: 'Autenticação necessária: configure suas credenciais do Jira (aba Apontar).' };
-  }
-  const base = jiraBase();
-  if (!base) return { ok: false, erro: 'Jira não configurado no servidor.' };
-  const auth = 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64');
-  try {
-    const r = await fetch(`${base}/rest/api/3/myself`, { headers: { Authorization: auth, Accept: 'application/json' } });
-    if (r.status === 401 || r.status === 403) return { ok: false, erro: 'Credenciais do Jira inválidas.' };
-    if (!r.ok) return { ok: false, erro: `Jira ${r.status}` };
-    const me = await r.json();
-    return { ok: true, accountId: me.accountId || '', email: me.emailAddress || email, nome: me.displayName || '' };
-  } catch (e) { return { ok: false, erro: 'Falha ao validar no Jira.' }; }
+  const id = await identidade(req, {});
+  if (!id.ok) return { ok: false, erro: id.semCredencial ? 'Autenticação necessária: configure suas credenciais do Jira (aba Apontar) ou entre com a Microsoft.' : id.erro };
+  return { ok: true, accountId: id.accountId || '', email: id.email || '', nome: id.nome || '', via: id.via };
 }
 
 // ===================== 📋 Meu Planejamento (planejamento semanal) =====================
@@ -140,7 +157,7 @@ const T_PLAN = 'jirainsight_plan_semana';
 const T_ITENS = 'jirainsight_plan_itens';
 const T_HIST = 'jirainsight_plan_hist';
 // Chaves da config que definem PAPEL (e, por isso, permissão no servidor): só gestor/admin mudam.
-const CHAVES_PAPEL = ['papeis', 'gestores', 'projGerentes', 'planGate'];   // planGate = 🚧 trava do planejamento ao apontar (2026-10-20)
+const CHAVES_PAPEL = ['papeis', 'gestores', 'projGerentes', 'planGate', 'lembretes'];   // planGate = 🚧 trava do planejamento ao apontar (2026-10-20) · lembretes = ⏰ o que o time liga (R210, 2026-12-06)
 // JSON canônico (chaves de objeto ordenadas) para comparar "mudou?" sem falso positivo por ordem.
 function canonJson(v) {
   const ord = (x) => (Array.isArray(x) ? x.map(ord) : (x && typeof x === 'object') ? Object.keys(x).sort().reduce((o, k) => { o[k] = ord(x[k]); return o; }, {}) : x);
@@ -149,19 +166,12 @@ function canonJson(v) {
 const RE_DATA_P = /^\d{4}-\d{2}-\d{2}$/;
 const RE_PROJ_P = /^[A-Za-z][A-Za-z0-9_]*$/;
 
-// Identidade validada no Jira com cache curto (chave = hash do par credencial;
-// o token NUNCA é gravado — só o digest efêmero em memória).
+// Identidade da pessoa (token do Jira validado com cache de 10 min por digest do par — o token NUNCA é gravado — ou a sessão do Hub).
+// Casca da `identidade` única (api/_lib/sessao.js).
 async function planAuth(req) {
-  const email = String((req.headers['x-jira-email'] || '')).trim();
-  const token = String((req.headers['x-jira-token'] || '')).trim();
-  if (!email || !token) return { ok: false, erro: 'Identifique-se (e-mail + token do Jira) para usar o planejamento.' };
-  const ck = 'plan:eu:' + crypto.createHash('sha256').update(`${email}|${token}`).digest('hex').slice(0, 32);
-  const c = cacheGet(ck);
-  if (c) return c;
-  const v = await validaJira(req);
-  if (!v.ok) return v;
-  const me = { ok: true, accountId: v.accountId, email: v.email, nome: v.nome || '' };
-  return cacheSetTTL(ck, me, 10);
+  const id = await identidade(req, {});
+  if (!id.ok) return { ok: false, erro: id.semCredencial ? 'Identifique-se (Microsoft ou e-mail + token do Jira) para usar o planejamento.' : id.erro };
+  return { ok: true, accountId: id.accountId || '', email: id.email || '', nome: id.nome || '', via: id.via };
 }
 
 function sbFetch(base, headers, caminho, opts) {
@@ -245,6 +255,34 @@ function planPublico(p, itens) {
   };
 }
 
+// 📋 Decisões recentes dos MEUS planos (R074): o que o gestor aprovou/devolveu, para o 📥 Inbox do dono. `null` = não consegui ler (o plano
+// responde mesmo assim). O "visto" vive na linha `planav_<accountId>` de jirainsight_config (nunca na `default`); falha só dela = sem filtro.
+const planAvLinha = (accountId) => `planav_${accountId}`;
+async function planDecisoesMinhas(base, headers, accountId) {
+  try {
+    const desde = new Date(Date.now() - PLAN_AVISO.DEV_DIAS * 86400000).toISOString();
+    const [rows, vistos] = await Promise.all([
+      sbFetch(base, headers, `${T_PLAN}?account_id=eq.${encodeURIComponent(accountId)}&status=in.(aprovado,devolvido)&updated_at=gte.${encodeURIComponent(desde)}`
+        + '&select=id,semana_inicio,status,versao,aprovado_em,aprovado_por,devolvido_em,devolvido_por,comentario_gestor&order=updated_at.desc&limit=30').then(sbRows),
+      sbFetch(base, headers, `${TABELA}?id=eq.${encodeURIComponent(planAvLinha(accountId))}&select=data`).then(sbRows)
+        .then((r) => (r[0] && r[0].data && r[0].data.vistos) || {}).catch(() => ({})),
+    ]);
+    return planDecisoesDe(rows, vistos, Date.now());
+  } catch (e) { return null; }
+}
+// Mensagens do aviso ao dono do plano: o Teams leva o comentário (≤ 300 caracteres) e o nome de quem decidiu; o push NÃO leva o comentário.
+export function planAvisoMsgs(p, ok, quemStr, comentario, host) {
+  const seg = String((p && p.semana_inicio) || '').slice(0, 10);
+  const dd = `${seg.slice(8, 10)}/${seg.slice(5, 7)}`;
+  const link = `/?v=minhasemana&w=${encodeURIComponent(seg)}`;
+  const url = `https://${host || 'jirainsight.vercel.app'}${link}`;
+  const corpo = ok ? `Seu plano da semana ${dd} foi aprovado` : `Seu plano da semana ${dd} foi devolvido — veja o motivo`;
+  return {
+    teams: planTextoTeams({ ok, dd, por: planNomeDe(quemStr), comentario, url }),
+    push: { titulo: ok ? '✅ Plano aprovado' : '↩ Plano devolvido', corpo, url: link, tag: `plano-${seg}` },
+  };
+}
+
 async function planejamento(req, res, base, headers) {
   const quem = await planAuth(req);
   if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
@@ -257,9 +295,10 @@ async function planejamento(req, res, base, headers) {
     const semana = planSegunda(b.semana);
     if (!semana) return json(res, 400, { ok: false, erro: 'Semana inválida.' });
     const p = await planDe(base, headers, quem.accountId, semana);
-    if (!p) return json(res, 200, { ok: true, plano: null, gestor: await planEhGestor(base, headers, quem) });
+    const [gestorMeu, decisoes] = await Promise.all([planEhGestor(base, headers, quem), planDecisoesMinhas(base, headers, quem.accountId)]);
+    if (!p) return json(res, 200, { ok: true, plano: null, gestor: gestorMeu, decisoes });
     const itens = await planItensDe(base, headers, p.id);
-    return json(res, 200, { ok: true, plano: planPublico(p, itens), gestor: await planEhGestor(base, headers, quem) });
+    return json(res, 200, { ok: true, plano: planPublico(p, itens), gestor: gestorMeu, decisoes });
   }
 
   // ---- salvar: substitui os itens do MEU plano (só em elaboração/devolvido) ----
@@ -381,6 +420,26 @@ async function planejamento(req, res, base, headers) {
   }
 
 
+  // ---- visto: marca decisões do MEU plano como vistas (qualquer pessoa identificada; só a PRÓPRIA linha `planav_<accountId>`) ----
+  if (acao === 'visto') {
+    const chaves = b.chaves;
+    if (!Array.isArray(chaves) || !chaves.length || chaves.length > 20 || !chaves.every((k) => typeof k === 'string' && RE_CHAVE_DECISAO.test(k))) {
+      return json(res, 400, { ok: false, erro: 'Chaves inválidas.' });
+    }
+    if (!quem.accountId) return json(res, 400, { ok: false, erro: 'Identidade sem accountId.' });
+    try {
+      const id = planAvLinha(quem.accountId);
+      const rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=eq.${encodeURIComponent(id)}&select=data`));
+      const vistos = planVistosMescla((rows[0] && rows[0].data && rows[0].data.vistos) || {}, chaves, agora);
+      const r = await sbFetch(base, headers, `${TABELA}?on_conflict=id`, {
+        method: 'POST', headers: { Prefer: 'resolution=merge-duplicates,return=minimal' },
+        body: JSON.stringify([{ id, data: { v: 1, vistos }, updated_at: agora }]),
+      });
+      if (!r.ok) throw new Error(`Supabase ${r.status}`);
+      return json(res, 200, { ok: true, vistos: Object.keys(vistos).length });
+    } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui gravar agora — tente de novo.' }); }
+  }
+
   // ---- Daqui para baixo: ações de GESTOR (ou dono, no caso do "ver") ----
   const gestor = await planEhGestor(base, headers, quem);
 
@@ -433,18 +492,12 @@ async function planejamento(req, res, base, headers) {
     });
     // 🔔 Avisa o DONO do plano (Teams DM, se houver TEAMS_DM_WEBHOOK_URL, + Web Push do iPad). Nunca derruba a decisão: aguarda o aviso com teto
     // de 6 s (o Teams tem 4,5 s e o push 4 s, em paralelo) e DIZ o resultado na resposta — a função da Vercel congela ao responder, então
-    // um aviso deixado para trás se perderia em silêncio. O texto não leva o motivo da devolução (tela bloqueada); só contagens, sem nomes.
+    // um aviso deixado para trás se perderia em silêncio. O Teams leva o motivo (≤ 300 caracteres) e quem decidiu; o push NÃO leva o motivo
+    // (tela bloqueada); a resposta só traz contagens, sem nomes. O Inbox do dono não depende de nenhum dos dois.
     let aviso = { teams: null, push: null, tempoEsgotado: false };
     try {
-      const seg = String(p.semana_inicio || '').slice(0, 10);
-      const dd = `${seg.slice(8, 10)}/${seg.slice(5, 7)}`;
-      const ok = decisao === 'aprovar';
-      const corpo = ok ? `Seu plano da semana ${dd} foi aprovado` : `Seu plano da semana ${dd} foi devolvido — veja o motivo`;
-      const link = `/?v=minhasemana&w=${encodeURIComponent(seg)}`;
-      const envio = notificaPessoas([{ accountId: p.account_id, nome: p.usuario_nome || '', email: p.usuario_email || '' }], () => ({
-        titulo: ok ? '✅ Plano da semana aprovado' : '↩ Plano da semana devolvido',
-        texto: `${corpo}. [Abrir o plano](https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}${link})`,
-      }), { tipo: 'plano', push: () => ({ titulo: ok ? '✅ Plano aprovado' : '↩ Plano devolvido', corpo, url: link, tag: `plano-${seg}` }) });
+      const msgs = planAvisoMsgs(p, decisao === 'aprovar', quemStr, comentario, req.headers && req.headers.host);
+      const envio = notificaPessoas([{ accountId: p.account_id, nome: p.usuario_nome || '', email: p.usuario_email || '' }], () => msgs.teams, { tipo: 'plano', push: () => msgs.push });
       envio.catch(() => {});   // se perder a corrida, a rejeição tardia não vira erro solto
       const r = await Promise.race([envio, new Promise((res2) => setTimeout(() => res2(null), 6000))]);
       if (r) aviso = {
@@ -713,6 +766,42 @@ async function statusReportRow(req, res, base, headers) {
     if (!row) return conflito(await leLinha(id));   // duas abas criando ao mesmo tempo
   }
   return json(res, 200, { ok: true, proj, rev: row.updated_at || agora, dados: row.data || data });
+}
+
+// 🧭 Leitura em lote das situações (GET /api/config?srs=1, R262): o cockpit "Meus projetos" lê todas as linhas `sr_<KEY>` de uma vez em vez
+// de uma chamada `?sr=KEY` por projeto. O `_` do LIKE é curinga (pega `srhist_…`), por isso o regex confere a chave de verdade.
+// Devolve só o resumo do semáforo — nunca `hist`, nunca o accountId de quem escreveu.
+const SRS_LIMITE = 1000;
+const RE_SR_ID = /^sr_([A-Z][A-Z0-9_]*)$/;
+async function statusReportLote(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET') return json(res, 405, { ok: false, erro: 'Use GET' });
+  const quem = await planAuth(req);
+  if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
+  let rows;
+  try {
+    rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=like.sr_*&select=id,data,updated_at&order=id&limit=${SRS_LIMITE}`));
+  } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui ler as situações dos projetos agora.' }); }
+  const lista = Array.isArray(rows) ? rows : [];
+  const itens = {};
+  for (const r of lista) {
+    const m = RE_SR_ID.exec(String((r && r.id) || ''));
+    if (!m) continue;
+    const d = (r.data && typeof r.data === 'object') ? r.data : {};
+    const saude = RE_SAUDE_SR.test(String(d.saude || '')) ? String(d.saude || '') : '';
+    const resumo = String(d.resumo || '').trim();
+    const por = (d.por && typeof d.por === 'object') ? String(d.por.nome || '') : '';
+    itens[m[1]] = {
+      saude,
+      resumo: resumo.length > 280 ? `${resumo.slice(0, 280)}…` : resumo,
+      atualizadoEm: String(d.atualizadoEm || r.updated_at || ''),
+      por,
+      proximos: Array.isArray(d.proximos) ? d.proximos.length : 0,
+      riscos: !!String(d.riscos || '').trim(),
+      rev: String(r.updated_at || ''),
+    };
+  }
+  return json(res, 200, { ok: true, em: new Date().toISOString(), n: Object.keys(itens).length, truncado: lista.length >= SRS_LIMITE, itens });
 }
 
 // ============================================================================
@@ -1651,10 +1740,67 @@ async function discRota(req, res, base, headers) {
 }
 
 // ============================================================================
+// 📘 AJUDA COM A DOCUMENTAÇÃO DO NOTION (2026-11-22) — GET ?ajuda=indice|proc&p=|busca e POST ?ajuda=1 {acao:'sincronizar'}. As linhas `ajuda_indice` e
+// `ajuda_p_<arq>` são escritas pelo cron do api/teams.js (api/_lib/ajuda.js); aqui só a leitura (identidade obrigatória: o texto não é público) e o ↻ do gestor.
+// ============================================================================
+const AJUDA_SINC_ESPERA_MIN = 0.5;    // 30 s entre sincronizações manuais (por instância)
+async function ajudaRota(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use GET ou POST' });
+  const quem = await planAuth(req);
+  if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
+  const q = req.query || {};
+  const sb = { base, headers };
+  // O papel decide só o que se MOSTRA (podeSinc/diag): config que não lê → sem papel, nunca 502 (a leitura da ajuda não depende dele).
+  const papeis = async () => {
+    try { return papeisDe(((await sbRows(await sbFetch(base, headers, `${TABELA}?id=eq.${ID}&select=data`)))[0] || {}).data || {}, quem); } catch (e) { return null; }
+  };
+  const ehGestor = (ps) => !!ps && (ps.includes('gestor') || ps.includes('admin'));
+  if (req.method === 'POST') {
+    if (String(q.ajuda) !== '1') return json(res, 405, { ok: false, erro: 'Use GET para ler a ajuda; o POST é ?ajuda=1.' });
+    const b = await lerBody(req);
+    if (String((b && b.acao) || '') !== 'sincronizar') return json(res, 400, { ok: false, erro: 'Ação desconhecida — use {acao:"sincronizar"}.' });
+    const ps = await papeis();
+    if (!ps) return json(res, 502, { ok: false, erro: 'Não consegui ler a configuração para decidir o seu perfil — tente de novo.' });
+    if (!ehGestor(ps)) return json(res, 403, { ok: false, erro: 'Só gestores ou admin do painel atualizam a documentação agora.' });
+    if (cacheGet('ajuda:sinc')) return json(res, 429, { ok: false, erro: 'A documentação acabou de ser atualizada — aguarde 30 segundos.' });
+    cacheSetTTL('ajuda:sinc', 1, AJUDA_SINC_ESPERA_MIN);   // armada ao COMEÇAR: a tela repete a chamada ao fim desta (> 30 s depois, pelo orçamento)
+    const r = await ajudaSincroniza({ sb, orcamentoMs: 45000, forcar: !!(b && b.forcar) });
+    return json(res, r.ok || r.semChave ? 200 : 502, r);
+  }
+  const modo = String(q.ajuda);
+  try {
+    if (modo === 'indice') {
+      const idx = await ajudaLeIndice(sb);
+      const ps = await papeis();
+      const gestor = ehGestor(ps);
+      const semChave = !process.env.NOTION_TOKEN;
+      const rec = ajudaRecorteIndice(idx || {}, { gestor });
+      const comConteudo = rec.procs.some((p) => p.editadoEm);
+      const estado = comConteudo ? 'ok' : (semChave ? 'sem-chave' : 'vazio');
+      const { v: _v, ...resto } = rec; void _v;
+      return json(res, 200, { ok: true, estado, ...resto, podeSinc: gestor, ...(comConteudo && semChave ? { semChave: true } : {}) });
+    }
+    if (modo === 'proc') {
+      const arq = String(q.p || '').trim().toLowerCase();
+      if (!RE_ARQ_AJUDA.test(arq)) return json(res, 400, { ok: false, erro: 'p inválido — use o arq do processo (ex.: ti-14-007).' });
+      const linha = await ajudaLeProc(sb, arq);
+      if (!linha) return json(res, 404, { ok: false, erro: 'Processo ainda não sincronizado.' });
+      const { busca: _b, ...semBusca } = linha; void _b;
+      return json(res, 200, { ok: true, p: arq, ...semBusca });
+    }
+    if (modo === 'busca') return json(res, 200, { ok: true, itens: await ajudaLeBusca(sb) });
+    return json(res, 400, { ok: false, erro: 'ajuda inválida — use indice, proc&p= ou busca.' });
+  } catch (e) {
+    return json(res, 502, { ok: false, erro: `Não consegui ler a documentação: ${String(e && e.message ? e.message : e).slice(0, 200)}` });
+  }
+}
+
+// ============================================================================
 // 🔔 Web Push (2026-11-09, camada iPad) — /api/config?push=1
 //   GET  [&e=<sha256(endpoint).slice(0,16)>] -> { ok, configurado, chave, inscrito, n, prefs, podeSexta }   (+ motivo quando faltam as envs VAPID)
 //   POST {acao:'inscrever', sub:{endpoint,keys:{p256dh,auth}}, ua} -> { ok, id, n, prefs }
-//        {acao:'cancelar', endpoint} -> { ok, n }   ·  {acao:'prefs', prefs:{convites,reunioes,sexta,plano}} -> { ok, prefs }
+//        {acao:'cancelar', endpoint} -> { ok, n }   ·  {acao:'prefs', prefs:{convites,reunioes,sexta,plano,bloqueios,lembretes}} -> { ok, prefs }
 //        {acao:'testar'} -> { ok, enviados }  (1 por minuto por pessoa, em memória; só as inscrições da PRÓPRIA pessoa)
 // Identidade pelo Jira (planAuth); 401 sem ela; 503 + motivo sem VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY. Nunca devolve endpoint (nem de outra pessoa:
 // o GET só diz se o `e` pedido está entre as inscrições da própria pessoa). As inscrições moram em `push_<accountId>` (api/_lib/push.js).
@@ -1732,10 +1878,181 @@ export function portalHorasContrato(c) {
     minMes: ams ? (Number(c && c.minMes) || 0) : 0, tetoMes: ams ? (Number(c && c.tetoMes) || 0) : 0 };
 }
 
+// ===========================================================================
+// 🔑 LOGIN (2026-11-28) — sub-rota ?auth, sem função nova. Sempre `no-store`; não existe no host do portal (a cerca do handler).
+//   GET  ?auth=cfg                                   → { ok, entra:{ ativo, tenant, clientId, autorizar } } (sem segredo)
+//   POST ?auth=1 {acao:'entra', code, verifier, nonce, redirect} → sessão do Hub (a lógica mora em api/_lib/sessao.js e entra.js)
+//   POST ?auth=1 {acao:'eu'} (+ Authorization ou x-jira-*)       → { ok, accountId, email, nome, via, temToken }
+// ===========================================================================
+function ipDe(req) {
+  const h = req.headers || {};
+  const f = String(h['x-forwarded-for'] || '').split(',')[0].trim();
+  return f || String(h['x-real-ip'] || '') || String((req.socket && req.socket.remoteAddress) || '') || 'desconhecido';
+}
+async function authRota(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  const q = String((req.query && req.query.auth) || '');
+  if (req.method === 'GET' && q === 'cfg') {
+    const c = entraCfg();
+    return json(res, 200, { ok: true, entra: { ativo: c.ativo, tenant: c.ativo ? c.tenant : '', clientId: c.ativo ? c.clientId : '',
+      autorizar: c.ativo ? `${c.autoridade}/${c.tenant}/oauth2/v2.0/authorize` : '' } });
+  }
+  if (req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use POST' });
+  const raw = await lerBody(req);
+  const b = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const acao = String(b.acao || '');
+  if (acao === 'entra') {
+    if (entraLimiteExcedido(ipDe(req))) return json(res, 429, { ok: false, erro: 'Muitas tentativas de login. Espere um minuto e tente de novo.' });
+    const r = await loginEntra(b);
+    return json(res, r.status, r.corpo);
+  }
+  if (acao === 'eu') {
+    const id = await identidade(req, b);
+    if (!id.ok) return json(res, 401, { ok: false, erro: id.erro });
+    return json(res, 200, { ok: true, accountId: id.accountId || '', email: id.email || '', nome: id.nome || '', via: id.via, temToken: id.via === 'jira' });
+  }
+  return json(res, 400, { ok: false, erro: 'Ação desconhecida.' });
+}
+
+// ============================================================================
+// 🤝 Realizado do timesheet do parceiro (GET/POST /api/config?parc=…, 2026-11-29) — regras e formato em api/_lib/parcerias.js.
+// ============================================================================
+async function parcRota(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use GET ou POST' });
+  const b = req.method === 'POST' ? await lerBody(req) : {};
+  const id = await identidade(req, b);
+  if (!id.ok) return json(res, id.status === 502 ? 502 : 401, { ok: false, erro: id.semCredencial ? 'Identifique-se (Microsoft ou e-mail + token do Jira).' : id.erro });
+  const acc = String(id.accountId || '');
+  if (!acc) return json(res, 401, { ok: false, erro: 'Sem accountId no Jira.' });
+  let cfg;
+  try {
+    const rc = await fetch(`${base}/rest/v1/${TABELA}?id=eq.${ID}&select=data`, { headers });
+    if (!rc.ok) throw new Error(`Supabase ${rc.status}`);
+    const rows = await rc.json();
+    cfg = (Array.isArray(rows) && rows[0] && rows[0].data) || {};
+  } catch (e) { cfg = null; }
+  if (!cfg) return json(res, 502, { ok: false, erro: 'Não consegui ler a configuração — tente de novo.' });
+  const ctx = { base, headers };
+  const intervalo = (de, ate) => parcDataValida(de) && parcDataValida(ate) && ate >= de && parcDiasEntre(de, ate) <= PARC_MAX_DIAS;
+  try {
+    if (req.method === 'GET') {
+      if (String(req.query.parc) !== 'real') return json(res, 400, { ok: false, erro: 'Use parc=real.' });
+      const cid = String(req.query.contrato || ''); const de = String(req.query.de || ''); const ate = String(req.query.ate || '');
+      if (!parcIdValido(cid)) return json(res, 400, { ok: false, erro: 'Contrato inválido.' });
+      if (!intervalo(de, ate)) return json(res, 400, { ok: false, erro: 'Intervalo inválido (AAAA-MM-DD, até 124 dias).' });
+      if (!parcContratoDe(cfg, cid)) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
+      const r = await parcLe(ctx, cid, de, ate);
+      return json(res, 200, { ok: true, cel: r.cel, rev: r.rev });
+    }
+    const acao = String((b && b.acao) || '');
+    if (acao === 'meus') {
+      const de = String(b.de || ''); const ate = String(b.ate || '');
+      if (!intervalo(de, ate)) return json(res, 400, { ok: false, erro: 'Intervalo inválido (AAAA-MM-DD, até 124 dias).' });
+      const r = await parcMeus(ctx, cfg, acc, de, ate);
+      return json(res, 200, { ok: true, cel: r.cel, contratos: r.contratos });
+    }
+    if (acao === 'lancar') {
+      const cid = String(b.contrato || '');
+      if (!parcIdValido(cid)) return json(res, 400, { ok: false, erro: 'Contrato inválido.' });
+      if (!Array.isArray(b.cels) || !b.cels.length) return json(res, 400, { ok: false, erro: 'Nenhuma célula para lançar.' });
+      if (b.cels.length > PARC_MAX_CELS) return json(res, 400, { ok: false, erro: `Máximo de ${PARC_MAX_CELS} células por pedido.` });
+      if (!parcContratoDe(cfg, cid)) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
+      const papel = parcPapel(papeisDe(cfg, id));
+      const r = await parcGrava(ctx, cfg, cid, { accountId: acc, ...papel }, b.cels, spHoje());
+      if (r.naoAchou) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
+      if (r.conflito) return json(res, 409, { ok: false, conflito: true, erro: 'Outra pessoa gravou ao mesmo tempo — tente de novo.' });
+      const negadas = r.recusadas.filter((x) => x.codigo === 'permissao' || x.codigo === 'apurado');
+      if (!Object.keys(r.cel).length && negadas.length && negadas.length === r.recusadas.length) {
+        return json(res, 403, { ok: false, erro: negadas[0].motivo, cel: {}, recusadas: r.recusadas, avisos: r.avisos });
+      }
+      return json(res, 200, { ok: true, cel: r.cel, recusadas: r.recusadas, avisos: r.avisos, rev: r.rev });
+    }
+    // 🧹 Órfãos da grade (R299): listar / mover / apagar horas sem projeto, sem recurso ou sem alocação. Só gestor/admin/negócio.
+    if (acao === 'orfas' || acao === 'orfas-mover' || acao === 'orfas-apagar') {
+      const cid = String(b.contrato || '');
+      if (!parcIdValido(cid)) return json(res, 400, { ok: false, erro: 'Contrato inválido.' });
+      const contrato = parcContratoDe(cfg, cid);
+      if (!contrato) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
+      const papel = parcPapel(papeisDe(cfg, id));
+      if (!papel.todos) return json(res, 403, { ok: false, erro: 'Só gestor, admin ou negócio veem e tratam as horas órfãs.' });
+      if (acao === 'orfas') {
+        const { linhas } = await parcLeTudo(ctx, cid);
+        const cel = {};
+        Object.keys(linhas).forEach((ym) => { const cl = linhas[ym].data && linhas[ym].data.cel; if (cl && typeof cl === 'object') Object.assign(cel, cl); });
+        const orfas = parcOrfas(contrato, cel);
+        return json(res, 200, { ok: true, orfas, total: { n: orfas.reduce((s, o) => s + o.n, 0), h: Math.round(orfas.reduce((s, o) => s + o.h, 0) * 100) / 100 } });
+      }
+      const par = (x) => ((x && typeof x === 'object' && String(x.f || '') && String(x.p || '')) ? { f: String(x.f).slice(0, 120), p: String(x.p).slice(0, 120) } : null);
+      const de = par(b.de); const para = acao === 'orfas-mover' ? par(b.para) : null;
+      if (!de) return json(res, 400, { ok: false, codigo: 'invalida', erro: 'Informe o projeto e a pessoa de origem.' });
+      if (acao === 'orfas-mover' && !para) return json(res, 400, { ok: false, codigo: 'invalida', erro: 'Informe o projeto e a pessoa de destino.' });
+      const dry = b.dry === true;
+      if (!dry && !(Number.isInteger(b.n) && b.n >= 0)) return json(res, 400, { ok: false, codigo: 'invalida', erro: 'Informe quantas células você viu (n).' });
+      const r = await parcOrfasExecuta(ctx, cfg, cid, { acao: acao === 'orfas-mover' ? 'mover' : 'apagar', de, para, n: b.n, dry }, { accountId: acc, ...papel }, spHoje());
+      if (r.naoAchou) return json(res, 404, { ok: false, erro: 'Contrato não encontrado.' });
+      if (r.mudou) return json(res, 409, { ok: false, mudou: true, n: r.n, erro: 'Os lançamentos mudaram desde que você abriu a lista — releia e confirme de novo.' });
+      if (r.conflito) return json(res, 409, { ok: false, conflito: true, erro: 'Outra pessoa gravou ao mesmo tempo — tente de novo.', ...(r.parcial ? { parcial: r.parcial } : {}) });
+      if (r.erro) return json(res, r.erro.codigo === 'nao-orfa' ? 409 : (r.erro.codigo === 'permissao' ? 403 : 400), { ok: false, codigo: r.erro.codigo, erro: r.erro.motivo });
+      return json(res, 200, r);
+    }
+    return json(res, 400, { ok: false, erro: 'Ação desconhecida.' });
+  } catch (e) { return json(res, 502, { ok: false, erro: `Não consegui acessar o banco: ${String(e && e.message ? e.message : e).slice(0, 200)}` }); }
+}
+
+// ============================================================================
+// 🗒 Histórico de ações do painel em linhas próprias (GET/POST /api/config?acoes=…, R296, 2026-12-06) — regras e formato em api/_lib/acoes.js.
+// Identidade SEM `exigeToken`: o envio roda em segundo plano e não pode abrir o pedido de token.
+// ============================================================================
+async function acoesRota(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use GET ou POST' });
+  const b = req.method === 'POST' ? await lerBody(req) : {};
+  const id = await identidade(req, b);
+  if (!id.ok) return json(res, id.status === 502 ? 502 : 401, { ok: false, erro: id.semCredencial ? 'Identifique-se (Microsoft ou e-mail + token do Jira).' : id.erro });
+  const acc = String(id.accountId || '');
+  if (!acc) return json(res, 401, { ok: false, erro: 'Sem accountId no Jira.' });
+  const nome = String(id.nome || String(id.email || '').split('@')[0] || acc);
+  const r = await acoesAtende({ metodo: req.method, query: req.query || {}, corpo: b, quem: { accountId: acc, nome }, ctx: { base, headers }, hoje: spHoje() });
+  return json(res, r.status, r.corpo);
+}
+
+// ============================================================================
+// ⏰ Lembretes individuais (GET/POST /api/config?lemb=…, R210, 2026-12-06) — regras, formato e textos em api/_lib/lembretes.js.
+// GET → as preferências da PRÓPRIA pessoa + o que o time ligou + a tabela de tipos + os canais; POST {acao:'prefs'|'testar'}. Identidade SEM `exigeToken`.
+// ============================================================================
+async function lembRota(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use GET ou POST' });
+  const b = req.method === 'POST' ? await lerBody(req) : {};
+  const id = await identidade(req, b);
+  if (!id.ok) return json(res, id.status === 502 ? 502 : 401, { ok: false, erro: id.semCredencial ? 'Identifique-se (Microsoft ou e-mail + token do Jira).' : id.erro });
+  const acc = String(id.accountId || '');
+  if (!acc) return json(res, 401, { ok: false, erro: 'Sem accountId no Jira.' });
+  let cfg = {};
+  if (req.method === 'GET') {
+    try {
+      const rc = await fetch(`${base}/rest/v1/${TABELA}?id=eq.${ID}&select=data`, { headers });
+      if (!rc.ok) return json(res, 502, { ok: false, erro: 'Não consegui ler a configuração do time.' });
+      const rows = await rc.json();
+      cfg = (Array.isArray(rows) && rows[0] && rows[0].data) || {};
+    } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui ler a configuração do time.' }); }
+  }
+  const nome = String(id.nome || String(id.email || '').split('@')[0] || acc);
+  const r = await lembAtende({ metodo: req.method, corpo: b, quem: { accountId: acc, nome, email: id.email || '' }, ctx: { base, headers }, cfg,
+    painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+  return json(res, r.status, r.corpo);
+}
+
 export default async function handler(req, res) {
   if (hostEhPortal(req) && !(req.query && (req.query.pcli || req.query.portal))) {
     res.setHeader('Cache-Control', 'no-store');
     return json(res, 404, { ok: false, erro: 'Não encontrado.' });
+  }
+  // 🔑 Login (Microsoft Entra / sessão do Hub): não depende do Supabase.
+  if (req.query && req.query.auth) {
+    try { return await authRota(req, res); }
+    catch (err) { return json(res, 500, { ok: false, erro: 'Falha no login.' }); }
   }
   // GET /api/config?versao=1 → versão do deploy (commit/PR), injetada pela Vercel no runtime.
   // O merge squash guarda o nº do PR no fim da mensagem do commit: "Título (#60)".
@@ -1777,6 +2094,18 @@ export default async function handler(req, res) {
       return await planejamentoDia(req, res, base, headers);
     }
 
+    // 🤝 Realizado do timesheet do parceiro (GET público de leitura com identidade / POST lançar|meus).
+    if (req.query && req.query.parc) return await parcRota(req, res, base, headers);
+
+    // 🗒 Histórico de ações do painel (uma linha por pessoa e dia; não regrava a config).
+    if (req.query && req.query.acoes) return await acoesRota(req, res, base, headers);
+
+    // ⏰ Lembretes individuais: preferências da pessoa, o que o time liga e o exemplo (GET/POST, identidade obrigatória).
+    if (req.query && req.query.lemb) return await lembRota(req, res, base, headers);
+
+    // 🧭 Meus projetos: as situações de todos os projetos numa leitura só (GET, identidade obrigatória).
+    if (req.query && req.query.srs) return await statusReportLote(req, res, base, headers);
+
     // 📋 Status report: a situação do projeto (GET público / POST com identidade do Jira).
     if (req.query && req.query.sr) return await statusReportRow(req, res, base, headers);
 
@@ -1793,6 +2122,9 @@ export default async function handler(req, res) {
 
     // 🧭 Disciplina do time: as fotos diárias recortadas pelo papel (GET, com identidade).
     if (req.query && req.query.disc) return await discRota(req, res, base, headers);
+
+    // 📘 Ajuda com a documentação do Notion: leitura (GET) e o ↻ do gestor (POST), sempre com identidade.
+    if (req.query && req.query.ajuda) return await ajudaRota(req, res, base, headers);
 
     // 🔔 Web Push (iPad): inscrição, preferências e teste da PRÓPRIA pessoa (GET/POST, identidade obrigatória).
     if (req.query && req.query.push) return await pushRota(req, res, base, headers);

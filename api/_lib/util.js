@@ -26,17 +26,29 @@ function varreCache() {
   for (const [k, v] of _cache) if (v.exp < agora) _cache.delete(k);
 }
 
-export function cacheSet(key, val) {
+// `emMs` (opcional): o instante a registrar como "criado em" — as rotas de leitura passam o INÍCIO do pedido, para uma leitura
+// longa não parecer mais nova que uma escrita que aconteceu enquanto ela rodava (api/_lib/marcas.js). Sem ele: agora.
+export function cacheSet(key, val, emMs) {
   varreCache();
-  _cache.set(key, { val, exp: Date.now() + TTL_MIN * 60 * 1000 });
+  const agora = Date.now();
+  _cache.set(key, { val, exp: agora + TTL_MIN * 60 * 1000, em: Number(emMs) || agora });
   return val;
 }
 
 // Variante com TTL próprio (minutos) — para dados que precisam ficar mais frescos.
-export function cacheSetTTL(key, val, minutos) {
+export function cacheSetTTL(key, val, minutos, emMs) {
   varreCache();
-  _cache.set(key, { val, exp: Date.now() + minutos * 60 * 1000 });
+  const agora = Date.now();
+  _cache.set(key, { val, exp: agora + minutos * 60 * 1000, em: Number(emMs) || agora });
   return val;
+}
+
+// Como o cacheGet, mas devolve também QUANDO a entrada foi criada: { v, em } (ou null). cacheGet/cacheSetTTL não mudam.
+export function cacheGetMeta(key) {
+  const hit = _cache.get(key);
+  if (!hit) return null;
+  if (Date.now() > hit.exp) { _cache.delete(key); return null; }
+  return { v: hit.val, em: hit.em || 0 };
 }
 
 // Remove do cache desta instância as chaves que começam com o prefixo.

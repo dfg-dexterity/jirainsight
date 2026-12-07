@@ -15,19 +15,25 @@
 //     (só o hash truncado entra no nome da entrada: o token NUNCA é guardado; token errado/ausente = outra chave = sem cópia).
 //     Resposta com Cache-Control no-store/private do servidor NUNCA vira cópia (o servidor manda); kpis, rentabhist, semanal
 //     e sr também ficam fora pela lista. Ao trocar/esquecer a identidade a página apaga o cache de dados (v1 e v2).
-//     Nunca: POST/PUT/DELETE, /api/teams, ?uso= ?pcli= ?push= ?custos= ?portal=, resposta que já veio com X-JI-Offline.
+//     Nunca: POST/PUT/DELETE, /api/teams, ?uso= ?pcli= ?push= ?custos= ?portal= ?ajuda= (a documentação do Notion só vale com identidade e
+//     não fica guardada no aparelho — decisão de 2026-11-22), resposta que já veio com X-JI-Offline.
 //     Poda LRU: 150 entradas e 7 dias (no activate e a cada 50 gravações).
 //  2) PUSH — 'push' mostra a notificação (só texto, sem HTML) e põe o selo no ícone; 'notificationclick' foca o app e manda
 //     {tipo:'navegar', url} (ou abre a janela); 'pushsubscriptionchange' reinscreve com a chave pública guardada em 'ji-push'
 //     e entrega a inscrição nova à página (a página tem a identidade; o SW não guarda token).
 //  3) /icons/ (splash, selo) em cache-first por prefixo, só quando pedidos.
-const VERSAO = 'ji-pwa-v3';
+//
+// v5 (2026-11-29, estáticos com versão): os <script>/<link> do index.html levam `?v=<sha256[:10] do conteúdo>` (scripts/versiona-estaticos.mjs).
+//  /js/ e /css/ COM `?v=` = CACHE PRIMEIRO (o endereço só muda quando o arquivo muda: achou = devolve sem rede; não achou = busca, guarda
+//  e apaga as OUTRAS versões do mesmo caminho); sem rede e sem a versão pedida, serve a versão guardada do mesmo caminho (offline).
+//  /js/ e /css/ SEM `?v=` seguem rede primeiro, como antes. Parte de dados e push não mudaram.
+const VERSAO = 'ji-pwa-v5';   // v5 (2026-11-29): estáticos com versão (v4: ícones da iconografia, 2026-11-22). O v4 sai no activate
 const DADOS = 'ji-dados-v2';
 const PUSHC = 'ji-push';
-const ESTATICOS = ['/manifest.webmanifest', '/logo.svg',
+const ESTATICOS = ['/manifest.webmanifest', '/logo.svg', '/icons/marca/dexterity-hub-favicon.svg',
   '/icons/icon-180.png', '/icons/icon-192.png', '/icons/icon-512.png', '/icons/icon-maskable-512.png'];
 const DADOS_ROTAS = ['/api/config', '/api/vencimentos', '/api/tempo', '/api/atividade', '/api/usuarios', '/api/projetos', '/api/reunioes', '/api/resumo'];
-const DADOS_PARAM_PROIBIDO = ['uso', 'pcli', 'push', 'custos', 'portal', 'ct', 'ref', 'dec', 'kpis', 'rentabhist', 'semanal', 'sr', 'disc'];
+const DADOS_PARAM_PROIBIDO = ['uso', 'pcli', 'push', 'custos', 'portal', 'ct', 'ref', 'dec', 'kpis', 'rentabhist', 'semanal', 'sr', 'srs', 'disc', 'ajuda', 'auth', 'parc', 'acoes', 'lemb'];   // 'auth': login/sessão (2026-11-29) — nunca vira cópia
 const DADOS_MAX_BYTES = 2 * 1024 * 1024;
 const DADOS_MAX_ENTRADAS = 150;
 const DADOS_MAX_IDADE_MS = 7 * 24 * 3600 * 1000;
@@ -57,12 +63,30 @@ async function sha16(txt) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(txt)));
   return Array.from(new Uint8Array(b)).map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 16);
 }
+// 🔑 (2026-11-29) quem entrou pela Microsoft e ainda não deu o token do Jira lê com `Authorization: Bearer <sessão do Hub>`: a chave usa o
+// `sub` (accountId) do payload da sessão — só como chave de cópia LOCAL (não é verificado aqui: o servidor é quem confere a assinatura).
+// O prefixo 's:' não colide com um token de API (que vira o hash do par). Sem token e sem sessão legível segue como sempre.
+function sessaoSub(req) {
+  try {
+    const m = /^Bearer\s+(\S+)$/i.exec((req.headers.get('authorization') || '').trim()); if (!m) return '';
+    const c = m[1].split('.')[0].replace(/-/g, '+').replace(/_/g, '/');
+    const p = JSON.parse(atob(c + '='.repeat((4 - c.length % 4) % 4)));
+    return (p && typeof p === 'object' && typeof p.sub === 'string') ? p.sub : '';   // (typeof: uma string JSON tem String.prototype.sub — uma FUNÇÃO)
+  } catch (_) { return ''; }
+}
 // Chave sintética: origem + hash da pessoa + caminho e query. Sem e-mail = "anon".
 async function dadosChave(req, url) {
   const em = (req.headers.get('x-jira-email') || '').trim().toLowerCase();
   const tk = (req.headers.get('x-jira-token') || '').trim();
-  const h = em ? await sha16(em + '|' + tk) : 'anon';
-  return new Request(url.origin + '/__dados/' + h + url.pathname + url.search);
+  const sub = tk ? '' : sessaoSub(req);
+  const h = em ? await sha16(em + '|' + (tk || (sub ? 's:' + sub : ''))) : 'anon';
+  // `nocache=1` é só um recado ao cache do SERVIDOR ("leia de novo agora") — não faz parte da identidade do dado. Fora
+  // da chave (2026-11-24): a leitura fresca substitui a cópia da leitura normal e, sem rede, qualquer uma das duas a
+  // encontra. Com ele na chave, quem tinha acabado de lançar horas (as leituras vão com nocache por 21 min) abria o app
+  // offline sem as horas, porque a cópia estava guardada sob a outra URL.
+  const q = new URLSearchParams(url.search); q.delete('nocache');
+  const busca = q.toString();
+  return new Request(url.origin + '/__dados/' + h + url.pathname + (busca ? '?' + busca : ''));
 }
 async function dadosGuarda(chave, resp) {
   try {
@@ -110,6 +134,43 @@ function redePrimeiro(req, chave) {
     .catch(() => caches.match(chave || req).then(r => r || Promise.reject(new Error('offline'))));
 }
 
+// 🔖 /js e /css com ?v=: cache primeiro. A chave é a URL COMPLETA (com o v); nada de ignoreSearch no caminho normal.
+async function estaticoVersionado(e, req, url) {
+  const c = await caches.open(VERSAO);
+  const achou = await c.match(req.url, { ignoreVary: true });
+  if (achou) return achou;
+  try {
+    const resp = await fetch(req);
+    if (resp.ok) e.waitUntil(guardaVersao(c, url, resp.clone()));
+    return resp;
+  } catch (err) {
+    const velha = await versaoGuardada(c, url);          // sem rede: a versão antiga do MESMO caminho ainda monta a página
+    if (velha) return velha;
+    throw err;
+  }
+}
+// outras entradas do mesmo caminho (/js/x.js?v=…), menos a que acabou de entrar; a cópia sem ?v= (rede primeiro) não é tocada
+async function outrasVersoes(c, url) {
+  const l = [];
+  for (const k of await c.keys()) {
+    let u; try { u = new URL(k.url); } catch (_) { continue; }
+    if (u.origin === url.origin && u.pathname === url.pathname && u.searchParams.has('v') && u.search !== url.search) l.push(k);
+  }
+  return l;
+}
+async function guardaVersao(c, url, resp) {
+  try {
+    await c.put(url.href, resp);
+    for (const k of await outrasVersoes(c, url)) await c.delete(k);
+  } catch (_) { /* cache cheio / sem permissão: a página segue pela rede */ }
+}
+async function versaoGuardada(c, url) {
+  try {
+    const l = await outrasVersoes(c, url);
+    return l.length ? (await c.match(l[l.length - 1], { ignoreVary: true })) : undefined;
+  } catch (_) { return undefined; }
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
@@ -119,6 +180,9 @@ self.addEventListener('fetch', (e) => {
     if (dadosElegivel(url)) e.respondWith(dadosRedePrimeiro(req, url));
     return;
   }
+
+  // 🔗 /bot.html (botões do cartão do bot do Teams): página avulsa, nunca cópia do app — sem isto o `redePrimeiro(req, '/')` abaixo a guardaria como a página inicial.
+  if (url.pathname === '/bot.html') return;
 
   // Navegação (a própria página): rede primeiro; se offline, última cópia boa.
   if (req.mode === 'navigate') {
@@ -130,9 +194,10 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // CSS e JS do painel: rede primeiro (304 barato), cópia guardada para o offline.
+  // CSS e JS do painel: com `?v=` (versão do conteúdo) = cache primeiro; sem ele, rede primeiro (304 barato) e cópia para o offline.
   if (url.pathname.startsWith('/js/') || url.pathname.startsWith('/css/')) {
-    e.respondWith(redePrimeiro(req));
+    if (url.searchParams.has('v')) e.respondWith(estaticoVersionado(e, req, url));
+    else e.respondWith(redePrimeiro(req));
     return;
   }
 

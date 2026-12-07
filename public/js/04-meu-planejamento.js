@@ -38,14 +38,21 @@ function mpGaranteMeu(w, forca, aoTerminar){
   mp.meuB[w]=1;
   mpApi({acao:'meu', semana:w}).then(j=>{
     mp.meuB[w]=0;
-    if(j&&j.ok){ mp.meu[w]={plano:j.plano||null}; mp.gestor=!!j.gestor; mp.erro=''; delete mp.meuErrAt[w]; }
+    if(j&&j.ok){ mp.meu[w]={plano:j.plano||null}; mp.gestor=!!j.gestor; mp.erro=''; delete mp.meuErrAt[w];
+      if(Array.isArray(j.decisoes)) mp.decisoes=j.decisoes; }   // 📋 decisões recentes dos MEUS planos (qualquer semana) — alimentam o 📥 Inbox (19)
     else { mp.erro=(j&&j.erro)||'Falha ao carregar o planejamento.'; mp.meuErrAt[w]=Date.now(); }
     if(aoTerminar) aoTerminar();
-    if(estado.vista==='minhasemana') renderMinhaSemana();
+    if(typeof pintaBadgeInbox==='function') pintaBadgeInbox();
+    if(estado.vista==='inbox'&&typeof renderInbox==='function') renderInbox();
+    else if(estado.vista==='minhasemana') renderMinhaSemana();
     else agendaRenderAcoes();
   }).catch(e=>{ mp.meuB[w]=0; mp.erro=humanizaErro(e); mp.meuErrAt[w]=Date.now(); if(estado.vista==='minhasemana') renderMinhaSemana(); });
   return false;
 }
+function mpDecisoes(){ return (estado.minhasemana.decisoes||[]); }   // leitor: não cria nada
+// Depois de enviar/retirar/reabrir o plano de uma semana, a decisão antiga dele deixa de valer no Inbox.
+function mpTiraDecisoes(plano){ const mp=estado.minhasemana; if(!plano||!plano.id||!Array.isArray(mp.decisoes)) return;
+  mp.decisoes=mp.decisoes.filter(d=>d.id!==plano.id); if(typeof pintaBadgeInbox==='function') pintaBadgeInbox(); }
 function mpPlano(w){ const c=(estado.minhasemana.meu||{})[w]; return c?c.plano:undefined; }
 function mpEditavel(p){ return !p || p.status==='elaboracao' || p.status==='devolvido'; }
 // 📆 Início da apuração do Meu Planejamento (cfg compartilhada): semanas e horas
@@ -124,6 +131,19 @@ function mpCategorias(){
 
 // ---------------- comparação planejado × realizado ----------------
 // Unidade de comparação: accountId + DATA + PROJETO (nunca por ticket).
+// Régua ÚNICA de "planejado × realizado" (±10% conforme · até ±40% médio · além ruim). Usada pelo Meu Planejamento, pelo
+// 📊 planrel e pela seção ⏱ Horas da semana do 📋 Status report (srhCalc, 20e): o mesmo desvio tem a mesma cor em todo lugar.
+function mpSitDe(pl, re){
+  const desvio=(pl>0&&re!=null)?((re-pl)/pl*100):null;
+  let sit, cor;
+  if(pl>0&&re!=null&&re>0){
+    if(Math.abs(desvio)<=10){ sit='Conforme planejado'; cor='ok'; }
+    else if(desvio<0){ sit='Abaixo do planejado'; cor=desvio<-40?'ruim':'medio'; }
+    else { sit='Acima do planejado'; cor=desvio>40?'ruim':'medio'; }
+  } else if(pl>0){ sit=re==null?'Aguardando realizado':'Planejado não realizado'; cor=re==null?'nd':'nd'; }
+  else { sit='Realizado não planejado'; cor='medio'; }
+  return { sit, cor, desvio };
+}
 function mpComparativo(w, acc){
   const p=mpPlano(w); const itens=(p&&p.itens)||[];
   const real=mpRealGrupo(w, acc);
@@ -135,14 +155,7 @@ function mpComparativo(w, acc){
     const [d,proj]=k.split('|');
     const pl=plan[k]||0; const re=real?(real.por[k]||0):null;
     const dif=re==null?null:re-pl;
-    const desvio=(pl>0&&re!=null)?((re-pl)/pl*100):null;
-    let sit, cor;
-    if(pl>0&&re!=null&&re>0){
-      if(Math.abs(desvio)<=10){ sit='Conforme planejado'; cor='ok'; }
-      else if(desvio<0){ sit='Abaixo do planejado'; cor=desvio<-40?'ruim':'medio'; }
-      else { sit='Acima do planejado'; cor=desvio>40?'ruim':'medio'; }
-    } else if(pl>0){ sit=re==null?'Aguardando realizado':'Planejado não realizado'; cor=re==null?'nd':'nd'; }
-    else { sit='Realizado não planejado'; cor='medio'; }
+    const {sit,cor,desvio}=mpSitDe(pl,re);
     return { data:d, projeto:proj, desc:(planDesc[k]||[]).join(' · '), plan:pl, real:re, dif, desvio, sit, cor };
   });
   const totPlan=Object.values(plan).reduce((s,h)=>s+h,0);
@@ -1148,20 +1161,20 @@ document.addEventListener('click', async (e)=>{
     const okS=await mpSalvar(); if(okS===false&&mp.sujo) return;
     const pAtual=mpPlano(w);
     const j=await mpApi({acao:'enviar', semana:w, base:(pAtual&&pAtual.atualizadoEm)||''});
-    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; toast('Planejamento enviado para aprovação.','ok'); }
+    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; mpTiraDecisoes(j.plano); toast('Planejamento enviado para aprovação.','ok'); }
     else toast((j&&j.erro)||'Falha ao enviar.', j&&j.conflito?'warn':'err');
     if(j&&j.plano) mp.meu[w]={plano:j.plano};
     mp.rascW=''; renderMinhaSemana(); return; }
   if(t.hasAttribute('data-mp-retirar')){
     const j=await mpApi({acao:'retirar', semana:w, base:(p&&p.atualizadoEm)||''});
-    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; toast('Envio retirado — o plano voltou para elaboração.','ok'); }
+    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; mpTiraDecisoes(j.plano); toast('Envio retirado — o plano voltou para elaboração.','ok'); }
     else toast((j&&j.erro)||'Falha ao retirar.', 'err');
     if(j&&j.plano) mp.meu[w]={plano:j.plano};
     mp.rascW=''; renderMinhaSemana(); return; }
   if(t.hasAttribute('data-mp-reabrir')){
     if(!window.confirm('Reabrir o planejamento aprovado? Uma nova versão será criada e precisará de nova aprovação; a versão aprovada fica no histórico.')) return;
     const j=await mpApi({acao:'reabrir', semana:w, base:(p&&p.atualizadoEm)||''});
-    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; toast(`Planejamento reaberto (versão ${j.plano.versao}).`,'ok'); }
+    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; mpTiraDecisoes(j.plano); toast(`Planejamento reaberto (versão ${j.plano.versao}).`,'ok'); }
     else toast((j&&j.erro)||'Falha ao reabrir.','err');
     if(j&&j.plano) mp.meu[w]={plano:j.plano};
     mp.rascW=''; renderMinhaSemana(); return; }
@@ -1170,7 +1183,7 @@ document.addEventListener('click', async (e)=>{
     if(!window.confirm('Aprovar este planejamento? Ele ficará bloqueado para edição.')) return;
     const idPl=t.getAttribute('data-mp-aprovar');
     const j=await mpApi({acao:'decidir', id:idPl, decisao:'aprovar', base:t.getAttribute('data-mp-base')||''});
-    if(j&&j.ok){ toast('Planejamento aprovado.','ok');
+    if(j&&j.ok){ toast('Planejamento aprovado — a pessoa vê no 📥 Inbox dela.','ok');
       estado.inbox.planos=((estado.inbox.planos)||[]).filter(x=>x.id!==idPl); pintaBadgeInbox();
       mp.meu={}; mp.meuB={}; mp.rel=null; }   // invalida caches: o status novo aparece na hora (cabeçalho, Início e relatórios)
     else toast((j&&j.erro)||'Falha ao aprovar.','err');
@@ -1182,7 +1195,7 @@ document.addEventListener('click', async (e)=>{
     if(!coment){ if(fb){ fb.hidden=false; fb.className='ap-fb err'; fb.textContent='O comentário é obrigatório na devolução.'; } return; }
     const idPl=t.getAttribute('data-mp-devconf');
     const j=await mpApi({acao:'decidir', id:idPl, decisao:'devolver', comentario:coment, base:t.getAttribute('data-mp-base')||''});
-    if(j&&j.ok){ toast('Planejamento devolvido para ajustes.','ok'); fechaModal();
+    if(j&&j.ok){ toast('Planejamento devolvido para ajustes — a pessoa vê no 📥 Inbox dela.','ok'); fechaModal();
       estado.inbox.planos=((estado.inbox.planos)||[]).filter(x=>x.id!==idPl); pintaBadgeInbox();
       mp.meu={}; mp.meuB={}; mp.rel=null; }   // invalida caches: status novo na hora
     else if(fb){ fb.hidden=false; fb.className='ap-fb err'; fb.textContent=(j&&j.erro)||'Falha ao devolver.'; }
@@ -1268,6 +1281,19 @@ function planGateCarrega(w){
   const p=mpApi({acao:'meu', semana:w}).then(j=>{ if(j&&j.ok){ mp.meu[w]={plano:j.plano||null}; return mp.meu[w].plano; } throw new Error((j&&j.erro)||'plano'); })
     .catch(()=>undefined).then(x=>{ delete mp.meuP[w]; return x; });
   mp.meuP[w]=p; return p;
+}
+// ⚡ Pré-carga (login-perf P3, 2026-11-28): com a trava LIGADA, a 1ª gravação da semana esperava `POST ?plan=1` (+1 ida) antes
+// do POST do apontamento. As telas que gravam horas (⏱ Apontar, 🛠 Gestão, 📆 Hoje) pedem o plano da semana de HOJE ao
+// serem desenhadas — dispara-e-segue, no máximo uma vez por semana e sessão (falha silenciosa: o `planGate` lê de novo quando
+// a pessoa realmente grava). Sem trava ligada ou sem identidade, nada é pedido.
+const _pgPre={};
+function planGatePreCarrega(){
+  try{
+    if(!planGateAtivo()) return;
+    const id=idApontar(); if(!(id&&id.accountId)) return;
+    const w=semChave(hojeSP()); const mp=estado.minhasemana; if(_pgPre[w]||(mp&&mp.meu&&mp.meu[w]!==undefined)) return;
+    _pgPre[w]=true; planGateCarrega(w);
+  }catch(e){}
 }
 // A porta: devolve true para seguir com o apontamento. `dias` = um dia ou uma lista ('AAAA-MM-DD').
 async function planGate(dias){

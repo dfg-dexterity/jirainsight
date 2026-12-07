@@ -244,6 +244,7 @@ async function tftExecuta(t){ if(!t||!t.L||t.executando) return;
     } else toast(`⚠ Transferência de ${t.k} incompleta — ${t.k} não foi excluído.`,'warn');
     estado.apontar.porData={}; estado.apontar.recentes=null; invalidaCacheDados();
     if(tftVisivel(t)) tftRender(); else if(estado.vista==='gestao') renderGestao();
+    if(estado.vista==='reuvinc'&&typeof renderReuVinc==='function') renderReuVinc();   // 🔗 Vincular a tickets: o original saiu da lista (tkPoda) — redesenha por baixo do modal
   }
 }
 function tftConfere(){ const t=_tft; if(!t) return;

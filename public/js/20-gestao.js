@@ -10,7 +10,7 @@ const GX_RE_AGUARDA_CLIENTE=/aguard|pendente.*client|waiting/i;
 function carregaGestao(forca){
   const g=estado.gestao; if(!g.ate) g.ate=somaDias(hojeSP(),30);
   g.carregando=true; g.erro='';
-  const nc=forca||g.paiSujo;   // 🧩 depois de trocar um pai, a próxima leitura não pode vir do cache antigo do servidor
+  const nc=forca||g.paiSujo||tkNocache();   // 🧩 depois de trocar um pai, a próxima leitura não pode vir do cache antigo do servidor; 🪦 nem depois de uma escrita
   fetch(`/api/vencimentos?ate=${encodeURIComponent(g.ate)}&incluirSemVenc=1${nc?'&nocache=1':''}`)
     .then(r=>r.json()).then(j=>{ g.carregando=false;
       if(j.erro){ g.erro=j.erro; } else { if(typeof aphReaplica==='function') aphReaplica(j); g.dados=j; if(nc) g.paiSujo=false; }
@@ -327,17 +327,17 @@ async function gxStatusLote(){
   for(const {k, nome} of tarefas){
     if(fb){ fb.hidden=false; fb.className='alx-fb ap-fb'; fb.textContent=`Aplicando em ${k}… (${ok+erros.length+1}/${tarefas.length})`; }
     try{
-      const lj=await fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({listar:true,issue:k,email:id.email,token:id.token})}).then(x=>x.json());
+      const lj=await apTransicoes(k,id);   // ⚡ a lista de opções do ticket pode já estar em cache (pré-busca do ▾ — 13)
       const tr=((lj&&lj.transicoes)||[]).find(t=>String(t.nome||'').toLowerCase()===nome.toLowerCase());
       if(!tr){ erros.push(`${k}: não tem a transição "${nome}" no status atual`); continue; }
+      // lido ANTES da transição: o ticket concluído sai da base assim que a resposta chega (🪦 tkSaiu, 01) e o histórico perderia o "de"
+      const gtk=((estado.gestao.dados&&estado.gestao.dados.tickets)||[]).find(x=>x.k===k);
       const ej=await fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({issue:k,transitionId:tr.id,email:id.email,token:id.token})}).then(x=>x.json());
+        body:JSON.stringify({issue:k,transitionId:tr.id,destino:(/^(new|indeterminate|done)$/.test(tr.categoria||'')&&(tr.para||tr.nome))?{nome:tr.para||tr.nome,categoria:tr.categoria}:undefined,email:id.email,token:id.token})}).then(x=>x.json());
       if(!ej.ok){ erros.push(`${k}: ${ej.erro||'transição falhou'}`); continue; }
       if(texto){ try{ await fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({comentar:true,issue:k,texto,email:id.email,token:id.token})}); }catch(e){} }
       ok++;
-      const gtk=((estado.gestao.dados&&estado.gestao.dados.tickets)||[]).find(x=>x.k===k);
       logAcao({acao:'status', t:k, de:(gtk&&gtk.status)||'—', para:tr.para||nome, ok:true}, false);
       if(gtk&&tr.para) gtk.status=tr.para;
       delete estado.gestao.sel[k];
@@ -410,7 +410,8 @@ function abreModalTicket(k, volta, opts){
     return !!(_gxDet&&_gxDet.k===k&&document.getElementById('gx-det-carregando')&&m&&!m.hidden); };
   const voltaFicha=()=>(_gxDet&&_gxDet.pilha&&_gxDet.pilha.length)?`<button class="btn" data-gx-det-volta>↩ Voltar a ${esc(_gxDet.pilha[_gxDet.pilha.length-1])}</button>`:'';
   const volt=()=>(_gxDet&&_gxDet.volta!=null)?`<button class="btn" data-tkb-volta="${escA(_gxDet.volta)}">↩ Voltar à busca</button>`:'';
-  fetch(`/api/vencimentos?detalhe=${encodeURIComponent(k)}${(typeof aphFichaSuja==='function'&&aphFichaSuja())?'&nocache=1':''}`).then(r=>r.json()).then(j=>{
+  const bqSujo=!!(typeof estado!=='undefined'&&estado.bq&&estado.bq.sujoK&&estado.bq.sujoK[k]);
+  fetch(`/api/vencimentos?detalhe=${encodeURIComponent(k)}${(bqSujo||(typeof aphFichaSuja==='function'&&aphFichaSuja()))?'&nocache=1':''}`).then(r=>r.json()).then(j=>{
     if(!meu()) return;
     if(j.erro){ abreModal(`<h2>🔍 ${esc(k)}</h2><div class="erro">${esc(j.erro)}</div>
       <div class="alx-modal-acoes">${volt()}${voltaFicha()}<button class="btn" id="gx-fechar">Fechar</button></div>`); return; }
@@ -450,6 +451,7 @@ function renderModalTicket(d){
     <details ${(wl.porPessoa||[]).length?'open':''}><summary>⏱ Horas apontadas — ${fmtH(wl.totalSeg||0)}</summary>
       <div style="margin:6px 0;display:flex;gap:6px;flex-wrap:wrap">${pessoas||'<span class="muted small">nenhum apontamento</span>'}</div>
       ${lancs?`<div class="muted small" style="margin:4px 0 2px">Últimos lançamentos:</div>${lancs}`:''}</details>
+    ${typeof bqFichaHTML==='function'?bqFichaHTML(d):''}
     <details ${(d.comentarios||[]).length?'open':''}><summary>💬 Comentários (${d.nComentarios||0})</summary>
       ${coms||'<div class="muted small" style="margin-top:6px">Nenhum comentário.</div>'}</details>
     <details><summary>📎 Anexos (${(d.anexos||[]).length})</summary>
@@ -459,6 +461,7 @@ function renderModalTicket(d){
       <button class="btn" data-hj-timer-k="${escA(d.k)}" data-hj-timer-t="${escA((d.resumo||'').slice(0,120))}" data-tip="Inicia o cronômetro neste ticket (pílula em todas as telas; ■ vira apontamento com a hora real)">▶ Cronômetro</button>
       <button class="btn" data-gx-st="${escA(d.k)}">🔁 Status</button>
       <button class="btn" data-gx-det-com="${escA(d.k)}">💬 Comentar</button>
+      ${typeof bqBotaoHTML==='function'?bqBotaoHTML(d.k,'btn','⛔ Bloqueio'):''}
       <button class="btn" data-gx-trf="${escA(d.k)}" data-tip="Levar este chamado para dentro de outro: vira sub-tarefa (se o destino aceitar) ou apontamento de horas">🔀 Transformar em atividade</button>
       <button class="btn" data-tft-abre="${escA(d.k)}" data-tip="Transferir ticket: leva TODO o histórico (comentários, anexos, vínculos, filhos, horas e status) para outro ticket, de qualquer projeto — e exclui este">🔗 Transferir ticket</button>
       <button class="btn" data-gx-conv="${escA(d.k)}" data-tip="Convida pessoas do time a apontar horas neste ticket — cada uma confirma com 1 clique e o aviso vai por chat individual do Teams">📨 Convidar para apontar</button>
@@ -715,6 +718,7 @@ async function gxAplicaEpico(p){
   }catch(e){ ctx.aplicando=false; if(fb){ fb.className='ap-fb err'; fb.textContent='Erro de rede: '+(e.message||e); } if(bt) bt.disabled=false; }
 }
 function renderGestao(){
+  planGatePreCarrega();   // ⚡ trava do planejamento ligada: o plano da semana já está a caminho quando a pessoa apontar (04)
   _gxRiscoW=new WeakMap();   // risco recalculado por render (os tickets podem ter mudado no lugar)
   const cont=document.getElementById('conteudo');
   const g=estado.gestao;
@@ -736,7 +740,7 @@ function renderGestao(){
   const nSel=gxSelKeys().length;
   const todosVis=lista.length>0&&lista.every(t=>g.sel[t.k]);
   const chk=(t)=>`<input type="checkbox" class="gx-chk" data-k="${escA(t.k)}" ${g.sel[t.k]?'checked':''} aria-label="selecionar ${escA(t.k)}">`;
-  const linkK=(t)=>`<a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener" title="Abrir no Jira">${esc(t.k)} ↗</a>`;
+  const linkK=(t)=>`<a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener" title="Abrir no Jira">${esc(t.k)} ↗</a>${typeof bqSeloHTML==='function'?bqSeloHTML(t.k):''}`;
   const tratado=(t)=>((cfg.tratados||{})[t.k]?` <span class="gx-trat" title="Marcado como tratado no painel">✓ tratado</span>`:'');
   const riscoBadge=(t)=>{ const r=gxRiscoM(t,hoje);
     return `<span class="aloc-badge ${r.cls}" title="Score ${r.s}/100 — considera atraso, falta de atualização, prioridade, estouro de estimativa e ausência de responsável">${r.rot}</span>`; };
@@ -747,6 +751,7 @@ function renderGestao(){
     <button data-gx-r="${escA(t.k)}|PROX" title="Reprogramar para a próxima segunda">próx. sem</button>
     <button data-gx-r="${escA(t.k)}|DATA" title="Escolher a data no modal">📅</button>
     <button data-gx-msg="${escA(t.k)}" title="Pedir atualização (comentário no Jira)">💬</button>
+    ${typeof bqBotaoHTML==='function'?bqBotaoHTML(t.k,'gx-bq','⛔ bloqueio'):''}
     <button data-gx-st="${escA(t.k)}" title="Alterar o status deste ticket no Jira (transição no seu usuário)">🔁 status</button>
     <button data-gx-trf="${escA(t.k)}" title="Transformar em atividade: levar este chamado para dentro de outro (sub-tarefa ou apontamento)">🔀 transformar</button>
     <button data-gx-conv="${escA(t.k)}" title="Convidar pessoas do time a apontar horas neste ticket (aviso por chat individual)">📨 convidar</button>

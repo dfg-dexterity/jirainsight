@@ -11,6 +11,7 @@
 // Nesta etapa a tela é só LEITURA: o 📝 Atualizar (modelos de comentário) e a edição da situação entram depois e
 // se encaixam nos ganchos marcados com data-sr-slot (coluna de ação da linha e rodapé da situação).
 estado.sr=estado.sr||{ proj:'', dados:null, chave:'', carregando:'', erro:'', cache:{}, sujo:false, cab:null, cabB:false,
+  horas:{aberto:false,w:'',cache:{},carregando:'',erro:{}},
   cabErro:'', cabProj:'', cabRev:'', edit:false, rasc:null, cabConf:null, cabSalvando:false, histAberto:false, resp:'', soSem:false, catB:false, mais:'', achar:null, acharRele:'' };
 const SR_PROJ_KEY='jirainsight_sr_proj_v1';   // último projeto aberto, só neste navegador
 const SR_CACHE_MIN=3;
@@ -18,7 +19,8 @@ const SR_SO_GESTORES=false;                   // espelho da constante do servido
 // Tipos fixos: são o "semáforo" do item e o que a tela reconhece no marcador do comentário.
 const SR_TIPOS={ concluido:{ic:'✅',rot:'Concluído',cor:'good'}, andamento:{ic:'▶️',rot:'Em andamento',cor:''},
   aguardando:{ic:'⏳',rot:'Aguardando cliente',cor:'warn'}, bloqueado:{ic:'⛔',rot:'Bloqueado',cor:'bad'},
-  replanejado:{ic:'📅',rot:'Nova data prevista',cor:'warn'}, bug:{ic:'🐞',rot:'Bug',cor:''} };
+  replanejado:{ic:'📅',rot:'Nova data prevista',cor:'warn'}, bug:{ic:'🐞',rot:'Bug',cor:''},
+  noprazo:{ic:'🟢',rot:'No prazo, sem risco',cor:'good'} };   // 👍 No prazo (2026-11-19): marca de um clique na linha
 const SR_CAMPOS={ proximo:{rot:'Próximo passo',tipo:'text'}, data:{rot:'Data',tipo:'date'}, prazo:{rot:'Prazo',tipo:'date'},
   quem:{rot:'Quem',tipo:'pessoa'}, motivo:{rot:'Motivo',tipo:'text'}, detalhe:{rot:'Detalhe',tipo:'text'}, impacto:{rot:'Impacto',tipo:'text'} };
 const SR_TPLS_PADRAO=[
@@ -30,6 +32,7 @@ const SR_TPLS_PADRAO=[
   { id:'t-bug-analise', tipo:'bug',         rot:'Bug — em análise',               texto:'Bug em análise: {detalhe}. Próximo passo: {proximo}.' },
   { id:'t-bug-corr',    tipo:'bug',         rot:'Bug — correção em andamento',    texto:'Correção em andamento: {detalhe}. Previsão de entrega: {data}.' },
   { id:'t-bug-valid',   tipo:'bug',         rot:'Bug — aguardando validação',     texto:'Correção entregue, aguardando validação de {quem} até {data}.' },
+  { id:'t-noprazo',     tipo:'noprazo',     rot:'No prazo, sem risco',            texto:'Planejado e sem risco: segue no prazo de {data}.' },
 ];
 const SR_SEMAFORO={ verde:{ic:'🟢',rot:'No rumo'}, amarelo:{ic:'🟡',rot:'Atenção'}, vermelho:{ic:'🔴',rot:'Crítico'} };
 // ---- 🧩 Tipos de item fora do relatório (2026-11-05, a pedido do usuário: "excluir alguns tipos de itens que não precisam
@@ -185,7 +188,13 @@ function srAcoesLinhaHTML(k){
   const K=escA(k);
   // Só `title` + `aria-label` (sem data-tip: os dois juntos mostravam dois tooltips no desktop).
   const bt=(attr,cls,ic,rot,tip)=>`<button class="gp-mini ${cls}" ${attr}="${K}" title="${escA(tip)}" aria-label="${escA(rot+' '+k)}">${ic} <span class="sr-rot">${esc(rot)}</span></button>`;
-  return bt('data-sr-at','sr-at','📝','Atualizar','Publica um status report no ticket: escolha o modelo, preencha e publique (comentário, nova data e status no mesmo passo)')
+  // 👍 No prazo: só para o que ainda não venceu (vencido não está "no prazo") e não foi marcado hoje.
+  const t=srItem(k); const hoje=hojeSP();
+  const okJa=!!(t&&t.sr&&t.sr.dia===hoje&&srTipoDe(t.sr.rot)==='noprazo');
+  const okVale=!!t&&!(t.venc&&t.venc<hoje)&&!okJa;
+  const ok=okVale?bt('data-sr-ok','sr-ok','👍','No prazo','Marca com um clique que o item está planejado, no prazo e sem risco: publica um status report curto no ticket ("🟢 No prazo, sem risco")')
+    :(okJa?`<span class="gp-mini sr-ok-feito" title="Marcado hoje como no prazo e sem risco" aria-label="${escA('Marcado hoje como no prazo: '+k)}">👍 <span class="sr-rot">Marcado</span></span>`:'');
+  return ok+bt('data-sr-at','sr-at','📝','Atualizar','Publica um status report no ticket: escolha o modelo, preencha e publique (comentário, nova data e status no mesmo passo)')
     +bt('data-sr-fim','sr-fim','✅','Concluir','Conclui o ticket no Jira, com um comentário de status report já pronto (você pode editar ou apagar)')
     +bt('data-sr-resp','sr-resp','👤','Transferir','Passa o ticket para outra pessoa, com um comentário que a marca (o Jira avisa)')
     +`<button class="gp-mini sr-mais-b" data-sr-mais="${K}" aria-haspopup="menu" aria-expanded="false" aria-label="Mais ações de ${escA(k)}" title="Mais ações: mudar status, apontar horas, comentar, reagendar">⋯</button>`;
@@ -207,7 +216,7 @@ function srLinhaHTML(t,c){
   const dup=srDiasDesde(c.hoje,t.up);
   if(dup!=null&&dup>=c.N) selos.push(`<span class="sr-sel" data-tip="Última movimentação no Jira (campo 'atualizado').">🕓 mexido há ${dup} d</span>`);
   return `<div class="sr-row" data-sr-k="${escA(t.k)}">
-    <div class="sr-c-k"><a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener">${esc(t.k)} ↗</a> <button class="gp-mini" data-gx-det="${escA(t.k)}" data-tip="Ficha completa do ticket (descrição, comentários, horas) sem abrir o Jira">🔍</button></div>
+    <div class="sr-c-k"><a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener">${esc(t.k)} ↗</a>${typeof bqSeloHTML==='function'?' '+bqSeloHTML(t.k):''} <button class="gp-mini" data-gx-det="${escA(t.k)}" data-tip="Ficha completa do ticket (descrição, comentários, horas) sem abrir o Jira">🔍</button></div>
     <div class="sr-c-res" title="${escA(t.resumo||'')}">${t.bug?'<span class="sr-bug" data-tip="Tipo do ticket: '+escA(t.t||'bug')+'">🐞</span> ':''}${esc(t.resumo||'—')}${t.pai?` <span class="muted small" data-tip="Ticket pai">🧩 ${esc(t.pai)}</span>`:''}</div>
     <div class="sr-c-resp">${t.resp?esc(srPrimeiro(t.resp)):'<span class="muted">—</span>'}</div>
     <div class="sr-c-venc">${venc}</div>
@@ -357,6 +366,238 @@ function srCabHTML(sub,c){
   const proj=srProjAtual();
   return `<div class="card full sr-topo"><h2>📋 Status report <span>${sub}</span></h2>${srFiltrosHTML(c)}${proj?srAcoesHTML(proj):''}</div>`;
 }
+// ---- ⏱ Horas da semana — planejado × apontado (2026-11-20; dados e conta em 20e-status-horas.js) ----
+// A seção é um <details> recolhido: NADA é lido enquanto fechado. `srhPinta` troca só o corpo e o resumo (nunca chama renderSr:
+// não pode fechar o ⋯, o formulário da situação nem tirar o foco do campo de busca).
+const SRH_DIAS=['dom','seg','ter','qua','qui','sex','sáb'];
+function srhIdOk(){ const id=(typeof idApontar==='function')?idApontar():null; return !!(id&&id.accountId); }
+function srhDiaRot(d){ return `${SRH_DIAS[diaSemana(d)]} ${srDm(d)}`; }
+function srhPct(v){ return v==null?'—':`${Math.round(v)}%`; }
+function srhContexto(){
+  if(typeof srhCalc!=='function') return null;
+  const h=srhEstado(); const proj=srProjAtual(); if(!proj) return null;
+  const jan=srhJanela(hojeSP(), h.w);
+  const dd=srhDados(jan.w);
+  return { h, proj, jan, dd, c:dd?srhCalc(proj,jan,dd):null };
+}
+function srhResumoTxt(x){
+  const j=x.jan; const base=`semana de ${srDm(j.de)} · até ${j.atual?'ontem, ':''}${srDm(j.ate)}`;
+  if(!x.c) return base;
+  const r=srhResumo(x.c);
+  return `${base} · ${mpH(r.real)} de ${mpH(r.plan)}${r.exec!=null?` (${srhPct(r.exec)})`:''}`;
+}
+function srhSecaoHTML(){
+  if(typeof srhCalc!=='function') return '';
+  const x=srhContexto(); if(!x) return '';
+  return `<details class="card full sr-horas" id="sr-horas"${x.h.aberto?' open':''}>
+    <summary><b>⏱ Horas da semana — planejado × apontado</b> <span class="muted small" id="sr-horas-res">${esc(srhResumoTxt(x))}</span></summary>
+    <div id="sr-horas-corpo">${x.h.aberto?srhCorpoHTML():''}</div></details>`;
+}
+function srhCelulaHTML(c,d){
+  const rot=srhDiaRot(d);
+  const tipTot=`${mpH(c.tot)} no dia em todos os projetos`;
+  let inner, cls='', tip;
+  if(c.aus&&!c.re&&!(c.pl>0)){ inner='<span class="muted small">aus.</span>'; tip=`${rot}: ausente, feriado ou fora do plano — ${tipTot}`; }
+  else if(c.pl==null){
+    inner=c.re>0?`<span class="ct-sem na">${esc(mpH(c.re))}</span> <i class="muted small">/ —</i>`:'<span class="muted">·</span>';
+    tip=`Sem plano · apontado ${mpH(c.re)} neste projeto · ${tipTot}`;
+  } else if(c.cor===''){ inner='<span class="muted">·</span>'; tip=`Nada planejado nem apontado neste projeto · ${tipTot}`; }
+  else {
+    cls={ok:'ok',medio:'aten',ruim:'crit'}[c.cor]||'na';
+    const sym=(c.pl>0&&c.re===0)?'∅':(c.cor==='ok'?'✓':(c.re>c.pl?'▲':'▼'));
+    inner=`<span class="ct-sem ${cls}">${sym} ${esc(mpH(c.re))}</span> <i class="muted small">/ ${esc(mpH(c.pl))}</i>`;
+    tip=`Planejado ${mpH(c.pl)} · apontado ${mpH(c.re)} neste projeto${c.desvio!=null?` (${c.desvio>0?'+':''}${Math.round(c.desvio)}%)`:''} · ${tipTot}`;
+  }
+  return `<td data-rot="${escA(rot)}" data-tip="${escA(tip)}">${inner}<small class="sr-h-dia">dia ${esc(mpH(c.tot))}</small></td>`;
+}
+function srhSemanaCorpoHTML(){
+  const x=srhContexto(); if(!x) return '';
+  const { h, proj, jan }=x; const w=jan.w;
+  if(!srhIdOk()) return `<div class="estado">Para ver o planejado × apontado do time, identifique-se.</div>
+    <button class="btn" data-sr-h-id="1">🔑 Identificar-me</button>`;
+  const nav=`<div class="sr-h-nav">
+    <button class="gp-mini" data-sr-h-nav="-1" aria-label="Semana anterior"${w<=mtsSoma(jan.wPad,-7*SRH_SEMANAS_MAX)?' disabled':''}>‹</button>
+    <b>Semana de ${esc(srDm(jan.de))} a ${esc(srDm(mtsSoma(jan.de,6)))}</b> <span class="muted small">${jan.atual?`até ontem, ${esc(srDm(jan.ate))}`:'semana fechada'}</span>
+    <button class="gp-mini" data-sr-h-nav="1" aria-label="Semana seguinte"${jan.padrao?' disabled':''}>›</button>
+    ${jan.padrao?'':'<button class="gp-mini" data-sr-h-nav="0">esta semana</button>'}
+    <button class="gp-mini" data-sr-h-refresh="1" aria-label="Atualizar as horas" data-tip="Relê os planos e os apontamentos da semana">↻</button></div>`;
+  if(h.erro[w]) return `${nav}<div class="erro"><strong>Falha ao carregar.</strong> ${esc(h.erro[w])} <button class="btn" data-sr-h-retry="1" style="margin-left:10px">Tentar de novo</button></div>`;
+  if(!x.c) return `${nav}<div class="estado">Lendo os planos e os apontamentos da semana…</div>`;
+  const c=x.c; const t=c.tot;
+  const avisos=[];
+  if(jan.padrao&&jan.w!==semChave(jan.hoje)) avisos.push('A semana corrente ainda não tem dia fechado — mostrando a semana passada.');
+  if(!c.temPlanos) avisos.push(`Não consegui ler os planos (${x.dd.planoErro||'erro'}): só o apontado aparece.`);
+  if(c.antesVig) avisos.push('O Meu Planejamento ainda não era usado nesta semana: só o apontado é mostrado.');
+  avisos.push('Hoje não entra: o dia ainda não acabou.');
+  const kpi=(v,l,tip)=>`<div class="vg-k"${tip?` data-tip="${escA(tip)}"`:''}><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  const kpis=`<div class="sr-h-kpis">${kpi(esc(mpH(t.plan)),'Planejado')}${kpi(esc(mpH(t.real)),'Apontado')}${kpi(srhPct(t.exec),'Execução')}
+    ${kpi(esc(mpH(t.foraDoPlano)),'Fora do plano','Horas apontadas neste projeto em dias sem atividade planejada nele (ou por quem não tem plano na semana)')}</div>
+    ${t.semPlano?`<div class="muted small">${t.semPlano} pessoa(s) sem plano na semana.</div>`:''}`;
+  let tabela;
+  if(!c.pessoas.length) tabela='<div class="sr-vazio">Ninguém planejou nem apontou neste projeto nesta semana.</div>';
+  else {
+    const head=`<tr><th scope="col">Pessoa</th>${c.dias.map(d=>`<th scope="col">${esc(srhDiaRot(d.d))}</th>`).join('')}<th scope="col">Projeto (apontado / planejado)</th><th scope="col">Dia todo</th><th scope="col">Outros projetos</th></tr>`;
+    const linhas=c.pessoas.map(p=>{
+      const selo=p.temPlano?`<span class="sr-sel">${esc(MP_STATUS[p.status]||p.status||'plano')}${(p.status==='elaboracao'||p.status==='devolvido')?' ✎':''}</span>`:'<span class="sr-sel">sem plano</span>';
+      const sit=p.temPlano&&p.plan>0?mpSitDe(p.plan,p.real):null;
+      const clsP=sit?({ok:'ok',medio:'aten',ruim:'crit'}[sit.cor]||'na'):'na';
+      return `<tr data-sr-h-p="${escA(p.a)}" role="button" tabindex="0" aria-label="${escA(p.nome)}: ver onde foi o tempo">
+        <th scope="row">${esc(p.nome)} ${selo}</th>${c.dias.map(d=>srhCelulaHTML(p.dias[d.d],d.d)).join('')}
+        <td data-rot="Projeto">${esc(mpH(p.real))}${p.temPlano?` <i class="muted small">/ ${esc(mpH(p.plan))}</i> <span class="ct-sem ${clsP}">${srhPct(p.exec)}</span>`:' <i class="muted small">/ —</i>'}</td>
+        <td data-rot="Dia todo" data-tip="${escA(p.temPlano?`de ${mpH(p.planTot)} planejadas em todos os projetos`:'sem plano na semana')}">${esc(mpH(p.tot))}</td>
+        <td data-rot="Outros projetos">${esc(mpH(p.outros))} <span class="muted small">ver ›</span></td></tr>`; }).join('');
+    const foot=`<tr><th scope="row">Total</th>${c.dias.map(d=>{ const q=t.porDia[d.d]; return `<td data-rot="${escA(srhDiaRot(d.d))}">${esc(mpH(q.re))} <i class="muted small">/ ${esc(mpH(q.pl))}</i></td>`; }).join('')}
+      <td data-rot="Projeto">${esc(mpH(t.real))} <i class="muted small">/ ${esc(mpH(t.plan))}</i></td><td></td><td></td></tr>`;
+    tabela=`<div class="scroll-x"><table class="mp-tab-mini sr-h-tab"><caption class="sr-h-sronly">Horas planejadas e apontadas por pessoa e por dia neste projeto</caption>
+      <thead>${head}</thead><tbody>${linhas}</tbody><tfoot>${foot}</tfoot></table></div>`;
+  }
+  const leg=`<div class="muted small sr-h-leg">✓ até ±10% do planejado · ▲▼ até ±40% (amarelo) · além disso, vermelho · ∅ planejado sem apontamento · — sem plano.
+    <button class="lnk-ficha" data-sr-h-planrel="1">📊 abrir no Planejamento do time</button></div>`;
+  return `${nav}${avisos.map(a=>`<div class="muted small sr-h-av">${esc(a)}</div>`).join('')}${kpis}${tabela}${leg}`;
+}
+function srhPinta(){
+  const corpo=document.getElementById('sr-horas-corpo'); const res=document.getElementById('sr-horas-res');
+  const x=srhContexto(); if(!x) return;
+  if(res) res.textContent=srhResumoTxt(x);
+  if(corpo&&x.h.aberto) corpo.innerHTML=srhCorpoHTML();
+}
+function srhAoChegar(){ if(estado.vista==='statusrep') srhPinta(); }
+function srhLeSemana(forca){ const x=srhContexto(); if(!x||!x.h.aberto||!srhIdOk()) return;
+  if(x.h.modo==='tend'){ if(typeof srhTendCarrega==='function') srhTendCarrega(hojeSP(),x.h.tn,!!forca); return; }   // 📈 em blocos de 4 semanas
+  srhCarrega(x.jan.w,!!forca); }
+function srhAbrePessoa(a){
+  const x=srhContexto(); if(!x||!x.c) return;
+  const p=x.c.pessoas.find(q=>q.a===a); if(!p) return;
+  const jan=x.jan;
+  const tks=p.tickets.length?p.tickets.map(t=>`<li><button class="gp-mini" data-gx-det="${escA(t.k)}">🔍</button> <b>${esc(t.k)}</b> ${esc(t.resumo||'')} <span class="muted">· ${esc(mpH(t.h))}</span></li>`).join(''):'<li class="muted">Nada apontado neste projeto na janela.</li>';
+  const itens=p.itensPlano.length?p.itensPlano.map(i=>`<li>${esc(srhDiaRot(i.d))} · ${esc(i.desc||'(sem descrição)')} <span class="muted">· ${esc(mpH(i.h))}</span></li>`).join(''):`<li class="muted">${p.temPlano?'Nenhuma atividade planejada neste projeto.':'Sem plano na semana.'}</li>`;
+  const base=p.tot||0;
+  const outros=p.outrosProj.length?p.outrosProj.map(o=>`<div class="sr-h-o"><div class="sr-h-o-l"><b>${esc(o.pj)}</b> <span class="muted">${esc(mpH(o.h))} · ${base>0?Math.round(o.h/base*100):0}%</span></div>
+      <div class="sr-h-bar"><i style="width:${base>0?Math.min(100,Math.round(o.h/base*100)):0}%"></i></div>
+      ${o.tks.length?`<div class="muted small">${o.tks.map(t=>`${esc(t.k)} ${esc(mpH(t.h))}`).join(' · ')}</div>`:''}</div>`).join(''):'<div class="muted">Nenhum outro projeto na janela.</div>';
+  abreModal(`<div class="sr-h-modal"><h2>⏱ ${esc(p.nome)} · semana de ${esc(srDm(jan.de))}</h2>
+    <h3>Neste projeto</h3><ul class="sr-h-ul">${tks}</ul>
+    <div class="muted small">Atividades do plano neste projeto</div><ul class="sr-h-ul">${itens}</ul>
+    <h3>Onde mais foi o tempo</h3>${outros}
+    <div class="muted small" style="margin-top:8px">Total na janela: ${esc(mpH(p.tot))} (${esc(mpH(p.real))} neste projeto = ${base>0?Math.round(p.real/base*100):0}%).</div>
+    <div class="alx-modal-acoes"><button class="btn" id="gx-fechar">Fechar</button></div></div>`);
+}
+// ---- R254 · 📈 Tendência das horas do projeto (2026-11-21; dados e conta em 20e-status-horas.js) ----
+// Alternância 📅 Semana | 📈 Tendência no topo do corpo. Nada é lido com a seção fechada nem no modo 📅 Semana.
+function srhModosHTML(h){
+  const b=(m,t)=>`<button type="button" role="tab" data-sr-h-modo="${m}" aria-selected="${h.modo===m?'true':'false'}">${t}</button>`;
+  return `<div class="sr-h-modos" role="tablist" aria-label="Modo da seção de horas">${b('semana','📅 Semana')}${b('tend','📈 Tendência')}</div>`;
+}
+function srhCorpoHTML(){
+  const x=srhContexto(); if(!x) return '';
+  if(!srhIdOk()) return srhSemanaCorpoHTML();
+  return srhModosHTML(x.h)+(x.h.modo==='tend'?srhTendCorpoHTML(x):srhSemanaCorpoHTML());
+}
+// Conta da tendência com o que há em cache (blocos ausentes = semanas "sem leitura").
+function srhTendContexto(x){
+  x=x||srhContexto(); if(!x) return null;
+  const h=x.h, hoje=hojeSP(); const blocos=srhTendBlocos(hoje,h.tn); const dd={};
+  blocos.forEach(b=>{ dd[b.k]=srhTendDadosBloco(b.k,b.corrente); });
+  const t=srhTendCalc(x.proj,hoje,h.tn,dd);
+  const erros=blocos.filter(b=>h.tend.erro[b.k]).map(b=>({ k:b.k, msg:h.tend.erro[b.k] }));
+  const lendo=blocos.some(b=>!dd[b.k]&&!h.tend.erro[b.k]);
+  return { x, h, hoje, blocos, t, erros, lendo, algum:blocos.some(b=>!!dd[b.k]) };
+}
+function srhTendPeriodoTxt(t){ const s=t.semanas; return s.length?`${srDm(s[0].de)} a ${srDm(s[s.length-1].ate)}`:''; }
+function srhTendCorpoHTML(x){
+  const C=srhTendContexto(x); if(!C) return '';
+  const { h, t, erros }=C;
+  const chips=SRH_TEND_OPCOES.map(n=>`<button type="button" class="chip" data-sr-t-n="${n}" aria-pressed="${h.tn===n?'true':'false'}">${n} semanas</button>`).join('');
+  const barra=`<div class="sr-t-barra">${chips}<button class="gp-mini" data-sr-t-refresh="1" aria-label="Atualizar a tendência" data-tip="Relê o bloco da semana corrente e os que falharam">↻</button></div>`;
+  const av=[];
+  const ult=t.semanas[t.semanas.length-1];
+  if(ult&&ult.parcial) av.push('A última semana está em andamento — conta só até ontem.');
+  const antes=t.semanas.filter(s=>s.lido&&s.antesVig).length;
+  if(antes) av.push(`${antes} semana(s) antes do início do Meu Planejamento: só o apontado.`);
+  const semPl=t.semanas.filter(s=>s.lido&&s.parcialPlano).length;
+  if(semPl) av.push(`Não consegui ler os planos de ${semPl} semana(s): só o apontado aparece nelas.`);
+  const falt=t.faltam.length;
+  const avH=()=>av.map(a=>`<div class="muted small sr-h-av">${esc(a)}</div>`).join('');
+  if(!C.algum){
+    if(erros.length) return `${barra}<div class="erro"><strong>Falha ao carregar.</strong> ${esc(erros[0].msg)} <button class="btn" data-sr-t-retry="1" style="margin-left:10px">Tentar de novo</button></div>`;
+    return `${barra}<div class="estado">Lendo ${h.tn} semanas de planos e apontamentos…</div>`;
+  }
+  if(falt) av.push(erros.length?`Não consegui ler ${falt} semana(s) — aparecem como "?" na grade.`:`Lendo mais ${falt} semana(s)…`);
+  const retry=erros.length?`<div class="erro">${esc(erros[0].msg)} <button class="btn" data-sr-t-retry="1" style="margin-left:10px">Tentar de novo</button></div>`:'';
+  const cel=window.innerWidth<=560&&h.tn>8;
+  const kpi=(v,l)=>`<div class="vg-k"><div class="v">${v}</div><div class="l">${l}</div></div>`;
+  const kpis=`<div class="sr-h-kpis">${kpi(esc(mpH(t.tot.plan)),'Planejado')}${kpi(esc(mpH(t.tot.real)),'Apontado')}${kpi(srhPct(t.tot.exec),'Execução')}${kpi(esc(mpH(t.tot.fora)),'Fora do plano')}</div>`;
+  const nota=`<div class="muted small sr-h-av">${esc(srhTendPeriodoTxt(t))} · ${t.n} semanas, uma coluna por semana (segunda a domingo)${cel?' · no celular a grade mostra as últimas 8':''}.</div>`;
+  const leg=`<div class="muted small sr-h-leg">✓ até ±10% do planejado · ▲▼ até ±40% (amarelo) · além disso, vermelho · ∅ planejado sem apontamento · — sem plano · ? semana sem leitura. Clique numa semana ou numa pessoa para detalhar.
+    <button class="lnk-ficha" data-sr-h-planrel="1">📊 abrir no Planejamento do time</button></div>`;
+  return `${barra}${avH()}${av.length?'':''}${retry}${nota}${kpis}${srhTendGraficosHTML(C)}${srhTendGradeHTML(C,cel)}${leg}`;
+}
+function srhTendGraficosHTML(C){
+  const t=C.t;
+  if(typeof tsChart!=='function') return '';
+  const ultParcial=t.semanas.length&&t.semanas[t.semanas.length-1].parcial;
+  const xs=t.semanas;
+  const opts={ altura:'150px', h:140, grupo:'srht', reta:true, tabela:true, fimParcial:!!ultParcial, xlabel:(x)=>srDm(x), readX:(x)=>`sem. ${srDm(x)}`, tituloX:'Semana',
+    drill:(x)=>srhTendVaiSemana(x) };
+  const cor0=(typeof DSH_CORES!=='undefined')?DSH_CORES[0]:'var(--cerceta)', cor1=(typeof DSH_CORES!=='undefined')?DSH_CORES[1]:'var(--muted)';
+  const horas=[
+    { nome:'Apontado', cor:cor0, tipo:'bar', vals:xs.map(s=>({ x:s.w, v:s.lido?s.real:null })) },
+    { nome:'Planejado', cor:cor1, tipo:'line', dash:'5 4', vals:xs.map(s=>({ x:s.w, v:(s.lido&&!s.parcialPlano&&!s.antesVig)?s.plan:null })) } ];
+  const exec=[ { nome:'Execução', cor:cor0, tipo:'line', vals:xs.map(s=>({ x:s.w, v:s.lido&&s.exec!=null&&!s.parcialPlano&&!s.antesVig?s.exec:null })) } ];
+  const card=(nome,graf)=>`<div class="dsh-sm-c"><div class="dsh-sm-h"><span class="dsh-sm-n">${esc(nome)}</span></div>${graf}</div>`;
+  return `<div class="sr-t-graf">${card('Horas no projeto, por semana',tsChart(horas,Object.assign({ unidade:'h', legenda:true, titulo:'Horas apontadas e planejadas neste projeto, por semana' },opts)))}
+    ${card('Execução (apontado ÷ planejado)',tsChart(exec,Object.assign({ unidade:'%', legenda:false, metaY:{ v:100, label:'100% do planejado' }, titulo:'Execução do planejado neste projeto, por semana' },opts,{ tabela:true })))}</div>`;
+}
+function srhTendCelulaHTML(pt,s){
+  const rot=`sem. ${srDm(s.w)}`;
+  if(!pt||!pt.lido) return `<td data-rot="${escA(rot)}" data-tip="Semana sem leitura"><span class="sr-t-c nd">?</span></td>`;
+  if(pt.plan==null){
+    if(pt.real>0) return `<td data-rot="${escA(rot)}" data-tip="${escA(`Sem plano · apontado ${mpH(pt.real)} neste projeto`)}"><span class="sr-t-c nd">${esc(mpH(pt.real))}</span> <i class="muted small">/ —</i></td>`;
+    return `<td data-rot="${escA(rot)}"><span class="muted">—</span></td>`;
+  }
+  if(pt.cor==='') return `<td data-rot="${escA(rot)}"><span class="muted">·</span></td>`;
+  const sym=(pt.plan>0&&pt.real===0)?'∅':(pt.cor==='ok'?'✓':(pt.real>pt.plan?'▲':'▼'));
+  const tip=`Planejado ${mpH(pt.plan)} · apontado ${mpH(pt.real)} neste projeto${pt.exec!=null?` (${Math.round(pt.exec)}%)`:''} · ${pt.sit||''}`;
+  return `<td data-rot="${escA(rot)}" data-tip="${escA(tip)}"><span class="sr-t-c ${escA(pt.cor||'nd')}">${sym} ${pt.exec!=null?srhPct(pt.exec):esc(mpH(pt.real))}</span></td>`;
+}
+function srhTendGradeHTML(C,cel){
+  const t=C.t;
+  if(!t.pessoas.length) return '<div class="sr-vazio">Ninguém planejou nem apontou neste projeto nestas semanas.</div>';
+  const ini=cel?Math.max(0,t.semanas.length-8):0; const sem=t.semanas.slice(ini);
+  const head=`<tr><th scope="col">Pessoa</th>${sem.map(s=>`<th scope="col" tabindex="0" role="button" data-sr-t-w="${escA(s.w)}" aria-label="${escA(`Ver a semana de ${srDm(s.w)}`)}" data-tip="Abrir a semana de ${escA(srDm(s.w))}">${esc(srDm(s.w))}</th>`).join('')}<th scope="col">Janela (apontado / planejado)</th></tr>`;
+  const linhas=t.pessoas.map(p=>{
+    const clsP=p.plan>0?({ok:'ok',medio:'medio',ruim:'ruim'}[mpSitDe(p.plan,p.real).cor]||'nd'):'nd';
+    return `<tr data-sr-t-p="${escA(p.a)}" role="button" tabindex="0" aria-label="${escA(p.nome)}: ver o gráfico da pessoa">
+      <th scope="row">${esc(p.nome)}</th>${sem.map((s,i)=>srhTendCelulaHTML(p.pts[ini+i],s)).join('')}
+      <td data-rot="Janela">${esc(mpH(p.real))}${p.plan>0?` <i class="muted small">/ ${esc(mpH(p.plan))}</i> <span class="sr-t-c ${clsP}">${srhPct(p.exec)}</span>`:' <i class="muted small">/ —</i>'}</td></tr>`; }).join('');
+  const foot=`<tr><th scope="row">Total</th>${sem.map(s=>`<td data-rot="${escA(`sem. ${srDm(s.w)}`)}">${s.lido?`${esc(mpH(s.real))} <i class="muted small">/ ${esc(mpH(s.plan))}</i>`:'?'}</td>`).join('')}
+    <td data-rot="Janela">${esc(mpH(t.tot.real))} <i class="muted small">/ ${esc(mpH(t.tot.plan))}</i></td></tr>`;
+  return `<div class="scroll-x"><table class="mp-tab-mini sr-t-tab"><caption class="sr-h-sronly">Execução do planejado por pessoa e por semana neste projeto</caption>
+    <thead>${head}</thead><tbody>${linhas}</tbody><tfoot>${foot}</tfoot></table></div>`;
+}
+// Vai para o modo 📅 Semana na semana pedida (coluna da grade, ponto do gráfico, linha do modal).
+function srhTendVaiSemana(w){
+  const h=srhEstado(); if(!/^\d{4}-\d{2}-\d{2}$/.test(w||'')) return;
+  const j=srhJanela(hojeSP(),w); h.w=j.padrao?'':j.w; h.modo='semana';
+  if(typeof fechaModal==='function'&&!document.getElementById('modal').hidden) fechaModal();
+  srhLeSemana(false); srhPinta(); estadoParaURL();
+}
+function srhTendAbrePessoa(a){
+  const C=srhTendContexto(); if(!C) return;
+  const p=C.t.pessoas.find(q=>q.a===a); if(!p) return;
+  const xs=C.t.semanas;
+  const cor0=(typeof DSH_CORES!=='undefined')?DSH_CORES[0]:'var(--cerceta)', cor1=(typeof DSH_CORES!=='undefined')?DSH_CORES[1]:'var(--muted)';
+  const graf=(typeof tsChart==='function')?tsChart([
+    { nome:'Apontado', cor:cor0, tipo:'bar', vals:p.pts.map((q,i)=>({ x:xs[i].w, v:q.lido?q.real:null })) },
+    { nome:'Planejado', cor:cor1, tipo:'line', dash:'5 4', vals:p.pts.map((q,i)=>({ x:xs[i].w, v:q.lido&&q.plan!=null?q.plan:null })) } ],
+    { unidade:'h', altura:'150px', h:140, legenda:true, reta:true, tabela:true, tituloX:'Semana', xlabel:(x)=>srDm(x), readX:(x)=>`sem. ${srDm(x)}`, titulo:`Horas de ${p.nome} neste projeto, por semana`,
+      fimParcial:!!(xs.length&&xs[xs.length-1].parcial) }):'';
+  const linhas=p.pts.map((q,i)=>`<li><button class="gp-mini" data-sr-t-w="${escA(xs[i].w)}">ver esta semana</button> sem. ${esc(srDm(xs[i].w))} · ${!q.lido?'<span class="muted">sem leitura</span>':(q.plan==null?`${esc(mpH(q.real))} <span class="muted">(sem plano)</span>`:`${esc(mpH(q.real))} <span class="muted">de ${esc(mpH(q.plan))}${q.exec!=null?` · ${srhPct(q.exec)}`:''}</span>`)}</li>`).join('');
+  abreModal(`<div class="sr-h-modal"><h2>📈 ${esc(p.nome)} · ${C.t.n} semanas</h2>
+    <div class="muted small">${esc(C.x.proj)} · ${esc(srhTendPeriodoTxt(C.t))} · total ${esc(mpH(p.real))}${p.plan>0?` de ${esc(mpH(p.plan))} planejadas (${srhPct(p.exec)})`:''}</div>
+    ${graf}<ul class="sr-h-ul">${linhas}</ul>
+    <div class="alx-modal-acoes"><button class="btn" id="gx-fechar">Fechar</button></div></div>`);
+}
 function renderSr(){
   const cont=document.getElementById('conteudo'); const s=estado.sr;
   s.mais='';
@@ -391,7 +632,8 @@ function renderSr(){
     srBlocoHTML('sem','📅 Esta semana',`vence até ${esc(srDm(c.fimSemana))}`,c.g.semana,c),
     srBlocoHTML('prox','📅 Próxima semana',`vence de ${esc(srDm(somaDias(c.fimSemana,1)))} a ${esc(srDm(c.ate))}`,c.g.proxima,c),
     srBlocoHTML('bug','🐞 Bugs abertos sem data no horizonte','sem data, ou com data depois do horizonte',c.g.bugs,c)].join(''):'';
-  cont.replaceChildren(el(`<div>${srCabHTML(sub,c)}${aviso.length?`<div class="card full sr-aviso">${aviso.map(esc).join('<br>')}</div>`:''}${srSituacaoHTML(c)}${c.todos.length?srKpisHTML(c):''}${vazio}${blocos}${rodape}</div>`));
+  cont.replaceChildren(el(`<div>${srCabHTML(sub,c)}${aviso.length?`<div class="card full sr-aviso">${aviso.map(esc).join('<br>')}</div>`:''}${srSituacaoHTML(c)}${c.todos.length?srKpisHTML(c):''}${srhSecaoHTML()}${vazio}${blocos}${rodape}</div>`));
+  srhLeSemana(false);
   estadoParaURL();
 }
 // ---- 🔎 Achar ticket — "por que não aparece?" (2026-11-12, JI-285: "não aparece o ticket COP-1155 no status report") ----
@@ -476,6 +718,13 @@ function srTextoRelatorio(c){
       else if(t.ult) sit=`💬 ${srPrimeiro(t.ult.por)} ${srDm(t.ult.dia)}: ${(t.ult.texto||'').slice(0,140)}`;
       L.push(`• ${t.k} — ${t.resumo||'—'} (${t.resp?srPrimeiro(t.resp):'sem responsável'})${t.venc?` · vence ${srDm(t.venc)}`:''} · ${t.status||'—'} · ${sit}`); }); };
   bloco('⏰ Vencidos',c.g.vencidos); bloco('📅 Esta semana',c.g.semana); bloco('📅 Próxima semana',c.g.proxima); bloco('🐞 Bugs abertos sem data no horizonte',c.g.bugs);
+  try{ const hx=(typeof srhContexto==='function')?srhContexto():null;
+    if(hx&&hx.h.aberto&&hx.c){ const r=srhResumo(hx.c);
+      L.push('',`⏱ Horas (semana de ${srDm(hx.jan.de)}, até ${srDm(hx.jan.ate)}): ${mpH(r.real)} apontadas de ${mpH(r.plan)} planejadas${r.exec!=null?` (${srhPct(r.exec)})`:''}`);
+      hx.c.pessoas.forEach(p=>L.push(p.temPlano?`• ${srPrimeiro(p.nome)}: ${mpH(p.real)} / ${mpH(p.plan)} (${srhPct(p.exec)})${p.outros>0?` · outros projetos ${mpH(p.outros)}`:''}`:`• ${srPrimeiro(p.nome)}: ${mpH(p.real)} (sem plano)`)); } }catch(e){}
+  try{ const hx=(typeof srhTendContexto==='function')?srhTendContexto():null;   // 📈 tendência (modo 📈 com dados lidos)
+    if(hx&&hx.h.aberto&&hx.h.modo==='tend'&&hx.algum){ L.push('',`📈 Tendência (${hx.t.n} semanas)`);
+      hx.t.semanas.forEach(w=>L.push(w.lido?`• sem. ${srDm(w.w)}: ${mpH(w.real)} de ${mpH(w.plan)}${w.exec!=null?` (${srhPct(w.exec)})`:''}${w.parcial?' (em andamento)':''}`:`• sem. ${srDm(w.w)}: sem leitura`)); } }catch(e){}
   L.push('',srLinkTela(proj));
   return L.join('\n');
 }
@@ -627,6 +876,7 @@ async function srPublica(){
   const aberto=()=>_sr===S;
   const diz=(msg,cls)=>{ const f=document.getElementById('sr-fb'); if(aberto()&&f){ f.hidden=false; f.className='alx-fb ap-fb'+(cls?' '+cls:''); f.textContent=msg; } };
   S.pub=true; if(btn) ocupado(btn,true); diz('Publicando o comentário…','');
+  const prox=srProximo(k);   // ANTES das chamadas: se a transição concluir o ticket, ele sai da lista assim que a resposta chega (🪦 tkSaiu, 01) e o "próximo" não teria de onde partir
   const post=(b)=>fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...b,issue:k,email:id.email,token:id.token})}).then(r=>r.json()).catch(e=>({ ok:false, erro:humanizaErro(e) }));
   // (a) o comentário: falhou, PARA (nada de data/status sem o status report).
   const j1=await post({ comentar:true, texto:txt, ...(menc.length?{mencionar:menc}:{}), ...(interno?{interno:true}:{}) });
@@ -648,7 +898,6 @@ async function srPublica(){
   if(res.st&&res.st.ok){ const trL=(S.trans||[]).find(x=>String(x.id)===String(stId)); logAcao({ acao:'status', t:k, de:t.status||'—', para:(trL&&trL.para)||stNome, motivo:'📋 status report', ok:true },false); }
   salvaCfg();
   // otimista: a linha (e o grupo) já refletem; a próxima leitura real vai sem o cache do servidor
-  const prox=srProximo(k);
   const agora=new Date().toISOString(); const hoje=S.hoje;
   const patch={ sr:{ rot:txt.split('\n')[0].slice(SR_MARCA.length).trim(), por:id.nome||id.email, porId:id.accountId||'', dia:hoje, quando:`${hoje} ${agora.slice(11,16)}`, texto:txt.split('\n').slice(2).join('\n').trim() } };
   if(res.data&&res.data.ok) patch.venc=novaData;
@@ -666,6 +915,36 @@ async function srPublica(){
     abreModal(`<h2>✓ Publicado em ${esc(k)}</h2><ul class="sr-at-res">${linhas.join('')}</ul>
       <div class="alx-modal-acoes">${prox?`<button class="btn primario" data-sr-prox="${escA(prox.k)}">⏭ Próximo item (${esc(prox.k)})</button>`:''}<button class="btn" id="gx-fechar">Fechar</button></div>`);
   } else toast(`Status report publicado em ${k}.`,'ok');
+}
+// ---- 👍 No prazo, sem risco (2026-11-19, a pedido do usuário: "um botão para itens que estão todos ok e sem risco — só
+// marcar que está planejado e sem risco"): UM clique publica o status report curto do modelo de tipo `noprazo` (o
+// personalizado em cfg.srTemplates, se houver, senão o padrão), com {data} = vencimento; em projeto AMS sai como 🔒 nota
+// interna (a mesma regra do 📝). Sem modal; a linha e o selo "sem status report" mudam na hora (otimista).
+const _srOkEmVoo={};
+async function srOkRapido(k){
+  if(_srOkEmVoo[k]) return;
+  const id=idApontar();
+  if(!id){ abreIdentidade('marcar o item como no prazo no Jira',{ depois:()=>srOkRapido(k) }); return; }
+  const t=srItem(k); if(!t) return;
+  const hoje=hojeSP(); if(t.venc&&t.venc<hoje){ toast(`${k} já venceu — use 📝 Atualizar ou 📅 Reagendar.`,'warn'); return; }
+  const tpl=srTemplates().find(x=>x.tipo==='noprazo')||SR_TPLS_PADRAO.find(x=>x.tipo==='noprazo');
+  let txt=srMontaComentario(tpl,{ data:t.venc?dataBR(t.venc):'' });
+  txt=txt.replace(/\s*de \{data\}/,'').replace(/\{\w+\}/g,'').replace(/[ \t]+\./g,'.');
+  const ams=/ams/i.test((estado.sr.dados&&estado.sr.dados.meta&&estado.sr.dados.meta.categoria)||'');
+  _srOkEmVoo[k]=true;
+  const slot=document.querySelector(`[data-sr-ok="${CSS.escape(k)}"]`); if(slot) ocupado(slot,true);
+  let j=null;
+  try{ const r=await fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ comentar:true, texto:txt, ...(ams?{interno:true}:{}), issue:k, email:id.email, token:id.token })});
+    j=await r.json(); }catch(e){ j={ ok:false, erro:humanizaErro(e) }; }
+  delete _srOkEmVoo[k];
+  if(!j||!j.ok){ if(slot&&document.body.contains(slot)) ocupado(slot,false); toast(`Não consegui marcar ${k}: ${(j&&j.erro)||'o Jira recusou.'}`,'warn'); return; }
+  logAcao({ acao:'status-report', t:k, para:tpl.rot, motivo:'👍 no prazo, sem risco', ok:true },false);
+  salvaCfg();
+  const agora=new Date().toISOString();
+  srAplicaLocal(k,{ sr:{ rot:txt.split('\n')[0].slice(SR_MARCA.length).trim(), por:id.nome||id.email, porId:id.accountId||'', dia:hoje, quando:`${hoje} ${agora.slice(11,16)}`, texto:txt.split('\n').slice(2).join('\n').trim() } });
+  estado.sr.sujo=true; if(estado.gp) estado.gp.cache={}; invalidaCacheDados();
+  if(estado.vista==='statusrep') renderSr();
+  toast(`👍 ${k} marcado como no prazo, sem risco${(ams||j.interno)?' (🔒 nota interna)':''}.`,'ok');
 }
 // ---- ✅ Concluir · 👤 Transferir · ⋯ (status, apontar, comentar, reagendar): ações por item, no token da pessoa ----
 // Um modal só (srAcaoAbre/srAcaoExecuta) para os 5 modos; estado só do modal aberto em _srA (zerado em srAoFecharModal).
@@ -826,6 +1105,7 @@ async function srAcaoExecuta(){
   const menc=(modo==='transferir'||modo==='comentar')?mnPickerIds():[];
   const btn=document.getElementById('sr-ac-ok');
   S.pub=true; if(btn) ocupado(btn,true);
+  const prox=srProximo(k);   // ANTES das chamadas (o concluído sai da lista quando a resposta da transição chega — 🪦 tkSaiu, 01)
   const post=(b)=>fetch('/api/transicao',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...b,issue:k,email:id.email,token:id.token})}).then(r=>r.json()).catch(e=>({ ok:false, erro:humanizaErro(e) }));
   const pComent=txt?{ id:'coment', msg:'Publicando o comentário…', body:{ comentar:true, texto:txt, ...(menc.length?{mencionar:menc}:{}), ...(interno?{interno:true}:{}) } }:null;
   let pMain=null;
@@ -858,7 +1138,6 @@ async function srAcaoExecuta(){
     else if(modo==='reagendar') logAcao({ acao:'reprogramar', t:k, de:t.venc||'—', para:novaData||'sem data', motivo:'📋 status report', ok:true },false);
   }
   salvaCfg();
-  const prox=srProximo(k);
   const id2=id; const agora=new Date().toISOString();
   const patch={};
   if(feitoC){
@@ -924,7 +1203,7 @@ function srMaisAbre(btn){
   estado.sr.mais=k; btn.setAttribute('aria-expanded','true');
   const K=escA(k);
   const it=(a,txt)=>`<button type="button" role="menuitem" data-sr-acao="${a}" data-sr-k="${K}">${txt}</button>`;
-  btn.insertAdjacentHTML('afterend',`<div class="sr-mais" role="menu" aria-label="Mais ações de ${K}">${it('status','🔁 Mudar status')}${it('apontar','⏱ Apontar horas')}${it('comentar','💬 Comentar')}${it('reagendar','📅 Reagendar')}</div>`);
+  btn.insertAdjacentHTML('afterend',`<div class="sr-mais" role="menu" aria-label="Mais ações de ${K}">${it('status','🔁 Mudar status')}${it('apontar','⏱ Apontar horas')}${it('comentar','💬 Comentar')}${it('reagendar','📅 Reagendar')}${typeof bqAbre==='function'?it('bloqueio','⛔ Registrar bloqueio'):''}</div>`);
   const p=btn.nextElementSibling&&btn.nextElementSibling.querySelector('button'); if(p) p.focus();
 }
 function srMaisEscolhe(a,k){
@@ -933,6 +1212,7 @@ function srMaisEscolhe(a,k){
     if(!idApontar()){ abreIdentidade('apontar horas no ticket',{ depois:()=>{ if(estado.vista==='statusrep') abreModalApontarGx(k); } }); return; }
     abreModalApontarGx(k); return;
   }
+  if(a==='bloqueio'){ if(typeof bqAbre==='function') bqAbre(k); return; }
   srAcaoAbre(k,a);
 }
 // ---- ⚙️ Modelos: editor dos modelos de comentário (gestor/admin) — grava cfg.srTemplates (T4) ----
@@ -1102,12 +1382,26 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
       srCarrega(false);   // com o projeto no cache da tela, a lista volta AGORA (sem fetch, sem continuação): procura já
       if(s.dados&&s.chave===pj){ renderSr(); srAchar(q); } else { s.acharRele=q; renderSr(); } } else renderSr(); return; }
   const at=cl('[data-sr-at]'); if(at){ srAbreAtualizar(at.getAttribute('data-sr-at')); return; }
+  const okb=cl('[data-sr-ok]'); if(okb){ srOkRapido(okb.getAttribute('data-sr-ok')); return; }
   const fm=cl('[data-sr-fim]'); if(fm){ srAcaoAbre(fm.getAttribute('data-sr-fim'),'concluir'); return; }
   const rs=cl('[data-sr-resp]'); if(rs){ srAcaoAbre(rs.getAttribute('data-sr-resp'),'transferir'); return; }
   const mb=cl('[data-sr-mais]'); if(mb){ srMaisAbre(mb); return; }
   const ma=cl('[data-sr-acao]'); if(ma){ srMaisEscolhe(ma.getAttribute('data-sr-acao'),ma.getAttribute('data-sr-k')); return; }
   const ir=cl('[data-sr-ir]'); if(ir){ const b=document.getElementById('sr-'+ir.getAttribute('data-sr-ir')); if(b) b.scrollIntoView({behavior:'smooth',block:'start'}); return; }
   const so=cl('[data-sr-so-sem]'); if(so){ s.soSem=!s.soSem; renderSr(); return; }
+  const hn=cl('[data-sr-h-nav]'); if(hn){ if(hn.disabled) return; const x=srhContexto(); if(!x) return; const n=+hn.getAttribute('data-sr-h-nav');
+    x.h.w=n===0?'':(n<0?mtsSoma(x.jan.w,-7):mtsSoma(x.jan.w,7)); if(x.h.w===srhJanela(hojeSP(),'').w) x.h.w=''; srhLeSemana(false); srhPinta(); estadoParaURL(); return; }
+  const hr=cl('[data-sr-h-refresh],[data-sr-h-retry]'); if(hr){ const x=srhContexto(); if(x){ delete x.h.erro[x.jan.w]; srhLeSemana(true); srhPinta(); } return; }
+  const hi=cl('[data-sr-h-id]'); if(hi){ abreIdentidade('ver o planejado × apontado do time',{leitura:true,depois:()=>{ srhLeSemana(false); srhPinta(); }}); return; }
+  const hp=cl('[data-sr-h-planrel]'); if(hp){ const x=srhContexto(); const mp=estado.minhasemana;
+    if(x&&mp){ mp.relF={de:x.jan.w,ate:x.jan.w,usuario:'',projeto:x.proj,status:''}; mp.rel=null; if(estado.planrel) estado.planrel.aud='proj'; vaiPara('planrel'); } return; }
+  const hm=cl('[data-sr-h-modo]'); if(hm){ const x=srhContexto(); if(!x) return; const m=hm.getAttribute('data-sr-h-modo'); if(x.h.modo!==m){ x.h.modo=m; srhLeSemana(false); srhPinta(); estadoParaURL(); } return; }
+  const tn=cl('[data-sr-t-n]'); if(tn){ const x=srhContexto(); if(!x) return; const n=+tn.getAttribute('data-sr-t-n'); if(SRH_TEND_OPCOES.indexOf(n)>=0&&x.h.tn!==n){ x.h.tn=n; srhLeSemana(false); srhPinta(); estadoParaURL(); } return; }
+  const tre=cl('[data-sr-t-retry]'); if(tre){ const x=srhContexto(); if(x){ Object.keys(x.h.tend.erro).forEach(k=>{ delete x.h.tend.erro[k]; }); srhLeSemana(false); srhPinta(); } return; }   // "Tentar de novo" relê SÓ os blocos que falharam (o ↻ também refaz o corrente)
+  const tr=cl('[data-sr-t-refresh]'); if(tr){ const x=srhContexto(); if(x){ srhLeSemana(true); srhPinta(); } return; }
+  const tw=cl('[data-sr-t-w]'); if(tw){ srhTendVaiSemana(tw.getAttribute('data-sr-t-w')); return; }
+  const tpe=cl('tr[data-sr-t-p]'); if(tpe){ srhTendAbrePessoa(tpe.getAttribute('data-sr-t-p')); return; }
+  const hl=cl('tr[data-sr-h-p]'); if(hl&&!e.target.closest('[data-gx-det]')){ srhAbrePessoa(hl.getAttribute('data-sr-h-p')); return; }
   const cp=cl('[data-sr-copiar]'); if(cp){ const c=srCalc(); if(c) gpCopia(srTextoRelatorio(c),'📋 Relatório copiado — cole na ata, no Teams ou no e-mail.'); return; }
   const lk=cl('[data-sr-link]'); if(lk){ const p=srProjAtual(); if(p) gpCopia(srLinkTela(p),'🔗 Link copiado — todo mundo abre a mesma visão.'); return; }
   const gp=cl('[data-sr-gp]'); if(gp){ const p=srProjAtual(); if(p&&estado.gp){ estado.gp.proj=p; estado.gp.meus=false; estado.gp.resp=''; } vaiPara('gp'); return; }
@@ -1124,10 +1418,17 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
 }));
 document.getElementById('conteudo').addEventListener('toggle',(e)=>{
   const d=e.target; if(d&&d.matches&&d.matches('[data-sr-hist]')) estado.sr.histAberto=!!d.open;
+  if(d&&d.id==='sr-horas'&&typeof srhEstado==='function'){   // ⏱ Horas: a guarda é obrigatória — o replaceChildren do renderSr recria o <details open> e dispara `toggle` de novo
+    const h=srhEstado(); if(h.aberto===d.open) return;
+    h.aberto=d.open; if(d.open){ srhLeSemana(false); srhPinta(); } estadoParaURL(); }
 },true);
 // 🔎 Enter no campo "Achar ticket" busca (o Esc limpa só o campo, sem fechar nada).
 document.getElementById('conteudo').addEventListener('keydown',(e)=>{
-  if(estado.vista!=='statusrep'||!e.target||e.target.id!=='sr-achar') return;
+  if(estado.vista!=='statusrep'||!e.target) return;
+  if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('tr[data-sr-t-p]')&&typeof srhTendAbrePessoa==='function'){ e.preventDefault(); srhTendAbrePessoa(e.target.getAttribute('data-sr-t-p')); return; }
+  if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('th[data-sr-t-w]')&&typeof srhTendVaiSemana==='function'){ e.preventDefault(); srhTendVaiSemana(e.target.getAttribute('data-sr-t-w')); return; }
+  if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('tr[data-sr-h-p]')&&typeof srhAbrePessoa==='function'){ e.preventDefault(); srhAbrePessoa(e.target.getAttribute('data-sr-h-p')); return; }   // ⏱ Horas: a linha da pessoa é role=button (teclado)
+  if(e.target.id!=='sr-achar') return;
   if(e.key==='Enter'){ e.preventDefault(); srAchar(e.target.value); }
   else if(e.key==='Escape'&&e.target.value){ e.preventDefault(); e.stopPropagation(); e.target.value=''; }
 });
@@ -1251,3 +1552,7 @@ document.getElementById('modal-body').addEventListener('change',(e)=>{
   else if(t.id==='sr-ac-data'){ S.semData=false; document.querySelectorAll('#modal-body [data-sr-ac-dia="rm"]').forEach(b=>{ b.setAttribute('aria-pressed','false'); b.classList.remove('on'); }); }
   else if(t.id==='mn-add-pessoa') S.mencMan=true;
 });
+// 📈 O modal da pessoa fica fora do #conteudo: "ver esta semana" volta ao modo 📅 Semana (R254).
+document.getElementById('modal-body').addEventListener('click',(e)=>{
+  const b=e.target.closest&&e.target.closest('[data-sr-t-w]'); if(!b||estado.vista!=='statusrep'||typeof srhTendVaiSemana!=='function') return;
+  srhTendVaiSemana(b.getAttribute('data-sr-t-w')); });

@@ -5,9 +5,14 @@
 // GET /api/vencimentos?statusrep=KEY[&excl=tipo,tipo][&nocache=1] -> 📋 status report do projeto (abertos até o domingo
 // da próxima semana + bugs abertos, com o último comentário e o último comentário com o marcador do status report;
 // `excl` = tipos de item que não entram no relatório).
+// GET /api/vencimentos?bloqueios=1[&resolvidos=1][&nocache=1] -> 🚧 tickets com bloqueio aberto (ou os desbloqueados nos últimos 30 dias): comentários marcados
+// + flag de impedimento + label `bloqueio-aberto` (formato e regras em api/_lib/bloqueios.js). Cache de 3 min; erro do Jira = 502 sem cache.
 import {
   cacheGet, cacheSetTTL, jiraSearchAll, jiraBase, jiraAuthHeader, json, configCompartilhada,
 } from './_lib/util.js';
+import { medeResposta, cacheLe, cacheGrava } from './_lib/marcas.js';
+
+import { bqLista, bqEstado, bqComentarios } from './_lib/bloqueios.js';
 
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -90,11 +95,11 @@ function hojeSP() {
 // "Concluído sem horas" da Central de Alertas: fechou o ticket sem registrar o trabalho.
 // Fora da conta (mas contados em meta.ignorados): agrupadores (História/Épico — as horas
 // ficam nas subtarefas) e resoluções de descarte (cancelado/duplicado/rejeitado).
-async function concluidosSemHoras(q, res) {
+async function concluidosSemHoras(q, res, ctx) {
   const dias = Math.min(90, Math.max(7, Number(q.dias) || 30));
   const ck = `venc:semhoras:${dias}`;
-  if (q.nocache !== '1') {
-    const cached = cacheGet(ck);
+  {
+    const cached = await cacheLe(ctx, ck, q.nocache === '1');
     if (cached) return json(res, 200, cached);
   }
   const { issues, truncado } = await jiraSearchAll({
@@ -131,7 +136,7 @@ async function concluidosSemHoras(q, res) {
     meta: { dias, hoje: hojeSP(), total: tickets.length, truncado, ignorados: { agrupadores, descartados } },
     tickets,
   };
-  return json(res, 200, cacheSetTTL(ck, payload, 5));
+  return json(res, 200, await cacheGrava(ctx, ck, payload, 5));
 }
 
 // ---------------------------------------------------------------------------
@@ -146,10 +151,10 @@ const STATUS_DECISAO_PADRAO = [
   'Proposta de Solução', 'Aguardando Aprovação do Cliente', 'Aguardando Validação',
   'Em Validação', '📆 Reunião Agendada',
 ];
-async function baseReuniao(q, res) {
+async function baseReuniao(q, res, ctx) {
   const ck = 'venc:reuniao';
-  if (q.nocache !== '1') {
-    const cached = cacheGet(ck);
+  {
+    const cached = await cacheLe(ctx, ck, q.nocache === '1');
     if (cached) return json(res, 200, cached);
   }
   let statusDec = STATUS_DECISAO_PADRAO;
@@ -202,7 +207,7 @@ async function baseReuniao(q, res) {
     prioridades: (rp.issues || []).map(mapa),
     decisoes: (rd.issues || []).map(mapa),
   };
-  return json(res, 200, cacheSetTTL(ck, payload, 2));
+  return json(res, 200, await cacheGrava(ctx, ck, payload, 2));
 }
 
 // ---------------------------------------------------------------------------
@@ -291,7 +296,7 @@ export async function buscaAbertos({ projetos, inicioId, maxPages, ordem } = {})
   return { abertos, truncado: !!rA.truncado };
 }
 
-async function baseAnalytics(q, res) {
+async function baseAnalytics(q, res, ctx) {
   const dias = Math.min(90, Math.max(7, Number(q.dias) || 30));
   // &projetos=A,B — recorte por projeto (a 🧭 Pendências do projeto lê só os do gerente).
   // Entra na chave do cache e nas três buscas; a resposta tem a mesma forma de sempre.
@@ -301,8 +306,8 @@ async function baseAnalytics(q, res) {
   // INTEIRA (8 páginas do Jira) por engano — nunca cair na busca completa por causa de uma chave malformada.
   if (projBruto && !projetos.length) return json(res, 400, { erro: 'projetos: nenhuma chave válida (ex.: ACME,BETA).' });
   const ck = `venc:analytics:${dias}:${projetos.join(',')}`;
-  if (q.nocache !== '1') {
-    const cached = cacheGet(ck);
+  {
+    const cached = await cacheLe(ctx, ck, q.nocache === '1');
     if (cached) return json(res, 200, cached);
   }
   const inicioId = await descobreCampoInicio();
@@ -358,7 +363,7 @@ async function baseAnalytics(q, res) {
     },
     abertos, concluidos, reabertos,
   };
-  return json(res, 200, cacheSetTTL(ck, payload, 5));
+  return json(res, 200, await cacheGrava(ctx, ck, payload, 5));
 }
 
 // ---------------------------------------------------------------------------
@@ -369,12 +374,12 @@ async function baseAnalytics(q, res) {
 // abrir o Jira para entender o chamado.
 // ---------------------------------------------------------------------------
 const RE_ISSUE_V = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
-async function detalheTicket(q, res) {
+async function detalheTicket(q, res, ctx) {
   const k = String(q.detalhe || '').trim().toUpperCase();
   if (!RE_ISSUE_V.test(k)) return json(res, 400, { erro: 'Ticket inválido.' });
   const ck = `venc:detalhe:${k}`;
-  if (q.nocache !== '1') {
-    const cached = cacheGet(ck);
+  {
+    const cached = await cacheLe(ctx, ck, q.nocache === '1');
     if (cached) return json(res, 200, cached);
   }
   const base = jiraBase();
@@ -442,7 +447,13 @@ async function detalheTicket(q, res) {
     comentarios, anexos,
     worklogs: { totalSeg, porPessoa, ultimos },
   };
-  return json(res, 200, cacheSetTTL(ck, payload, 3));
+  // 🚧 bloqueios: os comentários já lidos bastam, salvo quando o Jira paginou o campo `comment` (total > lidos) — aí lê o histórico inteiro
+  try {
+    const totC = (f.comment && Number(f.comment.total)) || comAll.length;
+    if (totC > comAll.length) { const c = await bqComentarios(d.key); payload.bloqueios = bqEstado(c.lista).bloqueios; if (c.truncado) payload.bloqTruncado = true; }
+    else payload.bloqueios = bqEstado(comAll).bloqueios;
+  } catch (e) { payload.bloqueios = []; payload.bloqErro = true; }
+  return json(res, 200, await cacheGrava(ctx, ck, payload, 3));
 }
 
 // ---------------------------------------------------------------------------
@@ -453,7 +464,7 @@ async function detalheTicket(q, res) {
 // entram no cache (TTL curto) para o endpoint não virar amplificador de
 // chamadas ao Jira. Erro numa chave NÃO derruba as demais: vai em `erros`.
 // ---------------------------------------------------------------------------
-async function resumoChaves(q, res) {
+async function resumoChaves(q, res, ctx) {
   const chaves = [...new Set(String(q.chaves || '').toUpperCase().split(/[^A-Z0-9_-]+/)
     .filter((k) => RE_ISSUE_V.test(k)))].slice(0, 100);
   if (!chaves.length) return json(res, 400, { erro: 'Informe as chaves (ex.: ?chaves=ABC-1,ABC-2).' });
@@ -462,11 +473,11 @@ async function resumoChaves(q, res) {
   const tickets = {}; const naoEncontrados = []; const erros = [];
   const buscar = async (k) => {
     const ck = `venc:chave:${k}`;
-    const cached = q.nocache === '1' ? null : cacheGet(ck);
+    const cached = await cacheLe(ctx, ck, q.nocache === '1');
     if (cached) { if (cached.naoEnc) naoEncontrados.push(k); else tickets[k] = cached; return; }
     try {
       const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(k)}?fields=summary,status,project,issuetype,assignee`, { headers });
-      if (r.status === 404) { cacheSetTTL(ck, { naoEnc: true }, 1); naoEncontrados.push(k); return; }
+      if (r.status === 404) { await cacheGrava(ctx, ck, { naoEnc: true }, 1); naoEncontrados.push(k); return; }
       if (!r.ok) { erros.push(`${k}: Jira ${r.status}: ${(await r.text()).slice(0, 120)}`); return; }
       const f = ((await r.json()).fields) || {};
       const t = {
@@ -477,7 +488,7 @@ async function resumoChaves(q, res) {
         tipo: (f.issuetype && f.issuetype.name) || '',
         resp: (f.assignee && f.assignee.displayName) || '',
       };
-      cacheSetTTL(ck, t, 2);
+      await cacheGrava(ctx, ck, t, 2);
       tickets[k] = t;
     } catch (e) { erros.push(`${k}: ${String(e && e.message ? e.message : e).slice(0, 120)}`); }
   };
@@ -500,13 +511,13 @@ function achaMencao(node, accountId) {
   if (node.type === 'mention' && node.attrs && String(node.attrs.id) === accountId) return true;
   return (node.content || []).some((f) => achaMencao(f, accountId));
 }
-async function mencoesDe(q, res) {
+async function mencoesDe(q, res, ctx) {
   const accountId = String(q.accountId || '').trim();
   if (!/^[\w:-]{5,128}$/.test(accountId)) return json(res, 400, { erro: 'accountId inválido.' });
   const dias = Math.min(60, Math.max(3, Number(q.dias) || 14));
   const ck = `venc:mencoes:${accountId}:${dias}`;
-  if (q.nocache !== '1') {
-    const cached = cacheGet(ck);
+  {
+    const cached = await cacheLe(ctx, ck, q.nocache === '1');
     if (cached) return json(res, 200, cached);
   }
   const { issues, truncado } = await jiraSearchAll({
@@ -552,7 +563,7 @@ async function mencoesDe(q, res) {
       pendentes: mencoes.filter((x) => !x.respondido).length, truncado },
     mencoes,
   };
-  return json(res, 200, cacheSetTTL(ck, payload, 3));
+  return json(res, 200, await cacheGrava(ctx, ck, payload, 3));
 }
 
 // ---------------------------------------------------------------------------
@@ -596,14 +607,14 @@ export function srClassifica(it, hoje, fimSemana, ate) {
   if (v && v > fimSemana && v <= ate) return 'proxima';
   return it && it.bug ? 'bug' : null;
 }
-async function statusReport(q, res) {
+async function statusReport(q, res, ctx) {
   const proj = String(q.statusrep || '').trim().toUpperCase();
   if (!RE_PROJ_V.test(proj)) return json(res, 400, { erro: 'Projeto inválido.' });
   const excl = srExclDe(q);
   const exclSet = new Set(excl);
   const ck = `venc:sr:${proj}:${excl.join(',')}`;
-  if (q.nocache !== '1') {
-    const cached = cacheGet(ck);
+  {
+    const cached = await cacheLe(ctx, ck, q.nocache === '1');
     if (cached) return json(res, 200, cached);
   }
   const hoje = hojeSP();
@@ -710,24 +721,41 @@ async function statusReport(q, res) {
     },
     itens,
   };
-  return json(res, 200, cacheSetTTL(ck, payload, 3));
+  return json(res, 200, await cacheGrava(ctx, ck, payload, 3));
+}
+
+// 🚧 GET ?bloqueios=1 — a lista de bloqueios (conta de serviço). A escrita é o POST /api/transicao {bloqueio}.
+async function bloqueiosRota(q, res, ctx) {
+  const resolvidos = q.resolvidos === '1';
+  const ck = `venc:bloq:${resolvidos ? 'r' : 'a'}`;
+  {
+    const cached = await cacheLe(ctx, ck, q.nocache === '1');
+    if (cached) return json(res, 200, cached);
+  }
+  let out;
+  try { out = await bqLista({ resolvidos }); }
+  catch (e) { return json(res, 502, { erro: `Não consegui ler os bloqueios no Jira: ${String(e && e.message ? e.message : e).slice(0, 200)}` }); }
+  return json(res, 200, await cacheGrava(ctx, ck, out, 3));
 }
 
 export default async function handler(req, res) {
+  // 🏷 todos os modos com cache conferem a marca de `listas` (api/_lib/marcas.js) e dizem o resultado no Server-Timing.
+  const ctx = medeResposta(res, { tipo: 'listas' });
   try {
     const q = req.query || {};
-    if (q.statusrep) return await statusReport(q, res);
-    if (q.mencoes === '1') return await mencoesDe(q, res);
-    if (q.reuniao === '1') return await baseReuniao(q, res);
-    if (q.detalhe) return await detalheTicket(q, res);
-    if (q.chaves) return await resumoChaves(q, res);
-    if (q.analytics === '1') return await baseAnalytics(q, res);
-    if (q.semHoras === '1') return await concluidosSemHoras(q, res);
+    if (q.statusrep) return await statusReport(q, res, ctx);
+    if (q.bloqueios === '1') return await bloqueiosRota(q, res, ctx);
+    if (q.mencoes === '1') return await mencoesDe(q, res, ctx);
+    if (q.reuniao === '1') return await baseReuniao(q, res, ctx);
+    if (q.detalhe) return await detalheTicket(q, res, ctx);
+    if (q.chaves) return await resumoChaves(q, res, ctx);
+    if (q.analytics === '1') return await baseAnalytics(q, res, ctx);
+    if (q.semHoras === '1') return await concluidosSemHoras(q, res, ctx);
     const ate = RE_DATA.test(q.ate || '') ? q.ate : hojeSP();
     const semVenc = q.incluirSemVenc === '1';          // também trazer chamados SEM data de vencimento
     const ck = `venc:${ate}:${semVenc ? 'sv' : 'nv'}`;
-    if (q.nocache !== '1') {
-      const cached = cacheGet(ck);
+    {
+      const cached = await cacheLe(ctx, ck, q.nocache === '1');
       if (cached) return json(res, 200, cached);
     }
 
@@ -775,7 +803,7 @@ export default async function handler(req, res) {
     const pais = await resolvePais(issues);    // 🧩 todos os ancestrais (até 4 níveis), para o caminho "Épico › História › este"
 
     const payload = { meta: { ate, hoje: hojeSP(), total: tickets.length, truncado, semVenc }, projetos, tickets, pais };
-    return json(res, 200, cacheSetTTL(ck, payload, 5));   // TTL curto: tela de ação
+    return json(res, 200, await cacheGrava(ctx, ck, payload, 5));   // TTL curto: tela de ação
   } catch (err) {
     return json(res, 500, { erro: String(err && err.message ? err.message : err) });
   }

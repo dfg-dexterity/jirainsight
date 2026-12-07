@@ -1,7 +1,7 @@
 // Jira Insights · 29 · 🔗 ESTADO NA URL (links compartilháveis), PERIODOS/VISTAS, recarrega(), gaveta e menus do topo.
 // ---- Estado na URL (links compartilháveis) ----
 const PERIODOS=['hoje','ontem','estaSemana','semanaPassada','7d','esteMes','mesPassado','30d','esteAno','anoPassado'];
-const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','controladoria','admin','parcerias','config','uso','semanal','gp','statusrep','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
+const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','controladoria','admin','parcerias','parctime','config','uso','semanal','gp','statusrep','cockpit','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
 // 🔗 Links antigos nunca quebram: slug aposentado → tela que o substitui (+ aviso na tela). Vale para ?v=,
 // favoritos salvos e links do Teams/Notion. Cada fusão futura entra aqui ANTES de a tela antiga sumir.
 const VISTA_ALIAS={
@@ -34,6 +34,12 @@ function leURL(){
   ap.ate = /^\d{4}-\d{2}-\d{2}$/.test(p.get('ate')||'') ? p.get('ate') : '';
   ap.fil = APFILTROS.includes(p.get('fil')) ? p.get('fil') : 'todos';
   ap.soMeus = p.get('meus')!=='0';
+  if(/^[A-Za-z0-9-]{1,64}$/.test(p.get('cvc')||'')){   // 🤖 botão "✓ Confirmar agora" do bot do Teams: aponta para UM convite (13: cvLinkTenta); o parâmetro sai da URL para F5/voltar não repetirem
+    ap.cvLink={ id:p.get('cvc'), em:Date.now(), feito:false }; estado.vista='inbox'; estado.vistaExplicita=true;   // o convite mora no 📥 Inbox, qualquer que seja o ?v=
+    try{ const u=new URL(location.href); u.searchParams.delete('cvc'); history.replaceState(null,'',u.pathname+u.search+u.hash); }catch(e){} }
+  if(p.get('mtbot')==='1'){   // 🤖 botão "Conferir e confirmar" do relato do bot do Teams: o 🧾 carrega a lista guardada (14b: mtCarregaDoBot); o parâmetro sai da URL
+    estado.meus.bot=true;
+    try{ const u=new URL(location.href); u.searchParams.delete('mtbot'); history.replaceState(null,'',u.pathname+u.search+u.hash); }catch(e){} }
   ap.semVenc = p.get('sv')==='1' || ap.fil==='semvenc';
   ap.vis = ['lista','tabela','quadro'].includes(p.get('av')) ? p.get('av') : 'lista';
   ap.cat = p.get('acat')||'';
@@ -50,8 +56,28 @@ function leURL(){
   if(/^rp[a-z0-9]+$/.test(p.get('rpid')||'')) estado.rentab.sel=p.get('rpid');   // 💹 Rentabilidade: plano aberto
   if(/^[A-Z][A-Z0-9_]*$/.test(p.get('cproj')||'')) estado.cronograma.proj=p.get('cproj');   // 📅 Cronograma: projeto
   if(/^[A-Z][A-Z0-9_]*$/.test((p.get('srproj')||'').toUpperCase())&&estado.sr) estado.sr.proj=p.get('srproj').toUpperCase();   // 📋 Status report: projeto
+  if(typeof ptgSt==='function'&&(vURL==='parctime'||p.get('pte')==='1')){ const pt=ptgSt();   // 🗓 grade do parceiro: ptc contrato · ptf projeto · ptd AAAA-MM · pte=1 minha alocação
+    if(/^[A-Za-z0-9_-]{1,80}$/.test(p.get('ptc')||'')) pt.cid=p.get('ptc'); if(/^[A-Za-z0-9_-]{1,40}$/.test(p.get('ptf')||'')) pt.fid=p.get('ptf');
+    if(/^\d{4}-\d{2}$/.test(p.get('ptd')||'')) pt.ym=p.get('ptd'); pt.eu=p.get('pte')==='1'; }
+  if(vURL==='statusrep'&&estado.sr&&typeof srhEstado==='function'){ const h=srhEstado();   // ⏱ Horas da semana: srh=1 abre, srhw = a semana (segunda)
+    if(p.get('srh')==='1') h.aberto=true;
+    if(p.get('srhm')==='t') h.modo='tend';
+    if(['4','8','12'].indexOf(p.get('srhn'))>=0) h.tn=+p.get('srhn');
+    if(/^\d{4}-\d{2}-\d{2}$/.test(p.get('srhw')||'')) h.w=semChave(p.get('srhw'));
+    if(h.w&&typeof srhJanela==='function'){ const j=srhJanela(hojeSP(),h.w); h.w=j.padrao?'':j.w; } }   // semana futura/antiga demais cai na padrão
   if(['exec','gestor','minha','proj'].includes(p.get('paud'))) estado.planrel.aud=p.get('paud');
   if(vURL==='minhasemana'&&/^\d{4}-\d{2}-\d{2}$/.test(p.get('w')||'')&&estado.minhasemana){ const mp=estado.minhasemana; mp.w=semChave(p.get('w')); mp.aba='plano'; }   // 📋 Meu Planejamento: a semana do link (aviso de aprovação/devolução no Teams ou no push)
+  if(vURL==='cockpit'&&estado.cockpit){ const ck=estado.cockpit;   // 🧭 Meus projetos: cke=t (👥 Todos) · ckc categoria · ckg gerente · cko ordem — nomes próprios, não disputam cat/proj
+    if(p.get('cke')==='t') ck.escopo='todos';
+    if(/^[A-Z]{2,5}$/.test(p.get('ckc')||'')) ck.cat=p.get('ckc');
+    if(/^[A-Za-z0-9:_-]{1,80}$/.test(p.get('ckg')||'')) ck.ger=p.get('ckg');
+    if(['sr','nome'].includes(p.get('cko'))) ck.ord=p.get('cko'); }
+  if(vURL==='bloqueios'&&estado.bq){ const bq=estado.bq;   // 🚧 Bloqueios: bqe/bqp/bqn/bqv/bqk (nomes próprios, não disputam proj/cat)
+    if(p.get('bqe')==='time') bq.escopo='time';
+    if(/^[A-Za-z][A-Za-z0-9_]*$/.test(p.get('bqp')||'')) bq.fil.proj=p.get('bqp').toUpperCase();
+    if(['crit','imp','cien'].includes(p.get('bqn'))) bq.fil.nivel=p.get('bqn');
+    if(p.get('bqv')==='1') bq.fil.venc=true;
+    if(/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(p.get('bqk')||'')) bq.foco=p.get('bqk').toUpperCase(); }
   if(estado.dash){ const dh=estado.dash;   // 📊 Dashboard de KPIs: nomes próprios (kgran/kmeses/kcat/kproj) para não disputar o cat/proj globais
     if(['sem','mes'].includes(p.get('kgran'))) dh.gran=p.get('kgran');
     if([3,6,12].includes(+p.get('kmeses'))) dh.meses=+p.get('kmeses');
@@ -71,6 +97,7 @@ function leURL(){
   // 🌐 Portal do cliente: projeto em foco e seção (pproj/psec — `proj` já é o filtro global de projeto)
   if(/^[A-Z][A-Z0-9_]*$/.test(p.get('pproj')||'')) estado.portal.proj=p.get('pproj');
   if(PT_SECS.includes(p.get('psec')||'')) estado.portal.sec=p.get('psec');
+  if(/^ti-14-\d{3}$/.test(p.get('ajp')||'')&&typeof ajdDeURL==='function') ajdDeURL(p.get('ajp'), p.get('ajs')||'');   // ❓ ?ajp=<processo>&ajs=<seção>: abre o painel de ajuda (25c)
   _pendentesURL = { pessoa:p.get('u')||'', categoria:p.get('cat')||'', projeto:gpCompat?'':(p.get('proj')||''),
     tipo:p.get('tipo')||'' };
 }
@@ -104,8 +131,17 @@ function estadoParaURL(){
   if(estado.vista==='metricas'){ const mt=estado.metricas; if(mt.sigla) p.set('rsig',mt.sigla); if(mt.proj) p.set('mproj',mt.proj); }
   if(estado.vista==='rentab' && estado.rentab.sel) p.set('rpid',estado.rentab.sel);
   if(estado.vista==='cronograma' && estado.cronograma.proj) p.set('cproj',estado.cronograma.proj);
+  if(estado.vista==='parctime'&&typeof ptgSt==='function'){ const pt=ptgSt();   // 🗓 grade do parceiro
+    if(pt.eu) p.set('pte','1'); else if(pt.cid) p.set('ptc',pt.cid); if(!pt.eu&&pt.fid&&pt.fid!=='todos') p.set('ptf',pt.fid); if(pt.ym&&/^\d{4}-\d{2}$/.test(pt.ym)&&!pt.ymAuto) p.set('ptd',pt.ym); }
   if(estado.vista==='statusrep' && estado.sr && estado.sr.proj) p.set('srproj',estado.sr.proj);   // 📋 Status report: projeto
+  if(estado.vista==='statusrep' && estado.sr && estado.sr.horas && estado.sr.horas.aberto){ p.set('srh','1');   // ⏱ Horas da semana (srhw só quando ≠ semana padrão)
+    if(estado.sr.horas.w&&typeof srhJanela==='function'&&estado.sr.horas.w!==srhJanela(hojeSP(),'').w) p.set('srhw',estado.sr.horas.w);
+    if(estado.sr.horas.modo==='tend'){ p.set('srhm','t'); if(estado.sr.horas.tn&&estado.sr.horas.tn!==8) p.set('srhn',String(estado.sr.horas.tn)); } }
   if(estado.vista==='semanal' && estado.semanal && estado.semanal.sel) p.set('semana',estado.semanal.sel);
+  if(estado.vista==='cockpit' && estado.cockpit){ const ck=estado.cockpit;   // 🧭 Meus projetos: só o que foge do padrão
+    if(ck.escopo==='todos') p.set('cke','t'); if(ck.cat) p.set('ckc',ck.cat); if(ck.ger&&ck.escopo==='todos') p.set('ckg',ck.ger); if(ck.ord&&ck.ord!=='urg') p.set('cko',ck.ord); }
+  if(estado.vista==='bloqueios' && estado.bq){ const bq=estado.bq;   // 🚧 Bloqueios: só o que foge do padrão (bqk é lido e consumido, não regravado)
+    if(bq.escopo==='time') p.set('bqe','time'); if(bq.fil.proj) p.set('bqp',bq.fil.proj); if(bq.fil.nivel) p.set('bqn',bq.fil.nivel); if(bq.fil.venc) p.set('bqv','1'); }
   if(/^dash/.test(estado.vista) && estado.dash){ const dh=estado.dash;   // 📊 Dashboard de KPIs: só o que foge do padrão vai para o link
     if(dh.gran!=='sem') p.set('kgran',dh.gran); if(dh.meses!==12) p.set('kmeses',String(dh.meses));
     if(dh.cat) p.set('kcat',dh.cat); if(dh.proj) p.set('kproj',dh.proj);
@@ -134,6 +170,32 @@ function estadoParaURL(){
   const qs=p.toString();
   history.replaceState(null,'', qs ? ('?'+qs) : location.pathname);
   salvaFiltrosLS(qs);   // persiste a visão atual p/ sobreviver a um reload
+}
+
+// ⚡ Releitura das HORAS depois de lançar (login-perf P2, 2026-11-28): entrar no 📊 Timesheet/🏆 Ranking logo depois de
+// apontar refazia o `recarrega(true)` — esqueleto + /api/tempo + /api/atividade + /api/usuarios, tudo sem cache, de 3 a 4
+// leituras pesadas por navegação. Só o TEMPO mudou com o lançamento: aqui se lê SÓ /api/tempo do período (a atividade e os
+// usuários seguem os da tela), com o MESMO pós-processamento do `carrega` (bots, vigência, otimista, `estado.cache`,
+// `tempoLidoEm` = hora do PEDIDO). Uma leitura em voo por vez. Quem chama (vaiPara) já desenhou a tela com o que existe e
+// redesenha quando isto chega. Devolve true quando os dados novos entraram; falha = false (a hora da leitura não anda: a
+// próxima entrada na tela tenta de novo — nunca em laço, ninguém redesenha por causa da falha).
+let _rhP=null;
+function recarregaHoras(){
+  if(_rhP) return _rhP;
+  const per=estado.periodo; const a=estado.atividade;
+  if(!(estado.tempo&&a)) return Promise.resolve(false);
+  const pedidoEm=Date.now(); const nc=tkNocacheHoras()?'&nocache=1':'';
+  _rhP=fetch(`/api/tempo?janela=${per}${nc}`).then(jsonOuErro).then(t=>{
+    if(!t||t.erro) throw new Error((t&&t.erro)||'tempo');
+    if(estado.periodo!==per) return false;   // trocou o período no meio: esta leitura é de outro recorte
+    removeUsuariosTecnicos(t, a); aplicaVigenciaUsuarios(estado.usuarios, t, a);
+    estado.tempo=t; estado.tempoLidoEm=pedidoEm;
+    aposLeituraDoPeriodo(t, false);
+    estado.cache[per]={ tempo:t, atividade:a, usuarios:estado.usuarios, inativos:estado.usuariosInativos||{}, avisoAtiv:estado.avisoAtiv||'', lidoEm:pedidoEm };
+    return true;
+  }).catch(()=>{ try{ toast('Não consegui atualizar as horas agora — use o ↻ do topo para tentar de novo.','warn'); }catch(e){} return false; })
+    .then(x=>{ _rhP=null; return x; });
+  return _rhP;
 }
 
 async function recarrega(forca){
@@ -195,6 +257,7 @@ document.getElementById('seg-vista').addEventListener('click', (ev)=>{
   // Item de aba (solo ou dentro do menu).
   const b=ev.target.closest('[data-v]'); if(!b) return;
   let v=b.dataset.v;
+  if(b.dataset.bqEscopo&&estado.bq){ estado.bq.escopo=b.dataset.bqEscopo==='time'?'time':'meus'; estado.bq.foco=''; }   // 🚧 as duas entradas do menu (👤 meus · Entrega time)
   if(b.dataset.aud) estado.planrel.aud=b.dataset.aud;   // visões por audiência (menu Planejamento)
   else {
     // a entrada SEM audiência do 📊 planrel é a do time (Dexterity Insights desde 2026-11-02): a audiência "minha" que o 👤 › 📈 deixou
@@ -236,7 +299,9 @@ document.addEventListener('keydown', (e)=>{ if(e.key==='Escape'){ fechaMenusNav(
 document.getElementById('f-periodo').addEventListener('change', (ev)=>{ estado.periodo=ev.target.value; recarrega(); });
 document.getElementById('btn-refresh').addEventListener('click', ()=>{ delete estado.cache[estado.periodo]; if(estado.ranking) estado.ranking.tempoPer={}; estado.alertas.dados=null; estado.alertas.semHoras=null; estado.ams.dados=null; estado.ams.range='';
   if(estado.planejar){ estado.planejar.epicosPorProj={}; estado.planejar.forcaEpicos=true; }   // 📝 Planejar: épicos/histórias voltam direto do Jira (nocache)
-  recarrega(); });
+  // ↻ = "leia de novo AGORA": vai sem o cache de 20 min do servidor (2026-11-24 — antes só o "⟳ Forçar atualização"
+  // do Timesheet furava o cache, e horas lançadas direto no Jira/Clockwork não apareciam no ↻).
+  recarrega(true); });
 ['f-pessoa','f-categoria','f-projeto','f-tipo'].forEach(id=>
   document.getElementById(id).addEventListener('change', ()=>{ render(); estadoParaURL(); }));
 
