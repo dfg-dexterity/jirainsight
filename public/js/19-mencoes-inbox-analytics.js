@@ -266,8 +266,8 @@ function carregaInbox(forca){
   const ib=estado.inbox; const id=idApontar(); if(!id||!id.accountId) return;
   ib.carregando=true; ib.erro='';
   const pC=fetch(`/api/apontar?convites=1&accountId=${encodeURIComponent(id.accountId)}`)
-    .then(r=>r.json()).then(j=>{ estado.apontar.convites=(j&&j.convites)||[]; pintaBadgeConvites(estado.apontar.convites.length); })
-    .catch(()=>{});
+    .then(r=>r.json()).then(j=>{ if(!j||j.erro||!Array.isArray(j.convites)){ ib.convErro=true; return; } ib.convErro=false; estado.apontar.convites=j.convites; pintaBadgeConvites(estado.apontar.convites.length); })
+    .catch(()=>{ ib.convErro=true; });
   const pM=fetch(`/api/vencimentos?mencoes=1&accountId=${encodeURIComponent(id.accountId)}&dias=${estado.mencoes.dias||14}${forca?'&nocache=1':''}`)
     .then(r=>r.json()).then(j=>{ if(j&&!j.erro){ ib.mencoes=j; estado.mencoes.dados=j; } else if(j&&j.erro) ib.erro=j.erro; })
     .catch(e=>{ ib.erro=String(e.message||e); });
@@ -293,6 +293,7 @@ function renderInbox(){
     cont.replaceChildren(el(`<div><div class="card full"><h2>📥 Inbox <span>suas pendências em um só lugar</span></h2>
       <div class="estado">Identifique-se (e-mail + token do Jira) para montarmos a SUA caixa de entrada.<br>
         <button class="btn primario" data-ap-act="config-id" style="margin-top:10px">Identificar-se</button></div></div></div>`));
+    if(typeof cvLinkTenta==='function') cvLinkTenta();   // 🤖 veio do botão do Teams sem identidade: pede e continua
     return;
   }
   if(!ib.carregou && !ib.carregando){ carregaInbox(false); }
@@ -395,6 +396,7 @@ function renderInbox(){
         <span class="ap-resumo">${esc(c.resumo||'')}</span>
         <span class="badge com-horas">${fmtH(c.segundos)}</span>
         <span class="badge">${fmtBR(c.inicio)}</span>
+        ${/^\d{2}:\d{2}$/.test(c.hora||'')?`<span class="badge cv-hora" data-tip="Hora da reunião — o worklog sai nela">🕘 ${esc(c.hora)}</span>`:''}
         ${c.comentario?`<span class="badge" data-tip="${escA(c.comentario)}">💬</span>`:''}
         ${c.origem==='bot'?'<span class="badge cv-bot" data-tip="Você pediu no chat do Teams — confirme e o worklog sai no seu usuário">🤖 pedido seu no Teams</span>':`<span class="badge" data-tip="Quem convidou">por ${esc(c.criadoPor||'?')}</span>`}
         <span class="spacer"></span>
@@ -475,6 +477,7 @@ function renderInbox(){
     ${secMen}
     ${secApr}
   </div>`));
+  if(typeof cvLinkTenta==='function') cvLinkTenta();   // 🤖 ?cvc=<convite>: destaca (e, se for pedido recente do bot, lança em 3 s) o convite do botão do Teams
 }
 // ⏰ Alerta de fim do dia: 📝 Criar agora (abre o 📝 da reunião pela chave comum — a agenda carrega se preciso) e ✕.
 document.getElementById('conteudo').addEventListener('click',(e)=>{

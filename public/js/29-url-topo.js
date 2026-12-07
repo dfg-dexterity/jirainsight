@@ -1,7 +1,7 @@
 // Jira Insights · 29 · 🔗 ESTADO NA URL (links compartilháveis), PERIODOS/VISTAS, recarrega(), gaveta e menus do topo.
 // ---- Estado na URL (links compartilháveis) ----
 const PERIODOS=['hoje','ontem','estaSemana','semanaPassada','7d','esteMes','mesPassado','30d','esteAno','anoPassado'];
-const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','controladoria','admin','parcerias','parctime','config','uso','semanal','gp','statusrep','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
+const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','controladoria','admin','parcerias','parctime','config','uso','semanal','gp','statusrep','cockpit','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
 // 🔗 Links antigos nunca quebram: slug aposentado → tela que o substitui (+ aviso na tela). Vale para ?v=,
 // favoritos salvos e links do Teams/Notion. Cada fusão futura entra aqui ANTES de a tela antiga sumir.
 const VISTA_ALIAS={
@@ -34,6 +34,12 @@ function leURL(){
   ap.ate = /^\d{4}-\d{2}-\d{2}$/.test(p.get('ate')||'') ? p.get('ate') : '';
   ap.fil = APFILTROS.includes(p.get('fil')) ? p.get('fil') : 'todos';
   ap.soMeus = p.get('meus')!=='0';
+  if(/^[A-Za-z0-9-]{1,64}$/.test(p.get('cvc')||'')){   // 🤖 botão "✓ Confirmar agora" do bot do Teams: aponta para UM convite (13: cvLinkTenta); o parâmetro sai da URL para F5/voltar não repetirem
+    ap.cvLink={ id:p.get('cvc'), em:Date.now(), feito:false }; estado.vista='inbox'; estado.vistaExplicita=true;   // o convite mora no 📥 Inbox, qualquer que seja o ?v=
+    try{ const u=new URL(location.href); u.searchParams.delete('cvc'); history.replaceState(null,'',u.pathname+u.search+u.hash); }catch(e){} }
+  if(p.get('mtbot')==='1'){   // 🤖 botão "Conferir e confirmar" do relato do bot do Teams: o 🧾 carrega a lista guardada (14b: mtCarregaDoBot); o parâmetro sai da URL
+    estado.meus.bot=true;
+    try{ const u=new URL(location.href); u.searchParams.delete('mtbot'); history.replaceState(null,'',u.pathname+u.search+u.hash); }catch(e){} }
   ap.semVenc = p.get('sv')==='1' || ap.fil==='semvenc';
   ap.vis = ['lista','tabela','quadro'].includes(p.get('av')) ? p.get('av') : 'lista';
   ap.cat = p.get('acat')||'';
@@ -61,6 +67,11 @@ function leURL(){
     if(h.w&&typeof srhJanela==='function'){ const j=srhJanela(hojeSP(),h.w); h.w=j.padrao?'':j.w; } }   // semana futura/antiga demais cai na padrão
   if(['exec','gestor','minha','proj'].includes(p.get('paud'))) estado.planrel.aud=p.get('paud');
   if(vURL==='minhasemana'&&/^\d{4}-\d{2}-\d{2}$/.test(p.get('w')||'')&&estado.minhasemana){ const mp=estado.minhasemana; mp.w=semChave(p.get('w')); mp.aba='plano'; }   // 📋 Meu Planejamento: a semana do link (aviso de aprovação/devolução no Teams ou no push)
+  if(vURL==='cockpit'&&estado.cockpit){ const ck=estado.cockpit;   // 🧭 Meus projetos: cke=t (👥 Todos) · ckc categoria · ckg gerente · cko ordem — nomes próprios, não disputam cat/proj
+    if(p.get('cke')==='t') ck.escopo='todos';
+    if(/^[A-Z]{2,5}$/.test(p.get('ckc')||'')) ck.cat=p.get('ckc');
+    if(/^[A-Za-z0-9:_-]{1,80}$/.test(p.get('ckg')||'')) ck.ger=p.get('ckg');
+    if(['sr','nome'].includes(p.get('cko'))) ck.ord=p.get('cko'); }
   if(vURL==='bloqueios'&&estado.bq){ const bq=estado.bq;   // 🚧 Bloqueios: bqe/bqp/bqn/bqv/bqk (nomes próprios, não disputam proj/cat)
     if(p.get('bqe')==='time') bq.escopo='time';
     if(/^[A-Za-z][A-Za-z0-9_]*$/.test(p.get('bqp')||'')) bq.fil.proj=p.get('bqp').toUpperCase();
@@ -127,6 +138,8 @@ function estadoParaURL(){
     if(estado.sr.horas.w&&typeof srhJanela==='function'&&estado.sr.horas.w!==srhJanela(hojeSP(),'').w) p.set('srhw',estado.sr.horas.w);
     if(estado.sr.horas.modo==='tend'){ p.set('srhm','t'); if(estado.sr.horas.tn&&estado.sr.horas.tn!==8) p.set('srhn',String(estado.sr.horas.tn)); } }
   if(estado.vista==='semanal' && estado.semanal && estado.semanal.sel) p.set('semana',estado.semanal.sel);
+  if(estado.vista==='cockpit' && estado.cockpit){ const ck=estado.cockpit;   // 🧭 Meus projetos: só o que foge do padrão
+    if(ck.escopo==='todos') p.set('cke','t'); if(ck.cat) p.set('ckc',ck.cat); if(ck.ger&&ck.escopo==='todos') p.set('ckg',ck.ger); if(ck.ord&&ck.ord!=='urg') p.set('cko',ck.ord); }
   if(estado.vista==='bloqueios' && estado.bq){ const bq=estado.bq;   // 🚧 Bloqueios: só o que foge do padrão (bqk é lido e consumido, não regravado)
     if(bq.escopo==='time') p.set('bqe','time'); if(bq.fil.proj) p.set('bqp',bq.fil.proj); if(bq.fil.nivel) p.set('bqn',bq.fil.nivel); if(bq.fil.venc) p.set('bqv','1'); }
   if(/^dash/.test(estado.vista) && estado.dash){ const dh=estado.dash;   // 📊 Dashboard de KPIs: só o que foge do padrão vai para o link

@@ -311,6 +311,9 @@
   .ib-tela .cv-row{padding:10px;gap:6px}
   .ib-tela .cv-row>.ap-resumo{flex:1 1 100%}
   .ib-tela .cv-row>.btn.primario{flex:1 1 auto}
+  /* 🤖 aviso "Lançando…" do convite do bot (?cvc=): fica no topo do #conteudo, fora do .ib-tela */
+  .cv-link-aviso{padding:10px 12px}
+  .cv-link-aviso .btn{min-height:44px;flex:1 1 100%}
   .ib-tela .alx-vazio{padding:12px}
   /* 📋 decisão do plano (R074): citação em linha inteira, botões com alvo de toque */
   .ib-tela .ib-pd-row>.btn{min-height:44px;box-sizing:border-box}
@@ -1827,6 +1830,11 @@
   .vw-meustickets .mt-opcao input[type=text]{flex:1 1 100%;min-width:0}
   .vw-meustickets .mt-opcao.mt-outro input.mt-chave{flex:1 1 100%}
   .vw-meustickets .mt-acoes .btn{flex:1 1 auto}
+  .vw-meustickets .mtv-barra{flex-direction:column;align-items:stretch}
+  .vw-meustickets .mtv-pergunta{flex:1 1 auto}
+  .vw-meustickets .mtv-acoes{margin-left:0}
+  .vw-meustickets .mtv-acoes .btn,.vw-meustickets .mtv-liga .btn{flex:1 1 0;min-height:44px}
+  .vw-meustickets .mtv-liga .btn{width:100%}
   /* "Atualizar lista" não precisa do rótulo vazio que o alinha no computador */
   :is(.vw-reclass,.vw-reuvinc) .ap-filtros{gap:8px}
   :is(.vw-reclass,.vw-reuvinc) .ap-filtros .campo:last-child>label{display:none}
@@ -2183,6 +2191,39 @@
   #gp-semvenc{width:32px;height:32px}    /* a caixa "incluir sem vencimento" do tamanho do dedo (o rótulo já tem 44px) */
 }
 /* ---- fim: gp ---- */
+
+/* ---- 📱 grupo: cockpit (🧭 Meus projetos) ---- */
+@media (max-width:880px){
+  .ckp-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:760px){
+  /* a linha da tabela vira um cartão: o nome em cima, cada medida numa linha com o rótulo à esquerda */
+  .scroll-x table.ckp-tab{min-width:0;width:100%}   /* o app.css força 560px nas tabelas do .scroll-x: aqui é cartão */
+  .ckp-tab,.ckp-tab tbody{display:block}
+  .ckp-tab thead{display:none}
+  .ckp-l{display:block;padding:10px 10px 6px;border-bottom:1px solid var(--linha);border-radius:6px}
+  .ckp-tab td{display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:0}
+  .ckp-tab td>:first-child{margin-left:auto}
+  .ckp-tab td::before{content:attr(data-rot);flex:0 0 38%;color:var(--muted);font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.3px}
+  .ckp-tab td>*{min-width:0;max-width:62%;text-align:right}
+  .ckp-tab td.ckp-c-p{display:block;padding-bottom:4px}
+  .ckp-tab td.ckp-c-p::before{content:none}
+  .ckp-tab td.ckp-c-p>*{max-width:100%;text-align:left;margin-left:0}
+  .ckp-tab td .ckp-res{max-width:100%;text-align:right}
+  .ckp-num,.ckp-por,.ckp-c-p .lnk-ficha{min-height:44px}
+  .ckp-por{max-width:100%}
+  .ckp-sug{text-align:right}
+}
+@media (max-width:600px){
+  .ckp-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .ckp-filtros .campo{width:100%}
+  .ckp-filtros select,.ckp-filtros .btn,.ckp-filtros .chip{min-height:44px}
+}
+@media (pointer:coarse){
+  .ckp-num,.ckp-por,.ckp-filtros .btn,.ckp-filtros .chip,.ckp-filtros select,.ckp-fontes .btn{min-height:44px}
+  .ckp-num{min-width:44px;justify-content:flex-end}
+}
+/* ---- fim: cockpit ---- */
 
 /* ---- 📱 grupo: statusrep (📋 Status report) ---- */
 @media (max-width:880px){
