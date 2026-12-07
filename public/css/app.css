@@ -1289,6 +1289,13 @@
   .mt-res{border:1px solid var(--linha);border-radius:12px;padding:10px 12px;margin:8px 0}
   .mt-acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;align-items:center}
   .mt-bot-aviso{margin:8px 0;padding:8px 12px;border-radius:8px;border:1px solid var(--marca);background:color-mix(in srgb,var(--marca) 8%,transparent);font-size:13px}   /* 🤖 R085: lista que veio do bot do Teams */
+  .mtv-liga{margin:8px 0 2px}
+  .mtv-barra{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:10px 0;padding:10px 14px;border-radius:12px;border:1px solid var(--cerceta);background:color-mix(in srgb,var(--cerceta) 8%,var(--cartao))}   /* 🎙 R085: condução por voz do 🧾 */
+  .mtv-barra[data-fase="ouvindo"]{box-shadow:0 0 0 3px color-mix(in srgb,var(--cerceta) 25%,transparent)}
+  .mtv-estado{font-weight:700;color:var(--grafite);white-space:nowrap}
+  .mtv-pergunta{flex:1 1 260px;min-width:0;font-size:14px;color:var(--grafite)}
+  .mtv-ouvi{flex:1 1 100%;font-style:italic}
+  .mtv-acoes{display:flex;gap:8px;margin-left:auto}
   .qk-acoes{margin-top:12px;font-size:12.5px;line-height:1.8}
   .qk-acoes .ok{color:var(--musgo)}
   .qk-acoes .nok{color:#B91C1C}

@@ -1830,6 +1830,11 @@
   .vw-meustickets .mt-opcao input[type=text]{flex:1 1 100%;min-width:0}
   .vw-meustickets .mt-opcao.mt-outro input.mt-chave{flex:1 1 100%}
   .vw-meustickets .mt-acoes .btn{flex:1 1 auto}
+  .vw-meustickets .mtv-barra{flex-direction:column;align-items:stretch}
+  .vw-meustickets .mtv-pergunta{flex:1 1 auto}
+  .vw-meustickets .mtv-acoes{margin-left:0}
+  .vw-meustickets .mtv-acoes .btn,.vw-meustickets .mtv-liga .btn{flex:1 1 0;min-height:44px}
+  .vw-meustickets .mtv-liga .btn{width:100%}
   /* "Atualizar lista" não precisa do rótulo vazio que o alinha no computador */
   :is(.vw-reclass,.vw-reuvinc) .ap-filtros{gap:8px}
   :is(.vw-reclass,.vw-reuvinc) .ap-filtros .campo:last-child>label{display:none}

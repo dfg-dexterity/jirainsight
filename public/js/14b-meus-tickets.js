@@ -79,7 +79,7 @@ function renderMeusTickets(){
   if(m.passo===1) corpo=mtP1(m,id); else if(m.passo===2) corpo=mtP2(m); else if(m.passo===3) corpo=mtP3(m); else if(m.passo===4) corpo=mtP4(m); else corpo=mtP5(m);
   cont.replaceChildren(el(`<div class="vw-meustickets"><div class="card full">
     <h2>🧾 Preciso criar meus tickets <span>conte o que fez, por projeto — eu acho (ou crio) o ticket, aponto as horas e atualizo o status</span></h2>
-    ${faixa}${m.botEm?`<div class="mt-bot-aviso" role="status">🤖 Lista que você mandou pelo Teams às ${esc(mtBotHora(m.botEm))} — confira antes de confirmar. Nada foi criado nem apontado ainda.</div>`:''}${barra}${corpo}</div></div>`));
+    ${faixa}${m.botEm?`<div class="mt-bot-aviso" role="status">🤖 Lista que você mandou pelo Teams às ${esc(mtBotHora(m.botEm))} — confira antes de confirmar. Nada foi criado nem apontado ainda.</div>`:''}${barra}${typeof mtvBotaoHTML==='function'?mtvBotaoHTML(m):''}${typeof mtvBarraHTML==='function'?mtvBarraHTML(m):''}${corpo}</div></div>`));
   // 🤖 Veio do botão do cartão do bot (?mtbot=1): com identidade carrega a lista guardada (uma vez); sem, pede a identificação e continua.
   if(m.bot){
     if(id){ m.bot=false; mtCarregaDoBot(); }

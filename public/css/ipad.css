@@ -613,6 +613,7 @@
   #conteudo .vw-reclass .rc-chk-l input{min-height:0;width:22px;height:22px;margin:0}
   #conteudo .vw-meustickets .mt-tab input,#conteudo .vw-meustickets .mt-opcao input[type=text],#conteudo .vw-reclass input,#conteudo .vw-reuvinc input{min-height:44px;box-sizing:border-box}
   #conteudo .vw-meustickets .mt-opcao,#conteudo .vw-meustickets label:has(input[type=radio]),#conteudo .vw-meustickets label:has(input[type=checkbox]){min-height:44px;display:flex;align-items:center;gap:8px}
+  #conteudo .vw-meustickets .mtv-acoes .btn,#conteudo .vw-meustickets .mtv-liga .btn{min-height:44px;min-width:44px;box-sizing:border-box}
   #conteudo .vw-planejar .campo label,#conteudo .vw-ondecrio .campo label,#conteudo .vw-meustickets .campo label,#conteudo .vw-meustickets label,#conteudo .vw-reclass .campo label,#conteudo .vw-reuvinc .campo label,#conteudo .vw-planejar .muted.small,#conteudo .vw-planejar .small,#conteudo .vw-ondecrio .small,#conteudo .vw-reclass .small,#conteudo .vw-reuvinc .small{font-size:12px}
   #conteudo .vw-planejar .pl-grid{gap:14px 16px}
   #rc-retry,#rv-retry{min-height:44px;min-width:44px;box-sizing:border-box}
@@ -638,6 +639,7 @@
   #conteudo .vw-reclass .rc-chk-l input{min-height:0;width:22px;height:22px;margin:0}
   #conteudo .vw-meustickets .mt-tab input,#conteudo .vw-meustickets .mt-opcao input[type=text],#conteudo .vw-reclass input,#conteudo .vw-reuvinc input{min-height:44px;box-sizing:border-box}
   #conteudo .vw-meustickets .mt-opcao,#conteudo .vw-meustickets label:has(input[type=radio]),#conteudo .vw-meustickets label:has(input[type=checkbox]){min-height:44px;display:flex;align-items:center;gap:8px}
+  #conteudo .vw-meustickets .mtv-acoes .btn,#conteudo .vw-meustickets .mtv-liga .btn{min-height:44px;min-width:44px;box-sizing:border-box}
   #conteudo .vw-planejar .campo label,#conteudo .vw-ondecrio .campo label,#conteudo .vw-meustickets .campo label,#conteudo .vw-meustickets label,#conteudo .vw-reclass .campo label,#conteudo .vw-reuvinc .campo label,#conteudo .vw-planejar .muted.small,#conteudo .vw-planejar .small,#conteudo .vw-ondecrio .small,#conteudo .vw-reclass .small,#conteudo .vw-reuvinc .small{font-size:12px}
   #conteudo .vw-planejar .pl-grid{gap:14px 16px}
   #rc-retry,#rv-retry{min-height:44px;min-width:44px;box-sizing:border-box}
