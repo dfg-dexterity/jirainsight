@@ -79,7 +79,13 @@ function renderMeusTickets(){
   if(m.passo===1) corpo=mtP1(m,id); else if(m.passo===2) corpo=mtP2(m); else if(m.passo===3) corpo=mtP3(m); else if(m.passo===4) corpo=mtP4(m); else corpo=mtP5(m);
   cont.replaceChildren(el(`<div class="vw-meustickets"><div class="card full">
     <h2>🧾 Preciso criar meus tickets <span>conte o que fez, por projeto — eu acho (ou crio) o ticket, aponto as horas e atualizo o status</span></h2>
-    ${faixa}${barra}${corpo}</div></div>`));
+    ${faixa}${m.botEm?`<div class="mt-bot-aviso" role="status">🤖 Lista que você mandou pelo Teams às ${esc(mtBotHora(m.botEm))} — confira antes de confirmar. Nada foi criado nem apontado ainda.</div>`:''}${barra}${corpo}</div></div>`));
+  // 🤖 Veio do botão do cartão do bot (?mtbot=1): com identidade carrega a lista guardada (uma vez); sem, pede a identificação e continua.
+  if(m.bot){
+    if(id){ m.bot=false; mtCarregaDoBot(); }
+    else if(!m.botIdPedido){ m.botIdPedido=true;
+      abreIdentidade('conferir o relato que você mandou pelo Teams',{ leitura:true, depois:()=>{ if(estado.vista==='meustickets') renderMeusTickets(); } }); }
+  }
 }
 // ---- Passo 1: o que você fez ----
 function mtP1(m,id){
@@ -118,8 +124,7 @@ function mtP2(m){
     return `<div class="mt-item" data-mt-item="${i}"><div class="mt-item-h">${proj}${sel} <span class="mt-frase">“${esc(it.atividade)}”</span>${it.tempoTexto?` <span class="badge" data-tip="Horas que você escreveu — confirma no próximo passo">⏱ ${esc(it.tempoTexto)}</span>`:''}${it.concluido?' <span class="badge com-horas" data-tip="Você disse que terminou — sugiro concluir no passo de status">✓ terminou</span>':''}${it.buscando?' <span class="muted small">🔎 procurando nos abertos…</span>':''}</div>
       ${semCand}<div class="mt-opcoes">${cands}${extra}${novo}${outro}${pular}</div></div>`;
   }).join('');
-  const pronto=(it)=>it.escolha==='pular'||(it.escolha==='existe'&&it.key)||(it.escolha==='novo'&&it.projeto&&(it.titulo||'').trim());
-  const prontos=m.itens.every(pronto); const nUsa=mtAtivos(m).length;
+  const prontos=m.itens.every(mtItemPronto); const nUsa=mtAtivos(m).length;
   return `<div class="mt-p2">
     <div class="pl-dica">${m.ia?'✨ Entendi':'Separei'} <b>${m.itens.length}</b> atividade(s)${m.ia?'':' (sem IA: pelas linhas e pelos ";")'}. Para cada uma, confirme se é um ticket que <b>já existe</b> ou se eu <b>crio um novo</b>. Nada é gravado ainda.${(m.avisos||[]).length?`<div class="muted small" style="margin-top:4px">${m.avisos.map(a=>'⚠ '+esc(a)).join('<br>')}</div>`:''}</div>
     ${itens}
@@ -187,6 +192,49 @@ function mtP5(m){
 }
 
 // ============================== AÇÕES ==============================
+// A resposta do servidor (meus:1) vira os itens da tela — a MESMA transformação do ✨ Entender e do relato que veio do bot do Teams.
+function mtItensDe(j, m){
+  const conferir=[];
+  const itens=(j.itens||[]).map((x,i)=>{ const top=(x.cands||[])[0];
+    // Chave citada no relato que NÃO está entre os abertos (fechada, ou de outro projeto): a pessoa disse qual é —
+    // confere pela ficha e usa ela; até a resposta o item fica sem escolha (o Próximo não libera um "criar" duplicado).
+    const citada=!!(x.chave&&MT_RE_CHAVE.test(x.chave)&&!(top&&top.k===x.chave));
+    const existe=!citada&&!!(top&&top.nota>=0.6);
+    if(citada) conferir.push(i);
+    return Object.assign({}, x, { i, escolha: citada?'':(existe?'existe':(x.projeto?'novo':'')), key: existe?top.k:'', statusAtual: existe?top.status:'',
+      chaveTxt: citada?x.chave:'', tempo:x.tempoTexto||'', comentario:x.atividade, dia:m.dia, stId:'', stNome:'',
+      stCat:x.concluido?'done':'',   // vale só se o item virar "novo"; nos existentes manda o stId (sugerido pelo mtCarregaTrans)
+      trans:null, exec:null, tipo: x.tipo||mtTipoDoCatalogo(x.projeto) }); });
+  return { itens, conferir };
+}
+// O passo 2 está resolvido? (a mesma regra do botão "Próximo" do passo 2)
+function mtItemPronto(it){ return it.escolha==='pular'||(it.escolha==='existe'&&it.key)||(it.escolha==='novo'&&it.projeto&&(it.titulo||'').trim()); }
+// 🤖 Relato que a pessoa mandou pelo bot do Teams (R085): o servidor guarda a análise por 2 h; aqui ela vira os itens do 🧾 já carregados.
+async function mtCarregaDoBot(){
+  const m=estado.meus; const id=idApontar(); if(!id){ m.bot=true; return; }
+  if(m.itens&&m.itens.length&&!m.feito&&!confirm('Você já tem um relato em andamento nesta tela. Trocar pelo que você mandou pelo Teams?')) return;
+  m.interpretando=true; m.erro=''; mtRender();
+  try{
+    try{ garanteProjetos().catch(()=>{}); }catch(e){}
+    const j=await fetch('/api/criar',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({ meus:1, doBot:1, email:id.email, token:id.token })}).then(r=>r.json());
+    if(!j||!j.ok){
+      m.interpretando=false; m.passo=1;
+      if(j&&j.vazio){ toast('Não achei um relato recente seu no Teams (vale por 2 h). Escreva aqui o que você fez.','warn'); mtRender(); return; }
+      throw new Error((j&&j.erro)||'Não consegui ler o relato do Teams.');
+    }
+    if(/^\d{4}-\d{2}-\d{2}$/.test(j.dia||'')&&j.dia<=hojeSP()) m.dia=j.dia;
+    m.texto=j.texto||m.texto||''; m._rascLido=true;
+    m.ia=!!j.ia; m.avisos=j.avisos||[]; m.projetos=[];
+    const r=mtItensDe(j,m); m.itens=r.itens; m.botEm=j.em||new Date().toISOString();
+    m.passo=(m.itens.length&&m.itens.every(mtItemPronto)&&mtAtivos(m).length)?3:2; m.feito=false;
+    m.interpretando=false; mtRender();
+    r.conferir.forEach(i=>mtChaveOk(i));
+    return;
+  }catch(e){ m.erro=humanizaErro(e.message||e); }
+  m.interpretando=false; mtRender();
+}
+function mtBotHora(iso){ try{ return new Date(iso).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit',timeZone:'America/Sao_Paulo'}); }catch(e){ return ''; } }
 // Passo 1 → 2: o servidor separa o relato em itens e traz os candidatos nos abertos de cada projeto.
 async function mtEntender(){
   const m=estado.meus; const id=idApontar(); if(!id){ abreIdentidade(); return; }
@@ -199,17 +247,7 @@ async function mtEntender(){
       body:JSON.stringify({ meus:1, texto, dia:m.dia, email:id.email, token:id.token })}).then(r=>r.json());
     if(!j||!j.ok) throw new Error((j&&j.erro)||'Não consegui entender o texto.');
     m.ia=!!j.ia; m.avisos=j.avisos||[]; m.projetos=j.projetos||[];
-    const conferir=[];
-    m.itens=(j.itens||[]).map((x,i)=>{ const top=(x.cands||[])[0];
-      // Chave citada no relato que NÃO está entre os abertos (fechada, ou de outro projeto): a pessoa disse qual é —
-      // confere pela ficha e usa ela; até a resposta o item fica sem escolha (o Próximo não libera um "criar" duplicado).
-      const citada=!!(x.chave&&MT_RE_CHAVE.test(x.chave)&&!(top&&top.k===x.chave));
-      const existe=!citada&&!!(top&&top.nota>=0.6);
-      if(citada) conferir.push(i);
-      return Object.assign({}, x, { i, escolha: citada?'':(existe?'existe':(x.projeto?'novo':'')), key: existe?top.k:'', statusAtual: existe?top.status:'',
-        chaveTxt: citada?x.chave:'', tempo:x.tempoTexto||'', comentario:x.atividade, dia:m.dia, stId:'', stNome:'',
-        stCat:x.concluido?'done':'',   // vale só se o item virar "novo"; nos existentes manda o stId (sugerido pelo mtCarregaTrans)
-        trans:null, exec:null, tipo: x.tipo||mtTipoDoCatalogo(x.projeto) }); });
+    const r=mtItensDe(j,m); m.itens=r.itens; m.botEm=''; const conferir=r.conferir;
     m.passo=2; m.feito=false;
     m.interpretando=false; mtRender();
     conferir.forEach(i=>mtChaveOk(i));

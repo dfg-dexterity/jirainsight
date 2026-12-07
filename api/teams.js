@@ -67,6 +67,7 @@ import { chamaClaude } from './_lib/ia.js';
 import { magicoCore } from './criar.js';
 import { avisaTeamsDM } from './apontar.js';
 import { botHoras } from './_lib/botHoras.js';
+import { botRelato } from './_lib/botRelato.js';
 import { botLinkChave, botLinkAssina, botLinkVerifica, botLinkUrl } from './_lib/botLink.js';
 import { conviteRecusaBot } from './apontar.js';
 import { notificaPessoas } from './_lib/notifica.js';
@@ -1083,6 +1084,7 @@ async function botHandler(res, pedido) {
       'Posso também **atribuir a alguém**, **apontar horas**, **comentar marcando pessoas** e **mudar o status** no mesmo pedido.',
       '⏱ **aponte 2h no COPEL-42 ontem** — deixo pronto e o botão **Confirmar agora** do cartão lança com 1 toque (no seu usuário).',
       '📊 **quanto eu apontei hoje?** — respondo com as suas horas.',
+      '🧾 **hoje fiz …** — separo as atividades e deixo a lista pronta no painel para você conferir e confirmar.',
       'Na prévia, toque em **Criar** (ou responda **sim**) para confirmar, ou em **Cancelar** (ou **não**).']));
   }
 
@@ -1090,6 +1092,11 @@ async function botHandler(res, pedido) {
   // nunca grava worklog) e "quanto eu apontei hoje?" só lê. Só com verbo + chave + tempo; sem chave o texto segue para o mágico, como sempre.
   const rh = await botHoras({ texto, quem, resolveEu: () => botAchaJira(quem.email), headersBot: headers, baseJira: base, painel: APP_URL });
   if (rh) return json(res, 200, botCartao(rh.titulo, rh.linhas, rh.acoes));
+
+  // 🧾 Relato (R085): "hoje fiz … no projeto …" separa as atividades e deixa a lista pronta no painel (🧾 Preciso criar meus tickets); a pessoa confirma lá,
+  // com o token dela — o bot não cria, não aponta e não guarda token. Só com o gatilho no INÍCIO; "crie…"/"aponte…" seguem os fluxos de sempre.
+  const rr = await botRelato({ texto, quem, resolveEu: () => botAchaJira(quem.email), headersBot: headers, baseJira: base, painel: APP_URL });
+  if (rr) return json(res, 200, botCartao(rr.titulo, rr.linhas, rr.acoes));
 
   const pend = await botPendentes();
   const semEstado = (pend === null);

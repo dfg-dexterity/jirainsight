@@ -7,6 +7,7 @@
 import { jiraBase, jiraAuthHeader, cacheClear, cacheGet, cacheSetTTL, json, jiraUsuariosAtivos, jiraSearchAll } from './_lib/util.js';
 import { identidade, sessaoDoPedido, credJira, respostaTokenInvalido } from './_lib/sessao.js';
 import { comMarca, marcaToca } from './_lib/marcas.js';   // 🏷 marcas de mudança entre instâncias (toda escrita toca, em paralelo)
+import { botRelatoLe } from './_lib/botRelato.js';   // 🤖 R085: relato mandado pelo bot do Teams
 import { CF_INICIO } from './_lib/projetos.js';   // 📅 "Data de início" do épico (cronograma editável, 2026-10-21)
 
 // Campo "Departamento Dexterity" (tarefas avulsas/TAD): o id do custom field é
@@ -1012,12 +1013,13 @@ export function meusCandidatos(atividade, chave, tickets) {
   return lista.slice(0, 4).map((c) => ({ ...c, nota: Math.round(c.nota * 100) / 100 }));
 }
 // (A conferência de identidade do 🧾 meus e do 🐞 reportar mora na `identidade` única — api/_lib/sessao.js —, com /myself em cache de 10 min.)
-async function meusTickets(res, b, base, headers) {
+// 🧾 Núcleo da análise do relato — devolve {status, corpo} (sem escrever em `res`), para o painel (meusTickets) e para o bot do Teams (botRelato).
+export async function meusAnalisa(b, base, headers) {
   const texto = String(b.texto || '').trim().slice(0, 4000);
-  if (!texto) return json(res, 400, { erro: 'Conte o que você fez (texto vazio).' });
+  if (!texto) return { status: 400, corpo: { erro: 'Conte o que você fez (texto vazio).' } };
   const dia = /^\d{4}-\d{2}-\d{2}$/.test(String(b.dia || '')) ? String(b.dia) : magicoHojeSP();
   const projetos = await magicoProjetos(base, headers);
-  if (!projetos.length) return json(res, 200, { ok: false, erro: 'Não consegui listar os projetos do Jira com o seu token.' });
+  if (!projetos.length) return { status: 200, corpo: { ok: false, erro: 'Não consegui listar os projetos do Jira com o seu token.' } };
   const avisos = [];
   let brutos = null; let ia = false;
   const apiKey = process.env.ANTHROPIC_API_KEY;
@@ -1051,7 +1053,7 @@ async function meusTickets(res, b, base, headers) {
     }
   }
   if (!brutos || !brutos.length) { brutos = meusParseSimples(texto); if (ia && !brutos.length) ia = false; }
-  if (!brutos.length) return json(res, 200, { ok: false, erro: 'Não achei nenhuma atividade no texto. Escreva uma linha por projeto, assim: "Projeto Copel: fiz a configuração do produto XPTO".' });
+  if (!brutos.length) return { status: 200, corpo: { ok: false, erro: 'Não achei nenhuma atividade no texto. Escreva uma linha por projeto, assim: "Projeto Copel: fiz a configuração do produto XPTO".' } };
   brutos = brutos.slice(0, 25);
   // Resolve cada item: projeto no catálogo, tipo padrão, horas, candidatos entre os abertos.
   const porProj = {}; const tipos = {};
@@ -1080,8 +1082,12 @@ async function meusTickets(res, b, base, headers) {
   }
   const semProjeto = itens.filter((x) => !x.projeto).length;
   if (semProjeto) avisos.push(`${semProjeto} item(ns) sem projeto reconhecido — escolha o projeto na lista para eu procurar os tickets.`);
-  return json(res, 200, { ok: true, dia, ia, itens, avisos,
-    projetos: projetos.map((p) => ({ key: p.key, nome: p.nome })).sort((a, b2) => a.nome.localeCompare(b2.nome, 'pt')) });
+  return { status: 200, corpo: { ok: true, dia, ia, itens, avisos,
+    projetos: projetos.map((p) => ({ key: p.key, nome: p.nome })).sort((a, b2) => a.nome.localeCompare(b2.nome, 'pt')) } };
+}
+async function meusTickets(res, b, base, headers) {
+  const r = await meusAnalisa(b, base, headers);
+  return json(res, r.status, r.corpo);
 }
 
 async function magico(res, b, base, headers) {
@@ -1210,6 +1216,7 @@ export default async function handler(req, res) {
       return await reportar(res, b, jiraBase(), headersPessoa(), { email: id.email, nome: rpTxt(b.nome, 120) });
     }
     if (b.meus) {   // 🧾 Preciso criar meus tickets: separa o relato em itens e acha candidatos (sem criar nada)
+      if (b.doBot) return json(res, 200, await botRelatoLe(id.accountId));   // 🤖 R085: o relato que a pessoa mandou pelo Teams (guardado por 2 h)
       return await meusTickets(res, b, jiraBase(), headersPessoa());
     }
     if (b.magico) return await magico(res, b, jiraBase(), headersPessoa());

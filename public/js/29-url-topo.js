@@ -37,6 +37,9 @@ function leURL(){
   if(/^[A-Za-z0-9-]{1,64}$/.test(p.get('cvc')||'')){   // 🤖 botão "✓ Confirmar agora" do bot do Teams: aponta para UM convite (13: cvLinkTenta); o parâmetro sai da URL para F5/voltar não repetirem
     ap.cvLink={ id:p.get('cvc'), em:Date.now(), feito:false }; estado.vista='inbox'; estado.vistaExplicita=true;   // o convite mora no 📥 Inbox, qualquer que seja o ?v=
     try{ const u=new URL(location.href); u.searchParams.delete('cvc'); history.replaceState(null,'',u.pathname+u.search+u.hash); }catch(e){} }
+  if(p.get('mtbot')==='1'){   // 🤖 botão "Conferir e confirmar" do relato do bot do Teams: o 🧾 carrega a lista guardada (14b: mtCarregaDoBot); o parâmetro sai da URL
+    estado.meus.bot=true;
+    try{ const u=new URL(location.href); u.searchParams.delete('mtbot'); history.replaceState(null,'',u.pathname+u.search+u.hash); }catch(e){} }
   ap.semVenc = p.get('sv')==='1' || ap.fil==='semvenc';
   ap.vis = ['lista','tabela','quadro'].includes(p.get('av')) ? p.get('av') : 'lista';
   ap.cat = p.get('acat')||'';
