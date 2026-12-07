@@ -225,6 +225,11 @@ function agDuracaoSeg(ev){
   const seg=Math.round((f-i)/1000);
   return (isFinite(seg)&&seg>=900)?Math.min(seg,12*3600):3600;
 }
+// 🕘 R286: a hora de INÍCIO da reunião (SP, 'HH:MM') — o worklog e os convites nascem nela, não às 09:00. Dia inteiro = '' (sem hora).
+function agHoraEv(ev){
+  const h=(ev&&!ev.diaTodo)?String(ev.inicio||'').slice(11,16):'';
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(h)?h:'';
+}
 function agDescEvento(ev){
   const dia=(ev.inicio||'').slice(0,10);
   return [
@@ -436,7 +441,7 @@ async function agAutoHoras(){
         let jv=null, st=0;
         try{
           const rv=await fetch('/api/apontar',{ method:'POST', headers:{'Content-Type':'application/json'},
-            body:JSON.stringify({ convidar:true, issue:key, segundos:seg, inicio:dia, comentario:`Reunião: ${ev.titulo}`.slice(0,200),
+            body:JSON.stringify({ convidar:true, issue:key, segundos:seg, inicio:dia, hora:agHoraEv(ev), comentario:`Reunião: ${ev.titulo}`.slice(0,200),
               pessoas, avisarTeams:true, email:id.email, token:id.token }) });
           st=rv.status; jv=await rv.json().catch(()=>null);
         }catch(e){ jv=null; st=0; }
@@ -453,7 +458,7 @@ async function agAutoHoras(){
           if(meu&&meu.ok){ meuOk=true;
             try{ registraExtraDia(dia, seg, key); atualizaPainelHoras(); }catch(e){}
             estado.apontar.porData={}; estado.apontar.recentes=null;
-            logAcao({ acao:'apontar', t:key, para:`${fmtH(seg)} em ${dia}`, motivo:`🔁 ${String(ev.titulo||'').slice(0,100)}`, ok:true }, false); gravar=true;
+            logAcao({ acao:'apontar', t:key, para:`${fmtH(seg)} em ${dia}${agHoraEv(ev)?' '+agHoraEv(ev):''}`, motivo:`🔁 ${String(ev.titulo||'').slice(0,100)}`, ok:true }, false); gravar=true;
           } else avisaUma(ev.uid, `⚠ 🔁 "${tit}": o SEU apontamento no ${key} não saiu${meu&&meu.erro?` (${meu.erro})`:''} — lance pelo ⏱ Apontar. Os convites dos colegas saíram.`);
         }
       }
@@ -889,7 +894,7 @@ async function agConfirma(){
       }
       let jv=null, st=0;
       const rv=await fetch('/api/apontar',{ method:'POST', headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({ convidar:true, issue:key, segundos:seg, inicio:dia,
+        body:JSON.stringify({ convidar:true, issue:key, segundos:seg, inicio:dia, hora:agHoraEv(ev),
           comentario:`Reunião: ${ev.titulo}`.slice(0,200), pessoas, avisarTeams:true, email:id.email, token:id.token }) });   // sem resposta (rede): incerto — a marca fica
       st=rv.status; jv=await rv.json().catch(()=>null);
       if(!jv||jv.ok!==true){   // só `ok:true` é envio feito (um 500 com {erro} não é)
@@ -903,7 +908,7 @@ async function agConfirma(){
           // o mesmo pós-apontamento das outras portas: total do dia, 🕑 recentes e 🗒 Histórico (formato do ⏱ Apontar)
           try{ registraExtraDia(dia, seg, key); atualizaPainelHoras(); }catch(e){}
           estado.apontar.porData={}; estado.apontar.recentes=null;
-          logAcao({ acao:'apontar', t:key, para:`${fmtH(seg)} em ${dia}`, motivo:`📅 ${String(ev.titulo||'').slice(0,100)}`, ok:true }, false); gravar=true;
+          logAcao({ acao:'apontar', t:key, para:`${fmtH(seg)} em ${dia}${agHoraEv(ev)?' '+agHoraEv(ev):''}`, motivo:`📅 ${String(ev.titulo||'').slice(0,100)}`, ok:true }, false); gravar=true;
         } else avisos.push(`⚠ O seu apontamento não saiu${meu&&meu.erro?` (${meu.erro})`:''} — lance pelo ⏱ Apontar.`);
       }
       // No formato que o 🗒 Histórico mostra: t = ticket (vira link), para = quem entrou fora do convite, motivo = a reunião.

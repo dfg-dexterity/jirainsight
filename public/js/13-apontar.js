@@ -539,6 +539,7 @@ function renderApontar(){
           <span class="ap-resumo">${esc(c.resumo||'')}</span>
           <span class="badge com-horas">${fmtH(c.segundos)}</span>
           <span class="badge">${fmtBR(c.inicio)}</span>
+          ${/^\d{2}:\d{2}$/.test(c.hora||'')?`<span class="badge cv-hora" data-tip="Hora da reunião — o worklog sai nela">🕘 ${esc(c.hora)}</span>`:''}
           ${c.comentario?`<span class="badge" data-tip="${escA(c.comentario)}">💬</span>`:''}
           ${c.origem==='bot'?'<span class="badge cv-bot" data-tip="Você pediu no chat do Teams — confirme e o worklog sai no seu usuário">🤖 pedido seu no Teams</span>':`<span class="badge" data-tip="Quem convidou">por ${esc(c.criadoPor||'?')}</span>`}
           <span class="spacer"></span>

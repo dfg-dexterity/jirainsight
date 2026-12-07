@@ -226,7 +226,7 @@ function abreConvidarApontar(k, info, pre){
       &&!foraVigencia(a,hojeSP()))
     .map(([a,o])=>({a, nome:o.nome||o.email, email:String(o.email).toLowerCase()}))
     .sort((x,y)=>x.nome.localeCompare(y.nome,'pt'));
-  _cv={k, us, euTocado:false};
+  _cv={k, us, euTocado:false, preHora:/^([01]\d|2[0-3]):[0-5]\d$/.test(p.hora||'')?p.hora:'', preDia};
   const eu=cvEuPadrao(k, preDia);
   const apT=((estado.apontar.porData[chaveVenc()]||{}).tickets||[]).find(x=>x.k===k);
   const t=((estado.gestao.dados&&estado.gestao.dados.tickets)||[]).find(x=>x.k===k)||apT||((info&&info.k===k)?info:null)||{};
@@ -273,7 +273,7 @@ async function cvEnviar(){
   if(fb){ fb.hidden=false; fb.className='alx-fb ap-fb'; fb.textContent='Enviando convites…'; }
   try{
     const r=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({ convidar:true, issue:ctx.k, segundos:seg, inicio:dia,
+      body:JSON.stringify({ convidar:true, issue:ctx.k, segundos:seg, inicio:dia, hora:(ctx.preHora&&dia===ctx.preDia)?ctx.preHora:'',
         comentario:coment||`Convite de apontamento — ${ctx.k}`, pessoas, avisarTeams:true,
         email:id.email, token:id.token })});
     const j=await r.json();

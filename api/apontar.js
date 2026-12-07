@@ -21,8 +21,10 @@
 //   POST { issue, segundos, inicio, hora?, comentario?, email, token } -> cria o worklog próprio
 //          (hora = 'HH:MM' em São Paulo, opcional — o 📞 Call tracking manda o início real da ligação;
 //           sem ela o worklog nasce às 09:00, como sempre)
-//   POST { convidar:true, issue, segundos, inicio, comentario?, pessoas:[{accountId,nome}],
+//   POST { convidar:true, issue, segundos, inicio, hora?, comentario?, pessoas:[{accountId,nome}],
 //          avisarTeams?, email, token }                   -> cria convites (e aponta o do organizador)
+//          (hora = 'HH:MM' da reunião: o worklog do organizador e, ao confirmar, o de cada convidado nascem nela;
+//           a coluna `hora` de jirainsight_convites é opcional — sem ela tudo segue às 09:00 e a resposta diz horaGuardada:false)
 //   POST { confirmarConvite:id, email, token }            -> confirma um convite (cria o worklog)
 //   POST { recusarConvite:id, email, token }              -> recusa um convite
 import { randomUUID } from 'node:crypto';
@@ -66,11 +68,33 @@ async function sbSelect(s, query) {
   if (!r.ok) throw new Error(`Supabase ${r.status}: ${(await r.text()).slice(0, 200)}`);
   return r.json();
 }
-async function sbInsert(s, rows) {
-  const r = await fetch(`${s.base}/rest/v1/${TABELA}`, {
-    method: 'POST', headers: { ...s.headers, Prefer: 'return=minimal' }, body: JSON.stringify(rows),
+// 🕘 A coluna `hora` de jirainsight_convites pode NÃO existir ainda (supabase/migrations/20261207_convites_hora.sql é aplicada à mão):
+// PostgREST responde 400 PGRST204 no insert e 42703 no select. O código então repete SEM a coluna e lembra por 10 min (depois tenta
+// de novo — é assim que o servidor percebe o SQL aplicado).
+const HORA_MEMO_MS = 10 * 60 * 1000;
+const RE_COLUNA_HORA = /PGRST204|42703|\bhora\b/i;
+let _semHoraAte = 0;
+export function convitesHoraMemoZera() { _semHoraAte = 0; }
+async function sbInsertConvites(s, rows, { ret = false } = {}) {
+  const querHora = rows.some((r) => r && r.hora);
+  const post = async (rs) => fetch(`${s.base}/rest/v1/${TABELA}`, {
+    method: 'POST', headers: { ...s.headers, Prefer: ret ? 'return=representation' : 'return=minimal' }, body: JSON.stringify(rs),
   });
+  const semHora = (rs) => rs.map((r) => { const o = { ...r }; delete o.hora; return o; });
+  let r; let guardada = false;
+  if (querHora && Date.now() < _semHoraAte) r = await post(semHora(rows));
+  else {
+    r = await post(rows);
+    if (!r.ok && querHora) {
+      const t = await r.text();
+      if (!RE_COLUNA_HORA.test(t)) throw new Error(`Supabase ${r.status}: ${t.slice(0, 200)}`);
+      _semHoraAte = Date.now() + HORA_MEMO_MS;
+      r = await post(semHora(rows));
+    } else guardada = querHora && r.ok;
+  }
   if (!r.ok) throw new Error(`Supabase ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const lin = ret ? await r.json().catch(() => []) : [];
+  return { rows: Array.isArray(lin) ? lin : [], horaGuardada: guardada };
 }
 async function sbUpdate(s, id, patch) {
   const r = await fetch(`${s.base}/rest/v1/${TABELA}?id=eq.${encodeURIComponent(id)}`, {
@@ -115,7 +139,7 @@ async function criaWorklog(base, headers, { issue, segundos, inicio, comentario,
 
 // Modo direto via Clockwork (opt-in por env; payload melhor-esforço — se a API
 // recusar, o convite segue pendente e o detalhe da recusa volta no diagnóstico).
-async function clockworkDireto({ issue, segundos, inicio, comentario, accountId }) {
+async function clockworkDireto({ issue, segundos, inicio, comentario, accountId, hora }) {
   const token = process.env.CLOCKWORK_API_TOKEN || '';
   if (process.env.CLOCKWORK_ESCRITA !== '1' || !token) return null;
   try {
@@ -125,7 +149,7 @@ async function clockworkDireto({ issue, segundos, inicio, comentario, accountId 
       body: JSON.stringify({
         issue_key: issue,
         time_spent_seconds: segundos,
-        started: `${inicio}T09:00:00.000-0300`,
+        started: `${inicio}T${RE_HORA.test(hora || '') ? hora : '09:00'}:00.000-0300`,
         comment: comentario || '',
         author: { accountId },
       }),
@@ -251,22 +275,28 @@ export async function convitesPendentesDe(accountId, { dias = CONVITE_DIAS } = {
   const s = sb();
   if (!s) return null;
   const corte = new Date(Date.now() - dias * 86400000).toISOString();
-  const q = new URLSearchParams({
-    select: 'id,issue,resumo,segundos,inicio,comentario,criado_por,criado_por_nome,created_at',
+  const monta = (campos) => new URLSearchParams({
+    select: campos,
     account_id: `eq.${accountId}`,
     status: 'eq.pendente',
     created_at: `gte.${corte}`,
     order: 'created_at.desc',
     limit: '50',
-  });
-  return sbSelect(s, q.toString());
+  }).toString();
+  const base = 'id,issue,resumo,segundos,inicio,comentario,criado_por,criado_por_nome,created_at';
+  if (Date.now() < _semHoraAte) return sbSelect(s, monta(base));
+  try { return await sbSelect(s, monta(`${base},hora`)); } catch (e) {
+    if (!RE_COLUNA_HORA.test(String((e && e.message) || e))) throw e;
+    _semHoraAte = Date.now() + HORA_MEMO_MS;
+    return sbSelect(s, monta(base));
+  }
 }
 
 // 🤖 Convite PARA SI MESMO criado pelo bot do Teams: a linha é a mesma de um convite de reunião, endereçada a quem pediu; a pessoa
 // confirma com 1 clique no 📥 Inbox e o worklog sai no usuário DELA (token dela, trava do planejamento). O servidor nunca grava
 // worklog por aqui e nunca guarda o token de ninguém.
 export const CONVITE_ORIGEM_BOT = 'bot:teams';
-export async function conviteProprio({ accountId, nome, issue, resumo, segundos, inicio, comentario }) {
+export async function conviteProprio({ accountId, nome, issue, resumo, segundos, inicio, comentario, hora }) {
   const s = sb();
   if (!s) return { ok: false, erro: 'Sem a configuração compartilhada (Supabase) não consigo guardar o pedido.' };
   const k = String(issue || '').trim().toUpperCase();
@@ -276,8 +306,9 @@ export async function conviteProprio({ accountId, nome, issue, resumo, segundos,
     grupo: randomUUID(), issue: k, resumo: String(resumo || '').slice(0, 300), segundos: seg, inicio: String(inicio),
     comentario: String(comentario || '').slice(0, 300), criado_por: CONVITE_ORIGEM_BOT, criado_por_nome: 'Bot do Teams',
     account_id: String(accountId), nome: String(nome || ''), status: 'pendente', worklog_id: '', erro: '',
+    ...(RE_HORA.test(String(hora || '')) ? { hora: String(hora) } : {}),
   };
-  try { await sbInsert(s, [row]); } catch (e) { return { ok: false, erro: String((e && e.message) || e).slice(0, 200) }; }
+  try { await sbInsertConvites(s, [row]); } catch (e) { return { ok: false, erro: String((e && e.message) || e).slice(0, 200) }; }
   return { ok: true, grupo: row.grupo };
 }
 
@@ -291,7 +322,7 @@ async function listarConvites(req, res) {
     configurado: true,
     convites: rows.map((r) => ({
       id: r.id, issue: r.issue, resumo: r.resumo || '', segundos: r.segundos,
-      inicio: r.inicio, comentario: r.comentario || '',
+      inicio: r.inicio, hora: r.hora || '', comentario: r.comentario || '',
       criadoPor: r.criado_por_nome || '', criadoEm: r.created_at,
       origem: r.criado_por === CONVITE_ORIGEM_BOT ? 'bot' : '',
     })),
@@ -307,11 +338,13 @@ async function criarConvites(req, res, b, base, headers, me) {
   const segundos = Math.round(Number(b.segundos) || 0);
   const inicio = String(b.inicio || '').trim();
   const comentario = String(b.comentario || '').trim();
+  const hora = String(b.hora || '').trim();
   if (!RE_ISSUE.test(issue)) return json(res, 400, { erro: 'Ticket inválido.' });
   if (!(segundos >= MIN_SEG && segundos <= MAX_SEG)) {
     return json(res, 400, { erro: 'Tempo inválido (mínimo 1m, máximo 24h por lançamento).' });
   }
   if (!RE_DATA.test(inicio)) return json(res, 400, { erro: 'Data inválida.' });
+  if (hora && !RE_HORA.test(hora)) return json(res, 400, { erro: 'Hora inválida (use HH:MM).' });
 
   // Pessoas: dedup por accountId, até MAX_PESSOAS (email = para o aviso individual no Teams).
   const vistos = new Set();
@@ -336,6 +369,7 @@ async function criarConvites(req, res, b, base, headers, me) {
   const comum = {
     grupo, issue, resumo, segundos, inicio, comentario,
     criado_por: me.accountId, criado_por_nome: me.nome || me.email,
+    ...(hora ? { hora } : {}),
   };
 
   // 🚀 pessoas EM PARALELO (no máximo 4 em voo; eram uma a uma em série) — a ORDEM das linhas, dos pendentes e do primeiro erro
@@ -344,12 +378,12 @@ async function criarConvites(req, res, b, base, headers, me) {
     const row = { ...comum, account_id: p.accountId, nome: p.nome, status: 'pendente', worklog_id: '', erro: '' };
     if (p.accountId === me.accountId) {
       // O organizador aponta o dele na hora, com o próprio token.
-      const proprio = await criaWorklog(base, headers, { issue, segundos, inicio, comentario });
+      const proprio = await criaWorklog(base, headers, { issue, segundos, inicio, comentario, hora });
       if (proprio.ok) { row.status = 'confirmado'; row.worklog_id = proprio.worklogId; }
       else row.erro = proprio.erro.slice(0, 300);
       return { row, proprio };
     }
-    const d = await clockworkDireto({ issue, segundos, inicio, comentario, accountId: p.accountId });
+    const d = await clockworkDireto({ issue, segundos, inicio, comentario, accountId: p.accountId, hora });
     let direto = false; let erroDir = '';
     if (d && d.ok) { row.status = 'direto'; row.worklog_id = d.worklogId; direto = true; }
     else if (d && !d.ok) { row.erro = d.erro.slice(0, 300); erroDir = d.erro; }
@@ -400,7 +434,7 @@ async function criarConvites(req, res, b, base, headers, me) {
   // O insert no Supabase e o aviso no Teams andam JUNTOS (o aviso era esperado DEPOIS do insert: somava os dois). Se o insert
   // falha, o erro é o de sempre (500 com a mensagem do Supabase) — o aviso, que já saiu, só deixa o convidado sem o que confirmar
   // até o organizador repetir (mesmo teto de 4,5 s por webhook).
-  const [ins, tm] = await Promise.allSettled([sbInsert(s, rows), avisaTudo()]);
+  const [ins, tm] = await Promise.allSettled([sbInsertConvites(s, rows), avisaTudo()]);
   if ((proprio && proprio.ok) || diretos) { cacheClear('tempo:'); cacheClear('venc:'); }
   if (ins.status === 'rejected') throw ins.reason;
   if (tm.status === 'rejected') throw tm.reason;
@@ -408,6 +442,7 @@ async function criarConvites(req, res, b, base, headers, me) {
   return json(res, 200, {
     ok: true,
     grupo,
+    ...(hora ? { horaGuardada: !!ins.value.horaGuardada } : {}),
     issue,
     total: pessoas.length,
     pendentes: pendentes.length,
@@ -439,7 +474,7 @@ async function respondeConvite(req, res, b, base, headers, me) {
   }
 
   const wl = await criaWorklog(base, headers, {
-    issue: cv.issue, segundos: cv.segundos, inicio: cv.inicio, comentario: cv.comentario || '',
+    issue: cv.issue, segundos: cv.segundos, inicio: cv.inicio, comentario: cv.comentario || '', hora: cv.hora || '',
   });
   if (!wl.ok) {
     if (wl.tokenInvalido) return respostaTokenInvalido(res, wl.erro);   // token vencido: o convite segue pendente, sem marcar erro
