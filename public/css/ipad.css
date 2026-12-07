@@ -230,23 +230,40 @@
 
 /* ---- 🍎 grupo: inicio (⚡ Ações de hoje) ---- */
 @media (hover:none) and (pointer:coarse) and (min-width:761px){
-  .hxd-row a{display:flex;align-items:center;min-height:44px}
+  .hxd-row a{display:flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}
   #conteudo .apr-l,#conteudo .vp-row{min-height:44px;box-sizing:border-box;align-items:center}
   #conteudo details>summary{min-height:44px;box-sizing:border-box;padding-top:12px;padding-bottom:12px}
-  #conteudo .badge,#conteudo .hx-atalho .hx-area,#conteudo .apr-st,#conteudo .apr-eu,#conteudo .apr-kpi span,#conteudo .ax-fontes span,#conteudo .apr-cab span,#conteudo .nov-data{font-size:12px}
+  #conteudo .badge,#conteudo .hx-atalho .hx-area,#conteudo .apr-pct,#conteudo .apr-st,#conteudo .apr-eu,#conteudo .apr-kpi span,#conteudo .ax-fontes span,#conteudo .apr-cab span,#conteudo .nov-data{font-size:12px}
   #conteudo [style*="font-size:11.5px"]{font-size:12px!important}
+  #conteudo .ax-fila-l{min-height:44px;box-sizing:border-box}
+  #conteudo .ax-fila-l>.btn,#conteudo .ax-chip,#conteudo .ax-fila-mais,#conteudo .ax-topo-btns .btn{min-height:44px;box-sizing:border-box}
+  #conteudo .ax-sec>summary{min-height:44px;box-sizing:border-box}
+  #conteudo .ax-sev,#conteudo .ax-sec-res,#conteudo .ax-fila-l .ax-det{font-size:12px}
+  #conteudo .ax-grid.ax-estado{grid-template-columns:repeat(3,minmax(0,1fr))}
 }
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){
-  .hxd-row a{display:flex;align-items:center;min-height:44px}
+  .hxd-row a{display:flex;align-items:center;justify-content:center;min-height:44px;min-width:44px}
   #conteudo .apr-l,#conteudo .vp-row{min-height:44px;box-sizing:border-box;align-items:center}
   #conteudo details>summary{min-height:44px;box-sizing:border-box;padding-top:12px;padding-bottom:12px}
-  #conteudo .badge,#conteudo .hx-atalho .hx-area,#conteudo .apr-st,#conteudo .apr-eu,#conteudo .apr-kpi span,#conteudo .ax-fontes span,#conteudo .apr-cab span,#conteudo .nov-data{font-size:12px}
+  #conteudo .badge,#conteudo .hx-atalho .hx-area,#conteudo .apr-pct,#conteudo .apr-st,#conteudo .apr-eu,#conteudo .apr-kpi span,#conteudo .ax-fontes span,#conteudo .apr-cab span,#conteudo .nov-data{font-size:12px}
   #conteudo [style*="font-size:11.5px"]{font-size:12px!important}
   #conteudo .btn,#abas .aba,#conteudo .aba{min-height:44px;box-sizing:border-box}
   #conteudo input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]),#conteudo select,#conteudo textarea{min-height:44px;box-sizing:border-box}
   #conteudo a.small,#conteudo .hxd-row a{min-height:44px}
+  #conteudo .ax-fila-l{min-height:44px;box-sizing:border-box}
+  #conteudo .ax-fila-l>.btn,#conteudo .ax-chip,#conteudo .ax-fila-mais,#conteudo .ax-topo-btns .btn{min-height:44px;box-sizing:border-box}
+  #conteudo .ax-sec>summary{min-height:44px;box-sizing:border-box}
+  #conteudo .ax-sev,#conteudo .ax-sec-res,#conteudo .ax-fila-l .ax-det{font-size:12px}
 }}
+@media screen and (hover:none) and (pointer:coarse) and (min-width:1024px){
+  /* com a barra lateral o conteúdo perde 272 px: a grade "Meu dia" e a fila medem o CONTEÚDO, não a janela */
+  @container conteudo (max-width:780px){
+    #conteudo .hxd-grid{grid-template-columns:minmax(0,1fr)}
+    #conteudo .ax-fila-l{grid-template-columns:auto minmax(0,1fr) auto auto}
+    #conteudo .ax-fila-l>.ax-det{grid-column:1/-1;grid-row:2;white-space:normal}
+  }
+}
 /* ---- fim: inicio ---- */
 
 /* ---- 🍎 grupo: pessoal (Inbox, Menções, Meu dia, Roadmap, Meu Planejamento, Planejado × realizado, 🎯 Prioridades) ---- */
@@ -256,11 +273,13 @@
   #conteudo .mp-btn.mp-add{display:flex}
   #conteudo button.chip,#conteudo .ap-vis .chip{min-height:44px;box-sizing:border-box}
   #conteudo label:has(input[type=checkbox]),#conteudo label:has(input[type=radio]){min-height:44px;display:inline-flex;align-items:center;gap:8px}
-  #conteudo .mp-kpi .l,#conteudo .kpi .l,#conteudo .mpg-sub,#conteudo .mp-ferr label,#conteudo .mn-ferr label,#conteudo .mp-tab-cmp th,#conteudo .mp-tab-mini th,#conteudo .mp-dim,#conteudo code{font-size:12px}
+  #conteudo .mp-tag,#conteudo .mp-kpi .l,#conteudo .kpi .l,#conteudo .mpg-sub,#conteudo .mp-ferr label,#conteudo .mn-ferr label,#conteudo .mp-tab-cmp th,#conteudo .mp-tab-mini th,#conteudo .mp-dim,#conteudo code{font-size:12px}
   #conteudo .mp-2col>*{min-width:0;overflow-x:auto}
   #conteudo .pr-selo,#conteudo .pr-chip{font-size:12px}
   #abas .abas-tela .abas-rot,.abas-tela .abas-rot{font-size:12px}
   #conteudo .campo label{font-size:12px}
+  #conteudo .ib-pd-row>.btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  #conteudo .ib-pd-q{flex:1 1 100%;overflow-wrap:anywhere}
 }
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){
@@ -269,7 +288,7 @@
   #conteudo .mp-btn.mp-add{display:flex}
   #conteudo button.chip,#conteudo .ap-vis .chip{min-height:44px;box-sizing:border-box}
   #conteudo label:has(input[type=checkbox]),#conteudo label:has(input[type=radio]){min-height:44px;display:inline-flex;align-items:center;gap:8px}
-  #conteudo .mp-kpi .l,#conteudo .kpi .l,#conteudo .mpg-sub,#conteudo .mp-ferr label,#conteudo .mn-ferr label,#conteudo .mp-tab-cmp th,#conteudo .mp-tab-mini th,#conteudo .mp-dim,#conteudo code{font-size:12px}
+  #conteudo .mp-tag,#conteudo .mp-kpi .l,#conteudo .kpi .l,#conteudo .mpg-sub,#conteudo .mp-ferr label,#conteudo .mn-ferr label,#conteudo .mp-tab-cmp th,#conteudo .mp-tab-mini th,#conteudo .mp-dim,#conteudo code{font-size:12px}
   #conteudo .mp-2col>*{min-width:0;overflow-x:auto}
   #conteudo .pr-selo,#conteudo .pr-chip{font-size:12px}
   #abas .abas-tela .abas-rot,.abas-tela .abas-rot{font-size:12px}
@@ -282,6 +301,10 @@
 
 /* ---- 🍎 grupo: apontar (Apontar, Rateio, Agenda, 📞 Ligações) ---- */
 @media (hover:none) and (pointer:coarse) and (min-width:761px){
+  /* 🔑 login (13c): a sobreposição do token acompanha a altura útil (teclado/barra do Safari); botões e campos já pegam a base tablet */
+  .lg-bg{height:100vh;height:100dvh;overscroll-behavior:contain}
+  .lg-box input,.lg-eu input{min-height:var(--ipad-alvo);font-size:16px}
+  .lg-box a,.lg-eu a{display:inline-flex;align-items:center;min-height:var(--ipad-alvo)}
 
   #conteudo :is(.tela-apontar,.tela-rateio,.tela-agenda,.tela-chamadas,.vw-planejar,.vw-ondecrio,.vw-meustickets,.vw-reclass,.vw-reuvinc) .btn{min-height:44px;box-sizing:border-box}
   #conteudo :is(.tela-apontar,.tela-rateio,.tela-agenda,.tela-chamadas,.vw-planejar,.vw-ondecrio,.vw-meustickets,.vw-reclass,.vw-reuvinc) :is(select,textarea,input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=range])){min-height:44px;box-sizing:border-box}
@@ -292,6 +315,7 @@
   #conteudo .tela-apontar .ap-proj-head{display:flex}
   #conteudo .tela-apontar .ap-rec-tgl{min-width:44px;min-height:44px}
   #mh-card .mts-nav .btn{min-width:44px;min-height:44px;font-size:16px}
+  #mh-card .mts-abre{min-width:44px;min-height:44px;font-size:14px}
   #mh-card .mts-tgl{min-width:44px;min-height:44px;padding:0;margin:-14px -14px;font-size:14px}
   #mh-card .mts-c1 a,#mh-card .mts-lchip{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
   #mh-card .mts-lchip{min-height:36px}
@@ -338,6 +362,7 @@
   #conteudo .tela-apontar .ap-proj-head{display:flex}
   #conteudo .tela-apontar .ap-rec-tgl{min-width:44px;min-height:44px}
   #mh-card .mts-nav .btn{min-width:44px;min-height:44px;font-size:16px}
+  #mh-card .mts-abre{min-width:44px;min-height:44px;font-size:14px}
   #mh-card .mts-tgl{min-width:44px;min-height:44px;padding:0;margin:-14px -14px;font-size:14px}
   #mh-card .mts-c1 a,#mh-card .mts-lchip{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
   #mh-card .mts-lchip{min-height:36px}
@@ -527,6 +552,9 @@
   /* cartões de contrato: um cartão só ocupa a linha (auto-fit), vários dividem em colunas de ≥ 340 px */
   :is(.pc-tela,.vw-admin) .ad-grid{grid-template-columns:repeat(auto-fit,minmax(340px,1fr))}
   .ct-l-acoes .btn{margin:2px 4px 2px 0}
+  /* 🤝 lista de contratos de parceria: o código/modalidade e os botões com rótulo quebram linha para a tabela caber no iPad em pé */
+  .pc-l-tab td:first-child{white-space:normal}
+  .pc-l-tab .ct-l-acoes .btn{white-space:normal}
   /* 🛡 AMS: a barra de ciclo (anterior · ciclo · próximo · atualizar) quebra com respiro e os botões têm texto inteiro */
   .ams-tela .ams-nav{flex-wrap:wrap;row-gap:8px}
   .ams-tela .ams-nav [data-ams-nav],.ams-tela .ams-nav [data-ams-cur]{white-space:nowrap}
@@ -547,6 +575,30 @@
     .rp-tela .vg-hero{grid-template-columns:repeat(2,minmax(0,1fr))}
   }
 }
+/* 🗓 Alocação e timesheet do parceiro (16i): a 1ª coluna e os totais ficam à vista ao rolar a grade */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  .ptg-scroll{-webkit-overflow-scrolling:touch}
+  .ptg-tab th.ptg-nome,.ptg-tab th.ptg-tp{position:sticky}
+  .ptg-tab thead th.ptg-tt:last-child,.ptg-tab td.ptg-tt:last-child{position:sticky;right:0;z-index:2}
+  .ptg-c{min-width:var(--ipad-alvo);height:var(--ipad-alvo)}
+  .ptg-in{font-size:16px}
+  .ptg-lote{position:sticky}
+}
+/* 🛠️ Pré-apuração do AMS pelo Jira (16j, modal #ppa) e botão da 🗓 grade: alvos de dedo e campos de 16 px no iPad */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #ppa :is(.btn,.rt-step){min-height:var(--ipad-alvo);min-width:var(--ipad-alvo);box-sizing:border-box}
+  #ppa :is(input[type=text],select){min-height:var(--ipad-alvo);font-size:16px;box-sizing:border-box}
+  #ppa a.ppa-k{display:inline-flex;align-items:center;min-height:var(--ipad-alvo)}
+  #ppa details>summary{min-height:var(--ipad-alvo);display:flex;align-items:center;box-sizing:border-box}
+  .ptg-pre{min-height:var(--ipad-alvo)}
+}
+/* 🧹 Horas órfãs da grade (16k, modal #pto) e botão da 🗓 grade: alvos de dedo e campos de 16 px no iPad */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #pto :is(.btn,.rt-step){min-height:var(--ipad-alvo);min-width:var(--ipad-alvo);box-sizing:border-box}
+  #pto select{min-height:var(--ipad-alvo);font-size:16px;box-sizing:border-box}
+  #pto .pto-ciente{min-height:var(--ipad-alvo)}
+  .pto-btn,.pto-selo{min-height:var(--ipad-alvo)}
+}
 /* ---- fim: negocio ---- */
 
 /* ---- 🍎 grupo: config (Criar ticket, Onde crio, Meus tickets, Reclassificar, Reuniões) ---- */
@@ -563,6 +615,7 @@
   #conteudo .vw-reclass .rc-chk-l input{min-height:0;width:22px;height:22px;margin:0}
   #conteudo .vw-meustickets .mt-tab input,#conteudo .vw-meustickets .mt-opcao input[type=text],#conteudo .vw-reclass input,#conteudo .vw-reuvinc input{min-height:44px;box-sizing:border-box}
   #conteudo .vw-meustickets .mt-opcao,#conteudo .vw-meustickets label:has(input[type=radio]),#conteudo .vw-meustickets label:has(input[type=checkbox]){min-height:44px;display:flex;align-items:center;gap:8px}
+  #conteudo .vw-meustickets .mtv-acoes .btn,#conteudo .vw-meustickets .mtv-liga .btn{min-height:44px;min-width:44px;box-sizing:border-box}
   #conteudo .vw-planejar .campo label,#conteudo .vw-ondecrio .campo label,#conteudo .vw-meustickets .campo label,#conteudo .vw-meustickets label,#conteudo .vw-reclass .campo label,#conteudo .vw-reuvinc .campo label,#conteudo .vw-planejar .muted.small,#conteudo .vw-planejar .small,#conteudo .vw-ondecrio .small,#conteudo .vw-reclass .small,#conteudo .vw-reuvinc .small{font-size:12px}
   #conteudo .vw-planejar .pl-grid{gap:14px 16px}
   #rc-retry,#rv-retry{min-height:44px;min-width:44px;box-sizing:border-box}
@@ -570,6 +623,9 @@
   #conteudo .vw-reclass .ap-filtros>.campo,#conteudo .vw-reuvinc .ap-filtros>.campo{flex:1 1 200px;min-width:0}
   #conteudo .vw-reclass .ap-filtros>.campo:last-child>label,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child>label{display:none}
   #conteudo .vw-reclass .ap-filtros>.campo:last-child,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child{flex:0 0 auto}
+  #conteudo .vw-reuvinc .ap-filtros>.campo:not(:last-child){flex-basis:120px}
+  #conteudo .vw-config :is(.lmb-card,.lmb-time) :is(.btn,select){min-height:44px;box-sizing:border-box}
+  #conteudo .vw-config .lmb-tog{min-height:44px;box-sizing:border-box}
 }
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){
@@ -585,6 +641,7 @@
   #conteudo .vw-reclass .rc-chk-l input{min-height:0;width:22px;height:22px;margin:0}
   #conteudo .vw-meustickets .mt-tab input,#conteudo .vw-meustickets .mt-opcao input[type=text],#conteudo .vw-reclass input,#conteudo .vw-reuvinc input{min-height:44px;box-sizing:border-box}
   #conteudo .vw-meustickets .mt-opcao,#conteudo .vw-meustickets label:has(input[type=radio]),#conteudo .vw-meustickets label:has(input[type=checkbox]){min-height:44px;display:flex;align-items:center;gap:8px}
+  #conteudo .vw-meustickets .mtv-acoes .btn,#conteudo .vw-meustickets .mtv-liga .btn{min-height:44px;min-width:44px;box-sizing:border-box}
   #conteudo .vw-planejar .campo label,#conteudo .vw-ondecrio .campo label,#conteudo .vw-meustickets .campo label,#conteudo .vw-meustickets label,#conteudo .vw-reclass .campo label,#conteudo .vw-reuvinc .campo label,#conteudo .vw-planejar .muted.small,#conteudo .vw-planejar .small,#conteudo .vw-ondecrio .small,#conteudo .vw-reclass .small,#conteudo .vw-reuvinc .small{font-size:12px}
   #conteudo .vw-planejar .pl-grid{gap:14px 16px}
   #rc-retry,#rv-retry{min-height:44px;min-width:44px;box-sizing:border-box}
@@ -592,6 +649,7 @@
   #conteudo .vw-reclass .ap-filtros>.campo,#conteudo .vw-reuvinc .ap-filtros>.campo{flex:1 1 200px;min-width:0}
   #conteudo .vw-reclass .ap-filtros>.campo:last-child>label,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child>label{display:none}
   #conteudo .vw-reclass .ap-filtros>.campo:last-child,#conteudo .vw-reuvinc .ap-filtros>.campo:last-child{flex:0 0 auto}
+  #conteudo .vw-reuvinc .ap-filtros>.campo:not(:last-child){flex-basis:120px}
 }}
 /* ---- fim: config ---- */
 
@@ -625,6 +683,25 @@
   #conteudo .gp-tab-h>div{letter-spacing:.3px}
 }}
 /* ---- fim: gp ---- */
+
+/* ---- 🍎 grupo: cockpit (🧭 Meus projetos) ---- */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #conteudo .ckp-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}
+  #conteudo .ckp-num,#conteudo .ckp-por{min-height:44px}
+  #conteudo .ckp-filtros .btn,#conteudo .ckp-filtros .chip,#conteudo .ckp-filtros select,#conteudo .ckp-fontes .btn{min-height:44px}
+  #conteudo .ckp-tab th{font-size:12px}
+  #conteudo .ckp-tab td{padding-top:10px;padding-bottom:10px}
+}
+@media screen and (hover:none) and (pointer:coarse) and (min-width:761px) and (max-width:1023px){
+  #conteudo .ckp-res{max-width:200px}
+  #conteudo .ckp-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (pointer:coarse){
+@media (min-width:601px) and (max-width:760px){
+  #conteudo .ckp-num,#conteudo .ckp-por{min-height:44px}
+  #conteudo .ckp-filtros .btn,#conteudo .ckp-filtros .chip,#conteudo .ckp-filtros select{min-height:44px}
+}}
+/* ---- fim: cockpit ---- */
 
 /* ---- 🍎 grupo: statusrep (📋 Status report) ---- */
 @media (hover:none) and (pointer:coarse) and (min-width:761px){
@@ -662,6 +739,49 @@
     #conteudo .sr-row .sr-c-sit{order:6;flex:0 0 100%}
   }
 }
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #conteudo .sr-h-dia,#conteudo .sr-h-leg,#conteudo .sr-h-av{font-size:12px}
+  #conteudo .sr-h-nav .gp-mini,#conteudo .sr-horas>summary,#conteudo .sr-h-leg .lnk-ficha,#conteudo .sr-h-tab tr[data-sr-h-p]{min-height:44px}
+}
+@media (pointer:coarse){
+@media (min-width:601px) and (max-width:760px){
+  #conteudo .sr-h-dia,#conteudo .sr-h-leg,#conteudo .sr-h-av{font-size:12px}
+  #conteudo .sr-h-nav .gp-mini,#conteudo .sr-horas>summary,#conteudo .sr-h-leg .lnk-ficha{min-height:44px}
+}}
+@media screen and (hover:none) and (pointer:coarse) and (min-width:1024px){
+  /* conteúdo estreito com a barra lateral: a tabela de horas vira cartão por pessoa, como no celular */
+  @container conteudo (max-width:780px){
+    #conteudo .sr-h-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #conteudo .sr-h-tab,#conteudo .sr-h-tab tbody,#conteudo .sr-h-tab tfoot{display:block}
+    #conteudo .sr-h-tab thead{display:none}
+    #conteudo .sr-h-tab tr{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--linha)}
+    #conteudo .sr-h-tab th,#conteudo .sr-h-tab td{display:inline-flex;align-items:center;gap:6px;border-bottom:0;padding:1px 0;text-align:left}
+    #conteudo .sr-h-tab tbody th{flex:0 0 100%}
+    #conteudo .sr-h-tab td::before{content:attr(data-rot);font-size:11px;color:var(--muted)}
+  }
+}
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #conteudo .sr-h-modos button,#conteudo .sr-t-barra .chip,#conteudo .sr-t-barra .gp-mini,#conteudo .sr-t-barra .btn,#conteudo .sr-t-tab thead th[data-sr-t-w],#conteudo .sr-t-tab tr[data-sr-t-p]{min-height:44px;box-sizing:border-box}
+  #conteudo .sr-t-c,#conteudo .sr-t-tab thead th{font-size:12px}
+}
+@media (pointer:coarse){
+@media (min-width:601px) and (max-width:760px){
+  #conteudo .sr-h-modos button,#conteudo .sr-t-barra .chip,#conteudo .sr-t-barra .gp-mini,#conteudo .sr-t-barra .btn,#conteudo .sr-t-tab thead th[data-sr-t-w],#conteudo .sr-t-tab tr[data-sr-t-p]{min-height:44px;box-sizing:border-box}
+  #conteudo .sr-t-c,#conteudo .sr-t-tab thead th{font-size:12px}
+}}
+@media screen and (hover:none) and (pointer:coarse) and (min-width:1024px){
+  /* conteúdo estreito com a barra lateral: os gráficos da tendência em 1 coluna e a grade vira cartão por pessoa */
+  @container conteudo (max-width:780px){
+    #conteudo .sr-t-graf{grid-template-columns:minmax(0,1fr)}
+    #conteudo .sr-t-tab,#conteudo .sr-t-tab tbody,#conteudo .sr-t-tab tfoot{display:block}
+    #conteudo .sr-t-tab thead{display:none}
+    #conteudo .sr-t-tab tr{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--linha)}
+    #conteudo .sr-t-tab th,#conteudo .sr-t-tab td{display:inline-flex;align-items:center;justify-content:center;gap:4px;border-bottom:0;padding:1px 0;min-width:44px;flex:0 0 auto}
+    #conteudo .sr-t-tab tbody th{flex:0 0 100%;justify-content:flex-start}
+    #conteudo .sr-t-tab td{flex-direction:column;min-height:44px}
+    #conteudo .sr-t-tab td::before{content:attr(data-rot);font-size:11px;color:var(--muted)}
+  }
+}
 /* ---- fim: statusrep ---- */
 
 /* ---- 🍎 grupo: portal (🌐 Portal do cliente) ---- */
@@ -692,3 +812,43 @@
   #conteudo a.small,#conteudo .hxd-row a{min-height:44px}
 }}
 /* ---- fim: hoje ---- */
+
+/* ---- 🍎 grupo: bloqueios (🚧 Pendências e bloqueios) ---- */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #conteudo .bq-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #conteudo .bq-acoes .btn,#conteudo .bq-row-ib .btn,#conteudo .bq-res-row .btn{min-height:44px}
+  #conteudo .bq-selo{min-height:32px}
+  #conteudo .bq-escopo .chip{min-height:44px}
+  #modal-body .bq-quemtipo label{min-height:44px}
+  #conteudo .bq-item a.k{display:inline-flex;align-items:center;min-height:44px}
+  #conteudo .bq-prazo{font-size:12px}
+}
+@media (pointer:coarse){
+@media (min-width:601px) and (max-width:760px){
+  #conteudo .bq-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+  #conteudo .bq-acoes .btn,#conteudo .bq-row-ib .btn,#conteudo .bq-res-row .btn{min-height:44px}
+  #conteudo .bq-escopo .chip{min-height:44px}
+  #conteudo .bq-item a.k{display:inline-flex;align-items:center;min-height:44px}
+  #conteudo .bq-prazo{font-size:12px}
+}}
+/* ---- fim: bloqueios ---- */
+
+/* ---- 🍎 grupo: ajuda (❓ painel de Ajuda — 25c; fica à DIREITA, sobre o conteúdo, e nunca cobre a barra lateral) ---- */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  .ajd{width:min(440px,calc(100vw - 32px));padding-right:env(safe-area-inset-right,0px);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+  .ajd-x{min-width:var(--ipad-alvo);min-height:var(--ipad-alvo);font-size:16px}
+  .ajd-q{min-height:var(--ipad-alvo);font-size:16px}
+  .ajd-aba{min-height:var(--ipad-alvo)}
+  .ajd-rodape .btn,.ajd-corpo .btn{min-height:var(--ipad-alvo)}
+  .ajd-rodape summary,.ajd-det>summary,.ajd-secd>summary,.ajd-diag>summary{min-height:var(--ipad-alvo);box-sizing:border-box;padding-top:11px;padding-bottom:11px}
+  .ajd-proc,.ajd-res-i{min-height:var(--ipad-alvo)}
+  .ajd-sec-lk,.ajd-plink{min-height:var(--ipad-alvo);display:inline-flex;align-items:center}
+  .ajd-sec-lk{padding:6px 12px}
+  .ajd-rodape{max-height:35vh;max-height:35dvh;overflow:auto}
+  #btn-ajuda-topo{min-height:var(--ipad-alvo)}
+}
+@media (hover:none) and (pointer:coarse) and (min-width:1024px){
+  /* barra lateral de 272 px: o painel nunca avança sobre ela */
+  body.nav-lateral:not(.nav-recolhida) .ajd{max-width:calc(100vw - var(--ipad-lateral) - 16px)}
+}
+/* ---- fim: ajuda ---- */

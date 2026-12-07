@@ -43,7 +43,7 @@ function gpCarrega(forca){
   if(!forca&&c&&(Date.now()-c.em)<GP_CACHE_MIN*60000){ gp.dados=c.dados; gp.chave=chave; gp.erro=''; return; }
   if(gp.carregando===chave) return;
   gp.carregando=chave; gp.erro='';
-  fetch(`/api/vencimentos?analytics=1&dias=${gpDiasFetch()}${ks?`&projetos=${encodeURIComponent(ks.join(','))}`:''}${forca?'&nocache=1':''}`)
+  fetch(`/api/vencimentos?analytics=1&dias=${gpDiasFetch()}${ks?`&projetos=${encodeURIComponent(ks.join(','))}`:''}${(forca||tkNocache())?'&nocache=1':''}`)
     .then(r=>r.json()).then(j=>{ if(gp.carregando===chave) gp.carregando=false;
       if(!j||j.erro){ gp.erro=(j&&j.erro)||'resposta vazia'; }
       else { gp.cache[chave]={ dados:j, em:Date.now() }; if(gpChave()===chave){ gp.dados=j; gp.chave=chave; } }
@@ -320,7 +320,7 @@ function renderGp(){
   const pessoas=`<div class="card full gp-pessoas"><h2>👥 Por pessoa <span>pior caso primeiro · ${todosP.length} pessoa(s) com pendência</span></h2>${pessoasHTML||'<div class="gp-vazio">✓ Ninguém com pendência no escopo.</div>'}</div>`;
   // Blocos 1–7: cada um agrupado por pessoa.
   const multi=!c.keys||c.keys.length>1;
-  const linha=(t,met,cls)=>`<div class="gp-row"><div class="gp-c-k"><a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener">${esc(t.k)} ↗</a></div>
+  const linha=(t,met,cls)=>`<div class="gp-row"><div class="gp-c-k"><a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener">${esc(t.k)} ↗</a>${typeof bqSeloHTML==='function'?' '+bqSeloHTML(t.k):''}</div>
     <div class="gp-c-res" title="${escA(t.resumo||'')}">${esc(t.resumo||'—')}</div>
     <div class="gp-c-st"><span class="badge">${esc(t.status||t.resol||'—')}</span>${multi?` <span class="badge" data-tip="${escA(t.p)}">${esc(projNome(t.p))}</span>`:''}</div>
     <div class="gp-c-m ${cls||''}">${met}</div>

@@ -5,16 +5,21 @@
 //
 // Corpos aceitos:
 //   { listar:true, issue, email, token }             -> { ok, transicoes:[{id,nome,para,categoria}] }
-//   { issue, transitionId, email, token }            -> executa a transição de status
+//   { issue, transitionId, email, token }            -> executa a transição de status; devolve { ok, issue, status:{nome,categoria} } (o status RESULTANTE)
 //   { reagendar:true, issue, duedate, email, token }  -> muda a data de vencimento (duedate: 'YYYY-MM-DD' ou null/'' p/ remover)
 //   { comentar:true, issue, texto, email, token }     -> adiciona um comentário ao chamado
 //     + reprogramacao:true -> comentário de REPROGRAMAÇÃO: em projetos das categorias
 //       "Dexterity - AMS" / "Parceria - AMS" entra como NOTA INTERNA do JSM
 //       (propriedade sd.public.comment — invisível no portal do cliente)
 //     + interno:true -> o mesmo tratamento (📋 status report em projeto AMS, 2026-11-05)
+//   { bloqueio:{acao:'abrir'|'atualizar'|'resolver'|'reabrir', id, nivel, quem, prazo, texto, interno}, issue, email, token } -> 🚧 escreve UM evento de
+//     bloqueio (comentário marcado + label + flag + avisos); o formato e as regras moram em api/_lib/bloqueios.js
 //   { atribuir:true, issue, accountId, email, token } -> transfere o responsável (accountId vazio/null = sem responsável)
 //   { excluir:true, issue, email, token }             -> EXCLUI o ticket (irreversível; permissão "Excluir itens")
 import { jiraBase, cacheClear, cacheGet, cacheSetTTL, json } from './_lib/util.js';
+import { bqEscreve } from './_lib/bloqueios.js';
+import { identidade, sessaoDoPedido, credJira, respostaTokenInvalido } from './_lib/sessao.js';
+import { comMarca, marcaToca, medeResposta } from './_lib/marcas.js';
 
 // Categorias de projeto cujo comentário de REPROGRAMAÇÃO vira nota interna do JSM.
 const RE_CAT_NOTA_INTERNA = /(dexterity|parceria)\s*[-–—]\s*ams/i;
@@ -34,6 +39,23 @@ function adf(texto) {
   };
 }
 
+// Projeto AMS (Dexterity - AMS / Parceria - AMS)? Resolve (e cacheia) a categoria pela chave do ticket; só guarda em sucesso: uma falha do Jira
+// não pode virar "sem categoria" por 10 h (o comentário sairia público no portal). Usada pelo `comentar` e pelo 🚧 bloqueio.
+async function ehNotaInterna(issue, headers, base) {
+  const projKey = issue.split('-')[0];
+  const ckCat = `catproj:${projKey}`;
+  let cat = cacheGet(ckCat);
+  if (cat == null) {
+    const rp = await fetch(`${base}/rest/api/3/project/${encodeURIComponent(projKey)}`, { headers });
+    if (rp.ok) {
+      const jp = await rp.json().catch(() => ({}));
+      cat = (jp.projectCategory && jp.projectCategory.name) || '';
+      cacheSetTTL(ckCat, cat, 600);
+    } else cat = '';
+  }
+  return RE_CAT_NOTA_INTERNA.test(cat);
+}
+
 function lerBody(req) {
   return new Promise((resolve) => {
     if (req.body !== undefined && req.body !== null) {
@@ -47,25 +69,37 @@ function lerBody(req) {
   });
 }
 
-function authDe(email, token) {
-  return 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64');
+// 🏷 marcas de mudança (api/_lib/marcas.js): toda escrita deixa a marca — `listas` (ticket) e, quando o ticket some com as horas, também `horas`.
+const L = ['listas']; const HL = ['horas', 'listas'];
+
+// S2: destino conhecido pelo cliente (a transição veio do `listar` daquele ticket) → NÃO relê o status. Devolve {nome, categoria} ou null.
+function destinoValido(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return null;
+  const categoria = String(d.categoria == null ? '' : d.categoria);
+  if (!['new', 'indeterminate', 'done'].includes(categoria)) return null;
+  if (typeof d.nome !== 'string') return null;
+  const nome = d.nome.trim();
+  if (!nome || nome.length > 80 || /[\u0000-\u001f\u007f]/.test(nome)) return null;
+  return { nome, categoria };
 }
 
 export default async function handler(req, res) {
+  medeResposta(res);   // Server-Timing: total
   try {
     if (req.method !== 'POST') return json(res, 405, { erro: 'Use POST' });
     const b = await lerBody(req);
-    const email = String(b.email || '').trim();
-    const token = String(b.token || '').trim();
     const issue = String(b.issue || '').trim().toUpperCase();
-    if (!email || !email.includes('@') || !token) {
-      return json(res, 400, { erro: 'Informe seu e-mail do Jira e o token de API.' });
-    }
+    // Identidade (2026-11-28): token do Jira OU a sessão do Hub. A sessão só identifica — para mexer no Jira o app ainda pede o token
+    // (401 {ok:false, precisaToken:true}); sem nenhuma das duas, a resposta é a de sempre.
+    if (!credJira(req, b) && !sessaoDoPedido(req)) return json(res, 400, { erro: 'Informe seu e-mail do Jira e o token de API.' });
     if (!b.rotular && !b.epico && !RE_ISSUE.test(issue)) return json(res, 400, { erro: 'Ticket inválido.' });
+    // A própria escrita no Jira prova o token: nenhuma ida extra ao /myself.
+    const id = await identidade(req, b, { exigeToken: true, semConferir: true });
+    if (!id.ok) return json(res, id.status || 401, id.precisaToken ? { ok: false, erro: id.erro, precisaToken: true } : { erro: id.erro });
 
     const base = jiraBase();
     const headers = {
-      Authorization: authDe(email, token),
+      Authorization: id.auth,
       Accept: 'application/json',
       'Content-Type': 'application/json',
     };
@@ -82,7 +116,8 @@ export default async function handler(req, res) {
       const remover = !!b.remover;
       if (!issues.length) return json(res, 400, { erro: 'Nenhum ticket válido para rotular.' });
       if (!labels.length) return json(res, 400, { erro: 'Nenhuma label válida (use letras, números e hífens).' });
-      const oks = []; const falhas = [];
+      const oks = []; const falhas = []; let n401 = 0;
+      const mt = marcaToca(L);   // 🏷 em paralelo com as escritas do lote
       const rotula = async (k) => {
         try {
           const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(k)}`, {
@@ -90,15 +125,17 @@ export default async function handler(req, res) {
             body: JSON.stringify({ update: { labels: labels.map((l) => (remover ? { remove: l } : { add: l })) } }),
           });
           if (r.ok) oks.push(k);
-          else if (r.status === 401 || r.status === 403) falhas.push({ k, erro: 'sem permissão' });
+          else if (r.status === 401 || r.status === 403) { if (r.status === 401) n401 += 1; falhas.push({ k, erro: 'sem permissão' }); }
           else if (r.status === 404) falhas.push({ k, erro: 'não encontrado' });
           else falhas.push({ k, erro: `Jira ${r.status}: ${(await r.text()).slice(0, 120)}` });
         } catch (e) { falhas.push({ k, erro: String(e && e.message ? e.message : e).slice(0, 120) }); }
       };
       // 6 por vez (eram um a um em série: até 200 idas ao Jira em fila)
       for (let i = 0; i < issues.length; i += 6) await Promise.all(issues.slice(i, i + 6).map(rotula));
+      await mt;
       cacheClear('atividade:');
       cacheClear('reunioes:');            // a lista de reclassificação filtra por label
+      if (n401 && !oks.length) return respostaTokenInvalido(res, 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.');   // nenhum passou e o Jira disse 401: o token venceu
       return json(res, 200, {
         ok: falhas.length === 0, rotulados: oks.length, total: issues.length, labels, remover,
         ...(falhas.length ? { falhas: falhas.slice(0, 10) } : {}),
@@ -114,7 +151,8 @@ export default async function handler(req, res) {
       if (!issues.length) return json(res, 400, { erro: 'Nenhum ticket válido para vincular.' });
       if (!RE_ISSUE.test(paiKey)) return json(res, 400, { erro: 'Épico inválido.' });
       if (issues.includes(paiKey)) return json(res, 400, { erro: `${paiKey} não pode ser pai de si mesmo.` });
-      const oks = []; const falhas = [];
+      const oks = []; const falhas = []; let n401 = 0;
+      const mt = marcaToca(L);   // 🏷 em paralelo com as escritas do lote
       const vincula = async (k) => {
         try {
           const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(k)}`, {
@@ -122,7 +160,7 @@ export default async function handler(req, res) {
             body: JSON.stringify({ fields: { parent: { key: paiKey } } }),
           });
           if (r.ok) oks.push(k);
-          else if (r.status === 401 || r.status === 403) falhas.push({ k, erro: 'sem permissão' });
+          else if (r.status === 401 || r.status === 403) { if (r.status === 401) n401 += 1; falhas.push({ k, erro: 'sem permissão' }); }
           else if (r.status === 404) falhas.push({ k, erro: 'não encontrado' });
           else {
             const txt = (await r.text()).slice(0, 600);
@@ -139,9 +177,11 @@ export default async function handler(req, res) {
         } catch (e) { falhas.push({ k, erro: String(e && e.message ? e.message : e).slice(0, 160) }); }
       };
       for (let i = 0; i < issues.length; i += 6) await Promise.all(issues.slice(i, i + 6).map(vincula));   // 6 por vez
+      await mt;
       cacheClear('venc:');
       cacheClear('atividade:');
       cacheClear('epicos:');              // a lista de épicos/soltos muda com o vínculo
+      if (n401 && !oks.length) return respostaTokenInvalido(res, 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.');
       return json(res, 200, {
         ok: falhas.length === 0, ajustados: oks.length, oks, total: issues.length, paiKey,
         ...(falhas.length ? { falhas: falhas.slice(0, 10) } : {}),
@@ -162,12 +202,13 @@ export default async function handler(req, res) {
       if (buf.length > 3 * 1024 * 1024) return json(res, 400, { erro: 'Arquivo grande demais (máx. 3 MB) — anexe pelo Jira.' });
       const fd = new FormData();
       fd.append('file', new Blob([buf], { type: tipo }), nome);
-      const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}/attachments`, {
+      const r = await comMarca(L, fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}/attachments`, {
         method: 'POST',
-        headers: { Authorization: authDe(email, token), Accept: 'application/json', 'X-Atlassian-Token': 'no-check' },
+        headers: { Authorization: id.auth, Accept: 'application/json', 'X-Atlassian-Token': 'no-check' },
         body: fd,
-      });
-      if (r.status === 401 || r.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para anexar neste chamado.' });
+      }));
+      if (r.status === 401) return respostaTokenInvalido(res, 'Sem permissão para anexar neste chamado.');
+      if (r.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para anexar neste chamado.' });
       if (r.status === 404) return json(res, 200, { ok: false, erro: `Ticket ${issue} não encontrado.` });
       if (!r.ok) { const t = await r.text(); return json(res, 200, { ok: false, erro: `Jira ${r.status}: ${t.slice(0, 200)}` }); }
       const lista = await r.json().catch(() => []);
@@ -183,10 +224,11 @@ export default async function handler(req, res) {
         if (!RE_DATA.test(raw)) return json(res, 400, { erro: 'Data inválida.' });
         duedate = raw;
       }
-      const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}`, {
+      const r = await comMarca(L, fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}`, {
         method: 'PUT', headers, body: JSON.stringify({ fields: { duedate } }),
-      });
-      if (r.status === 401 || r.status === 403) {
+      }));
+      if (r.status === 401) return respostaTokenInvalido(res, 'Sem permissão para alterar este ticket.');
+      if (r.status === 403) {
         return json(res, 200, { ok: false, erro: 'Sem permissão para alterar este ticket.' });
       }
       if (r.status === 404) return json(res, 200, { ok: false, erro: `Ticket ${issue} não encontrado.` });
@@ -197,6 +239,20 @@ export default async function handler(req, res) {
       cacheClear('venc:');
       cacheClear('atividade:');
       return json(res, 200, { ok: true, issue, duedate });
+    }
+
+    // ---- Modo bloqueio (🚧, 2026-11-19): um evento de bloqueio (abrir/atualizar/resolver/reabrir) no ticket ----
+    // Monta o comentário marcado, reconcilia a label `bloqueio-aberto` e o flag de impedimento e avisa quem precisa agir (Teams DM + push).
+    // Cada função da Vercel tem o seu cache: o do /api/vencimentos NÃO é limpo daqui — a tela relê com nocache=1.
+    if (b.bloqueio && typeof b.bloqueio === 'object') {
+      const { acao, ...dados } = b.bloqueio;
+      const r = await comMarca(L, bqEscreve({ issue, acao, dados, headers, base, ehInterno: () => ehNotaInterna(issue, headers, base),
+        painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` }));
+      cacheClear('venc:');
+      cacheClear('atividade:');
+      const { http, tokenInvalido, ...corpo } = r;
+      if (tokenInvalido) return respostaTokenInvalido(res, corpo.erro);
+      return json(res, http || 200, corpo);
     }
 
     // ---- Modo comentar: adiciona um comentário ao chamado ----
@@ -222,26 +278,14 @@ export default async function handler(req, res) {
       // entra como NOTA INTERNA do JSM. A categoria do projeto é resolvida (e cacheada)
       // pela chave do ticket; em projetos que não são JSM a propriedade é inócua.
       let interno = false;
-      if (b.reprogramacao || b.interno) {
-        const projKey = issue.split('-')[0];
-        const ckCat = `catproj:${projKey}`;
-        let cat = cacheGet(ckCat);
-        if (cat == null) {
-          const rp = await fetch(`${base}/rest/api/3/project/${encodeURIComponent(projKey)}`, { headers });
-          if (rp.ok) {   // só guarda em sucesso: uma falha do Jira não pode virar "sem categoria" por 10 h (comentário sairia público no portal)
-            const jp = await rp.json().catch(() => ({}));
-            cat = (jp.projectCategory && jp.projectCategory.name) || '';
-            cacheSetTTL(ckCat, cat, 600);
-          } else cat = '';
-        }
-        interno = RE_CAT_NOTA_INTERNA.test(cat);
-      }
+      if (b.reprogramacao || b.interno) interno = await ehNotaInterna(issue, headers, base);
       const payload = { body: corpo };
       if (interno) payload.properties = [{ key: 'sd.public.comment', value: { internal: true } }];
-      const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}/comment`, {
+      const r = await comMarca(L, fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}/comment`, {
         method: 'POST', headers, body: JSON.stringify(payload),
-      });
-      if (r.status === 401 || r.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para comentar neste chamado.' });
+      }));
+      if (r.status === 401) return respostaTokenInvalido(res, 'Sem permissão para comentar neste chamado.');
+      if (r.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para comentar neste chamado.' });
       if (r.status === 404) return json(res, 200, { ok: false, erro: `Ticket ${issue} não encontrado.` });
       if (!r.ok) { const t = await r.text(); return json(res, 200, { ok: false, erro: `Jira ${r.status}: ${t.slice(0, 300)}` }); }
       cacheClear('atividade:');
@@ -251,10 +295,12 @@ export default async function handler(req, res) {
 
     // ---- Modo excluir: apaga o ticket (IRREVERSÍVEL; exige a permissão "Excluir itens") ----
     if (b.excluir) {
-      const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}?deleteSubtasks=true`, {
+      // excluir o ticket apaga também os apontamentos dele: marca `horas` além de `listas`
+      const r = await comMarca(HL, fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}?deleteSubtasks=true`, {
         method: 'DELETE', headers,
-      });
-      if (r.status === 401 || r.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para excluir este ticket (precisa de "Excluir itens" no projeto).' });
+      }));
+      if (r.status === 401) return respostaTokenInvalido(res, 'Sem permissão para excluir este ticket (precisa de "Excluir itens" no projeto).');
+      if (r.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para excluir este ticket (precisa de "Excluir itens" no projeto).' });
       if (r.status === 404) return json(res, 200, { ok: false, erro: `Ticket ${issue} não encontrado.` });
       if (r.status !== 204) { const t = await r.text(); return json(res, 200, { ok: false, erro: `Jira ${r.status}: ${t.slice(0, 300)}` }); }
       cacheClear('venc:');
@@ -265,10 +311,11 @@ export default async function handler(req, res) {
     // ---- Modo atribuir: transfere o responsável (assignee) do chamado ----
     if (b.atribuir) {
       const accountId = String(b.accountId || '').trim();
-      const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}/assignee`, {
+      const r = await comMarca(L, fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}/assignee`, {
         method: 'PUT', headers, body: JSON.stringify({ accountId: accountId || null }),   // null = sem responsável
-      });
-      if (r.status === 401 || r.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para transferir este chamado.' });
+      }));
+      if (r.status === 401) return respostaTokenInvalido(res, 'Sem permissão para transferir este chamado.');
+      if (r.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para transferir este chamado.' });
       if (r.status === 404) return json(res, 200, { ok: false, erro: `Ticket ${issue} não encontrado.` });
       if (r.status === 400) { const t = await r.text(); return json(res, 200, { ok: false, erro: `Não foi possível atribuir (a pessoa pode não ter acesso ao projeto). ${t.slice(0, 160)}` }); }
       if (!r.ok) { const t = await r.text(); return json(res, 200, { ok: false, erro: `Jira ${r.status}: ${t.slice(0, 300)}` }); }
@@ -287,7 +334,8 @@ export default async function handler(req, res) {
         fetch(url, { headers }),
         fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}?fields=status`, { headers }).catch(() => null),
       ]);
-      if (r.status === 401 || r.status === 403) {
+      if (r.status === 401) return respostaTokenInvalido(res, 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.');
+      if (r.status === 403) {
         return json(res, 200, { ok: false, erro: 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.' });
       }
       if (r.status === 404) return json(res, 200, { ok: false, erro: `Ticket ${issue} não encontrado.` });
@@ -312,10 +360,11 @@ export default async function handler(req, res) {
     // ---- Modo execução ----
     const transitionId = String(b.transitionId || '').trim();
     if (!/^\d+$/.test(transitionId)) return json(res, 400, { erro: 'Transição inválida.' });
-    const r = await fetch(url, {
+    const r = await comMarca(L, fetch(url, {
       method: 'POST', headers, body: JSON.stringify({ transition: { id: transitionId } }),
-    });
-    if (r.status === 401 || r.status === 403) {
+    }));
+    if (r.status === 401) return respostaTokenInvalido(res, 'Sem permissão para mover este ticket.');
+    if (r.status === 403) {
       return json(res, 200, { ok: false, erro: 'Sem permissão para mover este ticket.' });
     }
     if (r.status === 404) return json(res, 200, { ok: false, erro: `Ticket ${issue} não encontrado.` });
@@ -327,7 +376,20 @@ export default async function handler(req, res) {
     // O status mudou: derruba caches desta instância (lista de vencimentos e atividade).
     cacheClear('venc:');
     cacheClear('atividade:');
-    return json(res, 200, { ok: true, issue });
+    // O status RESULTANTE vai na resposta (2026-11-23, "fecho um ticket e ele continua aberto na ferramenta"): é por
+    // `status.categoria` que o painel sabe, num lugar só, que o ticket saiu dos abertos (done) ou voltou — o cache de
+    // /api/vencimentos mora em OUTRA função e não é limpo por este cacheClear. Falha da leitura não derruba a
+    // transição (que já aconteceu): a resposta só sai sem `status`.
+    // S2 (2026-11-28): o painel que listou as transições DESTE ticket sabe para onde a escolhida vai → manda `destino` e o servidor
+    // não faz a 2ª ida ao Jira só para reler o status. `presumido:true` diz que é o destino da transição, não a leitura.
+    const dest = destinoValido(b.destino);
+    if (dest) return json(res, 200, { ok: true, issue, status: { nome: dest.nome, categoria: dest.categoria, presumido: true } });
+    let status = null;
+    try {
+      const ri = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}?fields=status`, { headers });
+      if (ri.ok) { const st = ((await ri.json()).fields || {}).status; if (st) status = { nome: st.name || '', categoria: (st.statusCategory && st.statusCategory.key) || '' }; }
+    } catch (e) { status = null; }
+    return json(res, 200, status ? { ok: true, issue, status } : { ok: true, issue });
   } catch (err) {
     return json(res, 500, { erro: String(err && err.message ? err.message : err) });
   }

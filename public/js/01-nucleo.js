@@ -75,7 +75,10 @@ const estado = { periodo:'7d', vista:'acoes', tempo:null, atividade:null, usuari
     // pós-criação (edição em massa de responsável/data limite, estilo planilha).
     textoEstr:'', estru:null, tiposSlot:{}, grade:null, gSalvando:false },
   // Tela "Reclassificar": mover tickets de reunião do RDF para outro projeto.
-  reuvinc:{ origem:'RDF', dados:null, carregando:false, erro:'', busca:'' },
+  // 🔗 Vincular a tickets (2026-11-29): chamados ABERTOS de todos os projetos e tipos — escopo 'meus'|'todos', projeto (vai ao servidor), tipo e busca (na memória).
+  reuvinc:{ escopo:'meus', proj:'', tipo:'', dados:null, chave:'', carregando:false, erro:'', busca:'', seq:0 },
+  // 🧭 Meus projetos (R262, 20f): o cockpit do gerente — escopo, filtros, ordem e as leituras (a tela normaliza o estado em ckpEstado).
+  cockpit:{},
   // 📁 Visão por Projetos: consolidado (todos) + ficha por projeto (direto do Jira).
   projetos:{ sel:'', aba:'geral', consolidado:null, fichas:{}, carregando:false, erro:'', ord:'total', dir:-1, incAberta:{} },
   // 📅 Marcos e Cronograma (R04): projeto, filtro/ordem/escala do Gantt, épico aberto no
@@ -230,6 +233,7 @@ function cfgAdotaRemoto(j){
   const srv=JSON.parse(JSON.stringify(remoto));
   if(_cfgBase){ new Set([...Object.keys(cfg), ...Object.keys(remoto)]).forEach(k=>{   // preserva só o que esta sessão alterou
     try{ const v=cfgMescla3(_cfgBase[k], cfg[k], remoto[k]); if(v===undefined) delete remoto[k]; else remoto[k]=v; }catch(e){} }); }
+  try{ if(_cfgBase&&typeof pcApurMesclaGuarda==='function') pcApurMesclaGuarda(cfg, srv, remoto, _cfgBase); }catch(e){}   // R108: a pré-apuração (Jira) nunca se mistura com uma apuração oficial na mescla
   cfg=remoto; _cfgRev=(j&&j.rev)||null; _cfgBase=srv; _cfgConectada=true;
 }
 function avisaCfgOffline(){ if(_cfgAvisou) return; _cfgAvisou=true;
@@ -260,6 +264,15 @@ async function carregaCfgRemota(){
 // O servidor RECUSOU a gravação (token do Jira inválido, config grande demais…): a pessoa precisa saber na
 // hora — antes ficava só no console e a tela dizia "salvo", mas ao recarregar a mudança sumia.
 function avisaCfgRecusada(erro){ _cfgSujo=true; console.warn('Config não salva no servidor:', erro||'');
+  // ⏰ R210: o servidor recusou uma CHAVE DE PAPEL (`lembretes`) — a tela não pode ficar mostrando o que o servidor não aceitou, nem arrastar a recusa nas gravações seguintes.
+  if(/^Só gestores ou admin do painel alteram\b/.test(String(erro||'')) && /\blembretes\b/.test(String(erro||'')) && _cfgBase){
+    try{
+      if(_cfgBase.lembretes===undefined) delete cfg.lembretes; else cfg.lembretes=JSON.parse(JSON.stringify(_cfgBase.lembretes));
+      _cfgSujo=!cfgIgual(cfg,_cfgBase);
+      try{ if(typeof lmbRepinta==='function') lmbRepinta(); }catch(e){}
+      toast('O servidor recusou: só gestor/admin muda os lembretes do time. Voltei ao que estava.','err'); return;
+    }catch(e){}
+  }
   try{ toast('⚠ Não foi possível gravar no servidor: '+humanizaErro(erro||'')+' A mudança ficou só neste navegador — corrija e salve de novo.','err'); }catch(e){} }
 // Salva no servidor (quando compartilhado). Dispara junto com o salvar local.
 // Exige credenciais do Jira (a gravação não é anônima); envia-as por cabeçalho.
@@ -274,12 +287,13 @@ function salvaCfgRemota(){
     return;
   }
   if(!cfgShared) return;
+  if(!_cfgEmVoo && !_cfgSujo && _cfgBase && cfgIgual(cfg, _cfgBase)) return;   // R296: nada mudou em relação ao que o servidor tem (o histórico de ações não mora mais aqui) — não sobe a config inteira
   if(_cfgEmVoo){ _cfgDeNovo=true; return; }
   _cfgEmVoo=true;
   const fim=()=>{ _cfgEmVoo=false; if(_cfgDeNovo){ _cfgDeNovo=false; salvaCfgRemota(); } };
   const id=idApontar();
   const h={'Content-Type':'application/json'};
-  if(id){ h['X-Jira-Email']=id.email; h['X-Jira-Token']=id.token; }
+  if(id){ h['X-Jira-Email']=id.email; if(id.token) h['X-Jira-Token']=id.token; }   // quem entrou pela Microsoft e ainda não deu o token: só a sessão (o embrulho do fetch acrescenta o Bearer)
   const enviado=JSON.parse(JSON.stringify(cfg));
   const corpo=Object.assign({ __rev:_cfgRev||'' }, enviado);
   try{ fetch('/api/config', { method:'POST', headers:h, body:JSON.stringify(corpo) })
@@ -376,12 +390,14 @@ function toast(msg, tipo){
   setTimeout(()=>{ t.classList.remove('show'); setTimeout(()=>{ if(t.parentNode) t.remove(); },280); }, dur);
 }
 // 📡 OFFLINE DE LEITURA (2026-11-09, camada iPad): UM embrulho do window.fetch para /api/ da MESMA origem.
-// O service worker (sw.js v3) guarda a cópia dos GET da lista fechada e, sem rede, a devolve com o cabeçalho
+// O service worker (sw.js v3; v4 desde 2026-11-22) guarda a cópia dos GET da lista fechada e, sem rede, a devolve com o cabeçalho
 // X-JI-Offline (ISO de quando foi guardada). Aqui: GET que volta com o cabeçalho (ou navigator.onLine falso) liga
 // estado.offline={em,desde} e a faixa #offline-faixa; escrita (POST/PUT/PATCH/DELETE) sem rede é recusada ANTES da
 // rede com uma frase clara (os try/catch das telas já mostram o erro) — nada é gravado nem enfileirado.
 const OFFLINE_FRASE='📡 Sem conexão — nada foi gravado. Tente quando a internet voltar.';
 function offlinePinta(){
+  // a marca do cabeçalho fica na versão tonal (sem cor) enquanto não há rede — o "app inativo" da iconografia
+  const lg=document.getElementById('dx-logo'); if(lg) lg.classList.toggle('dx-inativo', !!estado.offline);
   const f=document.getElementById('offline-faixa'); if(!f) return;
   const o=estado.offline;
   if(!o){ f.hidden=true; f.textContent=''; return; }
@@ -397,10 +413,197 @@ function offlineMarca(emISO){
   offlinePinta();
 }
 function offlineLimpa(){ if(estado.offline){ estado.offline=null; offlinePinta(); } }
+// ---- 🪦 TICKET QUE SAIU DOS ABERTOS (2026-11-23, a pedido do usuário: "eu fecho um ticket e ele continua aberto
+// na ferramenta") ----
+// Por que voltava: a lista de abertos (/api/vencimentos) fica 5 min no cache da função do servidor, e esse cache NÃO é
+// limpo pelo /api/transicao (cada função da Vercel tem a sua memória); o índice de busca do Jira ainda atrasa alguns
+// segundos. Qualquer releitura depois de concluir (voltar da 🏠 Início, trocar a data, F5) trazia o ticket de volta.
+// Regra, num lugar só:
+//   • `tkSaiu(k)` — o ticket foi concluído ou excluído: sai JÁ das listas em memória (`tkPoda`) e ganha uma lápide de
+//     10 min (> cache do servidor + atraso do índice); `tkVoltou(k)` desfaz (reabriu).
+//   • TODA leitura de lista de ABERTOS (`tkCampoDaLista`: /api/vencimentos lista, analytics, status report e
+//     /api/reunioes?abertos=) passa pelo embrulho do fetch, que tira da resposta o ticket com lápide
+//     (`tkFiltraResposta`) — a resposta só é refeita quando um ticket com lápide está nela.
+//   • depois de QUALQUER escrita (`invalidaCacheDados` → `tkEscreveu`) as leituras vão com `nocache=1` por 6 min
+//     (`tkNocache()`), para status/data/responsável também não voltarem ao valor antigo.
+//   • quem alimenta: o embrulho do fetch (logo abaixo) lê a resposta de TODO POST /api/transicao — `status.categoria`
+//     (o status RESULTANTE, devolvido pelo servidor) ou `excluido` — então tela nova que conclua ticket por essa rota
+//     não precisa lembrar de nada. Ticket que deixa de existir por OUTRA rota (transferir, reclassificar) chama `tkSaiu`.
+// A lápide mora no localStorage (vale entre abas e depois do F5); sem localStorage, fica só na memória.
+const TK_SAIU_TTL_MS=10*60*1000;
+const TK_NOCACHE_MS=6*60*1000;
+const TK_SAIU_LS='jirainsight_tk_saiu_v1';
+const TK_RE_CHAVE=/^[A-Z][A-Z0-9_]*-\d+$/;
+let _tkMem={ m:{}, e:0 }; let _tkLsOk=true;
+function tkLe(){
+  let o=_tkMem;
+  if(_tkLsOk){ try{ o=JSON.parse(localStorage.getItem(TK_SAIU_LS)||'null'); }catch(e){ o=_tkMem; } }
+  const agora=Date.now(); const m={}; const src=(o&&typeof o==='object'&&o.m&&typeof o.m==='object')?o.m:{};
+  Object.keys(src).forEach(k=>{ const t=Number(src[k]); if(TK_RE_CHAVE.test(k)&&t>0&&t<=agora+60000&&agora-t<TK_SAIU_TTL_MS) m[k]=t; });
+  const e=Number(o&&o.e)||0; const h=Number(o&&o.h)||0;
+  return { m, e:(e>0&&e<=agora+60000)?e:0, h:(h>0&&h<=agora+60000)?h:0 };
+}
+function tkGrava(o){
+  _tkMem=o;
+  if(_tkLsOk){ try{ localStorage.setItem(TK_SAIU_LS, JSON.stringify(o)); }catch(e){ _tkLsOk=false; } }
+}
+function tkChave(k){ k=String(k||'').trim().toUpperCase(); return TK_RE_CHAVE.test(k)?k:''; }
+// Tira o ticket das listas de ABERTOS que já estão em memória (todas as cópias: a tela não espera a releitura).
+function tkPoda(k){
+  const fora=(arr)=>arr.filter(x=>!(x&&x.k===k));
+  const poda=(o,campo)=>{ if(o&&Array.isArray(o[campo])&&o[campo].some(x=>x&&x.k===k)) o[campo]=fora(o[campo]); };
+  try{ const ap=estado.apontar; if(ap&&ap.porData) Object.keys(ap.porData).forEach(c=>poda(ap.porData[c],'tickets')); }catch(e){}
+  try{ poda(estado.acoes&&estado.acoes.venc,'tickets'); }catch(e){}
+  try{ const g=estado.gestao; if(g){ poda(g.dados,'tickets'); if(g.sel) delete g.sel[k]; } }catch(e){}
+  try{ poda(estado.alertas&&estado.alertas.dados,'tickets'); }catch(e){}
+  try{ poda(estado.analytics&&estado.analytics.dados,'abertos'); }catch(e){}
+  try{ const gp=estado.gp; if(gp){ poda(gp.dados,'abertos'); Object.keys(gp.cache||{}).forEach(c=>poda(gp.cache[c]&&gp.cache[c].dados,'abertos')); } }catch(e){}
+  try{ const sr=estado.sr; if(sr){ poda(sr.dados,'itens'); Object.keys(sr.cache||{}).forEach(c=>poda(sr.cache[c]&&sr.cache[c].dados,'itens')); } }catch(e){}
+  try{ poda(estado.prioridades&&estado.prioridades.venc,'tickets'); }catch(e){}
+  try{ poda(estado.metricas&&estado.metricas.abertos,'tickets'); }catch(e){}
+  try{ if(typeof _tkbCache!=='undefined') Object.keys(_tkbCache).forEach(c=>poda(_tkbCache[c],'tickets')); }catch(e){}   // 🎫 busca (12b)
+  try{ poda(estado.reuvinc&&estado.reuvinc.dados,'tickets'); }catch(e){}   // 🔗 Vincular a tickets (24)
+  try{ const ck=estado.cockpit; if(ck&&ck.an&&ck.an.m) Object.keys(ck.an.m).forEach(c=>poda(ck.an.m[c]&&ck.an.m[c].dados,'abertos')); }catch(e){}   // 🧭 Meus projetos (20f)
+}
+function tkSaiu(k){
+  k=tkChave(k); if(!k) return;
+  const o=tkLe(); o.m[k]=Date.now(); o.e=Date.now(); tkGrava(o);
+  tkPoda(k);
+  if(estado.acoes) estado.acoes.vencSujo=true;
+}
+function tkVoltou(k){
+  k=tkChave(k); if(!k) return;
+  const o=tkLe(); delete o.m[k]; o.e=Date.now(); tkGrava(o);
+}
+// Qual campo da resposta é a lista de ABERTOS ('' = esta rota não é lista de abertos: fichas, concluídos sem horas,
+// menções, base de reunião e bloqueios ficam como vieram).
+function tkCampoDaLista(u){
+  const q=u.searchParams;
+  if(u.pathname==='/api/reunioes') return (q.has('abertos')||q.has('vinc'))?'tickets':'';
+  if(u.pathname!=='/api/vencimentos') return '';
+  if(q.has('detalhe')||q.has('chaves')||q.has('mencoes')||q.has('semHoras')||q.has('reuniao')||q.has('bloqueios')) return '';
+  if(q.has('statusrep')) return 'itens';
+  if(q.has('analytics')) return 'abertos';
+  return 'tickets';
+}
+// Tira da resposta o ticket com lápide. Sem lápide, sem lista ou sem ticket marcado nela → a MESMA resposta.
+function tkFiltraResposta(u, r){
+  let campo=''; try{ campo=tkCampoDaLista(u); }catch(e){}
+  if(!campo||!r||!r.ok) return r;
+  const m=tkLe().m; if(!Object.keys(m).length) return r;
+  return r.clone().json().then(j=>{
+    if(!j||!Array.isArray(j[campo])||!j[campo].some(t=>t&&m[t.k])) return r;
+    j[campo]=j[campo].filter(t=>!(t&&m[t.k]));
+    const h=new Headers(r.headers); h.delete('content-length'); h.delete('content-encoding');
+    return new Response(JSON.stringify(j), { status:r.status, statusText:r.statusText, headers:h });
+  }, ()=>r);
+}
+// categoria = statusCategory.key do status em que o ticket FICOU (new | indeterminate | done).
+function tkStatusMudou(k, categoria){ if(categoria==='done') tkSaiu(k); else if(categoria) tkVoltou(k); }
+function tkEscreveu(){ const o=tkLe(); o.e=Date.now(); tkGrava(o); }
+// ⚡ X-JI-Marcas (login-perf, 2026-11-28): quando o SERVIDOR confere o próprio cache contra as marcas "horas"/"listas" gravadas
+// no banco (cada escrita toca a marca; cache criado antes dela não vale), o navegador NÃO precisa mais furar o cache com
+// `nocache=1` por 21/6 min depois de cada escrita — era isso que fazia quem aponta o dia inteiro viver sem cache (e lento).
+// O sinal é o cabeçalho `X-JI-Marcas: 1` nas respostas de /api/tempo e /api/vencimentos (ligado/desligado pelo embrulho do
+// fetch, abaixo): sem ele (servidor sem marcas, banco fora do ar) tudo segue como antes. O ↻/🔄 (`forca`) continuam sem cache:
+// mudança feita direto no Jira não passa por marca nenhuma.
+window.__jiMarcas=false;
+function tkNocache(){ if(window.__jiMarcas) return false; const e=tkLe().e; return e>0&&(Date.now()-e)<TK_NOCACHE_MS; }
+// ---- ⏱ HORAS QUE ACABARAM DE SER LANÇADAS (2026-11-24, a pedido do usuário: "criei os tickets, coloquei as horas
+// neles e elas não aparecem aqui") ----
+// As horas do período (📊 Timesheet, 🏆 Ranking, Resumo…) vêm de `estado.tempo`, lido de /api/tempo — que fica 20 min
+// no cache da função do servidor (o cacheClear do /api/apontar não o alcança) e, na tela, não era relido depois de um
+// lançamento: só o ⏱ Apontar tinha a própria janela. Quem lançava horas pela 📅 Agenda ou por um convite abria o
+// Timesheet e não via o que acabara de lançar; nem o ↻ do topo furava o cache do servidor. Regra:
+//   • todo POST /api/apontar que não é só validação (embrulho do fetch) e todo `registraExtraDia` marcam a hora da
+//     escrita (`tkEscreveuHoras`, no mesmo localStorage da lápide — vale entre abas e depois do F5);
+//   • por 21 min (> cache do servidor) as leituras do período vão com `nocache=1` (`tkNocacheHoras`, no `buscaDados`);
+//   • ao ENTRAR numa tela que usa o período (`VCHROME[v].per`), se houve lançamento depois da última leitura — ou a
+//     leitura foi feita menos de 90 s depois dele (o Clockwork pode ainda não ter devolvido) —, o período é relido
+//     (`tempoPrecisaReler`, usado no `vaiPara`). O ↻ do topo passou a ler sempre sem o cache do servidor.
+const TK_HORAS_NOCACHE_MS=21*60*1000;
+const TK_HORAS_ASSENTA_MS=90*1000;
+function tkEscreveuHoras(){ const o=tkLe(); o.h=Date.now(); o.e=o.h; tkGrava(o); }
+function tkNocacheHoras(){ if(window.__jiMarcas) return false; const h=tkLe().h; return h>0&&(Date.now()-h)<TK_HORAS_NOCACHE_MS; }
+// Sem prazo (revisão do PR #245): quem lança horas e só abre o Timesheet 25 min depois ainda está com os dados lidos
+// ANTES do lançamento — o que decide é a hora da leitura, não há quanto tempo foi o lançamento. (O prazo de 21 min é
+// só do `nocache`: depois dele a cópia do servidor anterior ao lançamento já venceu sozinha.)
+function tempoPrecisaReler(){
+  const h=tkLe().h; if(!h) return false;
+  return (Number(estado.tempoLidoEm)||0) < h+TK_HORAS_ASSENTA_MS;
+}
+// Uma leitura de horas pedida em `em` é ANTERIOR ao último lançamento? (cópias em memória: outro período em
+// `estado.cache`, faixas do 🏆 Ranking em `estado.ranking.tempoPer` — valem até haver lançamento depois delas)
+function horasDepoisDe(em){ const h=tkLe().h; return !!h && (Number(em)||0) < h; }
+// Resposta de um POST /api/transicao (chamado pelo embrulho do fetch, ANTES de a tela continuar).
+function tkDepoisDaTransicao(j){
+  if(!j||j.ok!==true||!j.issue) return;
+  if(!j.transicoes){ try{ if(typeof apTrInvalida==='function') apTrInvalida(j.issue); }catch(e){} }   // ⚡ o status pode ter mudado: a lista de opções em cache (13) sai
+  if(j.excluido) tkSaiu(j.issue);
+  else if(j.status&&j.status.categoria) tkStatusMudou(j.issue, j.status.categoria);
+}
+// ---- 🔑 LOGIN (2026-11-29): a sessão da Microsoft e o token do Jira pedido sob demanda — o embrulho do fetch abaixo é o ÚNICO ponto ----
+// A identidade (`dexterity_apontar_id_v1`) pode ter e-mail + token (como sempre) e/ou uma SESSÃO do Hub (`sessao`, `sessaoExp` em ms),
+// emitida no login com a Microsoft. Para todo pedido same-origin /api/*: (1) lê a identidade direto do localStorage (o 13 carrega
+// depois); (2) com sessão válida e sem `Authorization` no pedido, acrescenta `Authorization: Bearer <sessao>` e, se faltar,
+// `x-jira-email` (o service worker usa na chave da cópia offline); (3) tira `x-jira-token` vazio/'undefined'/'null' (as telas
+// montam o header com `id.token||''`); (4) se a resposta é 401 com `precisaToken:true` (o servidor identificou a sessão, mas
+// gravar no Jira exige o token da pessoa — ou o Jira recusou o token guardado: `tokenInvalido:true`) e o pedido não é a própria
+// validação nem uma chamada ?auth, pede o token (`idPedeToken`, 13c — UMA sobreposição por vez, pedidos simultâneos aguardam a mesma
+// Promise) e REPETE o pedido uma única vez com email/token no corpo JSON (se o corpo é JSON-objeto) e nos headers x-jira-*.
+// Cancelou → quem chamou recebe o 401 original (as telas já mostram o `erro`). Sessão vencida (`sessaoExp` ≤ agora) = sem sessão.
+const ID_LS_CHAVE='dexterity_apontar_id_v1';
+function jiIdLs(){ try{ const o=JSON.parse(localStorage.getItem(ID_LS_CHAVE)); return (o&&typeof o==='object')?o:null; }catch(e){ return null; } }
+function jiSessaoViva(o){ return !!(o&&o.sessao&&o.email&&Number(o.sessaoExp)>Date.now()); }
+function jiTokenVazio(t){ const s=String(t==null?'':t).trim(); return !s||s==='undefined'||s==='null'; }
+function jiPreparaHeaders(input, init){
+  const h=new Headers();
+  try{ if(input&&typeof input==='object'&&input.headers) new Headers(input.headers).forEach((v,k)=>h.set(k,v)); }catch(e){}
+  try{ if(init&&init.headers) new Headers(init.headers).forEach((v,k)=>h.set(k,v)); }catch(e){}
+  if(h.has('x-jira-token')&&jiTokenVazio(h.get('x-jira-token'))) h.delete('x-jira-token');
+  const id=jiIdLs();
+  if(jiSessaoViva(id)&&!h.has('authorization')){
+    h.set('Authorization','Bearer '+id.sessao);
+    if(!String(h.get('x-jira-email')||'').trim()) h.set('x-jira-email', id.email);
+  }
+  return h;
+}
+function jiEhValidacao(init){ try{ return /"validar"\s*:\s*(true|1)/.test(String((init&&init.body)||'')); }catch(e){ return false; } }
+// O pedido repetido: e-mail/token no corpo (JSON-objeto) e nos headers; FormData/corpo não-JSON: só headers.
+function jiRepeteInit(init, nid){
+  const h=new Headers(init.headers); h.set('x-jira-email', nid.email); h.set('x-jira-token', nid.token);
+  const novo=Object.assign({}, init, { headers:h });
+  if(typeof init.body==='string'){
+    try{ const c=JSON.parse(init.body); if(c&&typeof c==='object'&&!Array.isArray(c)){ c.email=nid.email; c.token=nid.token; novo.body=JSON.stringify(c); } }catch(e){}
+  }
+  return novo;
+}
+// O token que ESTE pedido levou (header x-jira-token ou `token` do corpo JSON); '' = foi sem token.
+function jiTokenDoPedido(init){
+  try{ const h=new Headers(init&&init.headers); const t=h.get('x-jira-token'); if(!jiTokenVazio(t)) return String(t).trim(); }catch(e){}
+  try{ if(init&&typeof init.body==='string'){ const c=JSON.parse(init.body); if(c&&typeof c==='object'&&!jiTokenVazio(c.token)) return String(c.token).trim(); } }catch(e){}
+  return '';
+}
+function jiPrecisaToken(r, input, init, reenvia){
+  if(!r||r.status!==401||typeof idPedeToken!=='function'||jiEhValidacao(init)) return r;
+  return r.clone().json().then(j=>{
+    if(!(j&&j.precisaToken===true)) return r;
+    // Revisão do PR #250: uma ação com VÁRIAS chamadas (criar → apontar → mudar status) captura a identidade uma vez, antes de a
+    // pessoa informar o token — as chamadas seguintes saem sem ele (ou com o velho) e voltam aqui. Se o token GUARDADO agora é
+    // outro que não o que este pedido levou, a pessoa já respondeu: repete com o guardado, sem perguntar de novo. (Guardado ==
+    // enviado → foi ELE o recusado: aí sim pergunta. A resposta do pedido repetido é sempre a final — nunca um laço.)
+    const g=jiIdLs();
+    if(g&&g.email&&!jiTokenVazio(g.token)&&String(g.token).trim()!==jiTokenDoPedido(init)) return reenvia(input, jiRepeteInit(init, { email:g.email, token:String(g.token).trim() }));
+    return idPedeToken('', { invalido:j.tokenInvalido===true, erro:j.erro }).then(nid=>{
+      if(!(nid&&nid.token&&nid.email)) return r;     // cancelou: a resposta original (401) segue para a tela
+      return reenvia(input, jiRepeteInit(init, nid)); // repete UMA vez — a resposta dele é a final, sem novo pedido de token
+    });
+  }, ()=>r);
+}
 (function fetchApp(){
   if(window.__fetchApp||typeof window.fetch!=='function') return; window.__fetchApp=true;
   const orig=window.fetch.bind(window);
-  window.fetch=function(input, init){
+  const comOffline=function(input, init){
     let u=null, metodo='GET';
     try{
       const href=typeof input==='string'?input:(input&&input.url)||String(input);
@@ -410,6 +613,17 @@ function offlineLimpa(){ if(estado.offline){ estado.offline=null; offlinePinta()
     if(!u) return orig(input, init);
     if(metodo!=='GET'&&metodo!=='HEAD'){
       if(navigator.onLine===false){ offlineMarca(''); return Promise.reject(new Error(OFFLINE_FRASE)); }
+      // 🪦 a resposta da transição diz em que status o ticket ficou: a lápide nasce AQUI, antes de a tela continuar
+      // (lê uma cópia do corpo; a resposta que a tela recebe segue intacta; falha de leitura não muda nada).
+      if(u.pathname==='/api/transicao'){
+        return orig(input, init).then(r=>r.clone().json().then(j=>{ try{ tkDepoisDaTransicao(j); }catch(e){} return r; }, ()=>r));
+      }
+      // ⏱ lançamento de horas (apontar, convidar com o meu apontamento, confirmar convite): as leituras do período
+      // passam a ir sem o cache do servidor. A validação da identidade usa a mesma rota e não conta.
+      if(u.pathname==='/api/apontar'){
+        let soValida=false; try{ soValida=/"validar"\s*:\s*(true|1)/.test(String((init&&init.body)||'')); }catch(e){}
+        return orig(input, init).then(r=>{ if(!soValida&&r.ok){ try{ tkEscreveuHoras(); }catch(e){} } return r; });
+      }
       return orig(input, init);
     }
     return orig(input, init).then(r=>{
@@ -417,9 +631,22 @@ function offlineLimpa(){ if(estado.offline){ estado.offline=null; offlinePinta()
         const off=r.headers.get('X-JI-Offline');
         if(off) offlineMarca(off);
         else if(r.ok && navigator.onLine!==false) offlineLimpa();
+        // ⚡ as leituras de horas/listas dizem se o servidor as confere contra as marcas (ver tkNocache)
+        if(r.ok&&(u.pathname==='/api/tempo'||u.pathname==='/api/vencimentos')) window.__jiMarcas=(r.headers.get('X-JI-Marcas')==='1'&&!off);
       }catch(e){}
-      return r;
+      return tkFiltraResposta(u, r);   // 🪦 lista de abertos sem o ticket que acabou de ser concluído
     });
+  };
+  // o que as telas chamam: identidade (Bearer, headers limpos) por fora, offline/lápides/marcas por dentro, token sob demanda na volta
+  window.fetch=function(input, init){
+    let u=null;
+    try{ const href=typeof input==='string'?input:(input&&input.url)||String(input);
+      const x=new URL(href, location.href); if(x.origin===location.origin && x.pathname.startsWith('/api/')) u=x; }catch(e){}
+    if(!u) return comOffline(input, init);
+    const init1=Object.assign({}, init||{}, { headers:jiPreparaHeaders(input, init) });
+    const p=comOffline(input, init1);
+    if(u.searchParams.has('auth')) return p;   // a própria chamada de login/validação nunca abre a sobreposição
+    return p.then(r=>jiPrecisaToken(r, input, init1, comOffline));
   };
   window.addEventListener('offline', ()=>{ offlineMarca(''); });
   window.addEventListener('online', ()=>{ offlineLimpa(); });
@@ -543,7 +770,7 @@ async function jsonOuErro(r){
   }
 }
 function buscaDados(periodo, forca){
-  const q = forca ? '&nocache=1' : '';
+  const q = (forca||tkNocacheHoras()) ? '&nocache=1' : '';   // ⏱ horas lançadas há pouco: sem o cache de 20 min do servidor
   return Promise.all([
     fetch(`/api/tempo?janela=${periodo}${q}`).then(jsonOuErro).catch(e=>({erro:String(e.message||e)})),
     fetch(`/api/atividade?janela=${periodo}${q}`).then(jsonOuErro).catch(e=>({erro:String(e.message||e)})),
@@ -551,17 +778,19 @@ function buscaDados(periodo, forca){
   ]);
 }
 let _prefetch=null;   // {periodo, p}: leitura já em voo, iniciada no boot
-function prefetchDados(periodo){ _prefetch={ periodo, p: buscaDados(periodo, false) }; }
+function prefetchDados(periodo){ _prefetch={ periodo, em:Date.now(), p: buscaDados(periodo, false) }; }
 // `forca=true` ignora o cache do navegador E o do servidor (nocache=1): os dados
 // voltam direto do Clockwork/Jira — é o "Forçar atualização" do Timesheet.
 async function carrega(periodo, forca){
-  if (!forca && estado.cache[periodo]) { const c=estado.cache[periodo];
-    estado.tempo=c.tempo; estado.atividade=c.atividade; estado.usuarios=c.usuarios||{}; estado.usuariosInativos=c.inativos||{}; estado.avisoAtiv=c.avisoAtiv||''; return; }
+  if (!forca && estado.cache[periodo] && !horasDepoisDe(estado.cache[periodo].lidoEm)) { const c=estado.cache[periodo];   // cópia lida antes de um lançamento de horas não serve
+    estado.tempo=c.tempo; estado.atividade=c.atividade; estado.usuarios=c.usuarios||{}; estado.usuariosInativos=c.inativos||{}; estado.avisoAtiv=c.avisoAtiv||''; estado.tempoLidoEm=c.lidoEm||0; return; }
   let pend=null;
-  if(!forca && _prefetch && _prefetch.periodo===periodo) pend=_prefetch.p;   // aproveita o que o boot já pediu
+  let pedidoEm=Date.now();   // ⏱ quando a leitura foi PEDIDA: lançamento posterior pede nova leitura (tempoPrecisaReler)
+  if(!forca && _prefetch && _prefetch.periodo===periodo){ pend=_prefetch.p; pedidoEm=_prefetch.em||0; }   // aproveita o que o boot já pediu
   _prefetch=null;
   let [t,a,u] = await (pend||buscaDados(periodo, forca));
   if (t.erro) throw new Error('Tempo (Clockwork): '+t.erro);   // tempo é essencial
+  estado.tempoLidoEm = pedidoEm;
   let aviso='';
   if (a.erro){                                                // atividade indisponível (ex.: janela muito grande): segue só com horas
     aviso = 'Atividade do Jira indisponível ('+a.erro+'). Mostrando apenas as horas (Clockwork).';
@@ -575,16 +804,21 @@ async function carrega(periodo, forca){
   removeUsuariosTecnicos(t, a);
   aplicaVigenciaUsuarios(usuarios, t, a);
   estado.tempo=t; estado.atividade=a; estado.usuarios=usuarios; estado.usuariosInativos=inativos; estado.avisoAtiv=aviso;
-  // Dados frescos do Clockwork já incluem o que foi apontado nos dias que o período cobre: o acumulador otimista desses
-  // dias sai. Dentro da janela própria do ⏱ Apontar (meusLogs) ele FICA — a releitura dela (sem cache, marcada aqui)
-  // é quem reconcilia, senão um apontamento recém-feito sumiria até o Clockwork responder de novo.
-  { const ap=estado.apontar; const m=ap.meusLogs; const mt=(t&&t.meta)||{};
-    const cobre=(d)=>!!(m&&m.de&&d>=m.de&&d<=m.ate);
-    const noPeriodo=(d)=>!!(mt.startDate&&mt.endDate&&d>=mt.startDate&&d<=mt.endDate);
-    ap.extraLogs=(ap.extraLogs||[]).filter(x=>cobre(x.d)||!noPeriodo(x.d));
-    const por={}; ap.extraLogs.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por;
-    ap.meusLogsSujo=true; ap.recentes=null; }
-  estado.cache[periodo]={tempo:t,atividade:a,usuarios,inativos,avisoAtiv:aviso};
+  aposLeituraDoPeriodo(t, forca);
+  estado.cache[periodo]={tempo:t,atividade:a,usuarios,inativos,avisoAtiv:aviso,lidoEm:pedidoEm};
+}
+// Dados frescos do Clockwork já incluem o que foi apontado nos dias que o período cobre: o acumulador otimista desses
+// dias sai. Dentro da janela própria do ⏱ Apontar (meusLogs) ele FICA — a releitura dela (sem cache, marcada aqui)
+// é quem reconcilia, senão um apontamento recém-feito sumiria até o Clockwork responder de novo.
+// (Separado do carrega() em 2026-11-28: `recarregaHoras` — a releitura SÓ do tempo depois de lançar — faz o mesmo.)
+function aposLeituraDoPeriodo(t, forca){
+  const ap=estado.apontar; const m=ap.meusLogs; const mt=(t&&t.meta)||{};
+  const cobre=(d)=>!!(m&&m.de&&d>=m.de&&d<=m.ate);
+  const noPeriodo=(d)=>!!(mt.startDate&&mt.endDate&&d>=mt.startDate&&d<=mt.endDate);
+  ap.extraLogs=(ap.extraLogs||[]).filter(x=>cobre(x.d)||!noPeriodo(x.d));
+  const por={}; ap.extraLogs.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por;
+  ap.meusLogsSujo=true; ap.recentes=null;
+  if(forca&&estado.acoes) estado.acoes.semSujo=true;   // ⏱ Apontamento do time da Início: o ↻ do topo também o relê sem cache
 }
 
 // Remove apps/bots do Jira (Automation, BigGantt…) dos dados antes de usar,
@@ -597,7 +831,8 @@ function invalidaCacheDados(){ estado.cache={}; if(estado.ranking) estado.rankin
   // era lida UMA vez por sessão: depois de concluir/reagendar/apontar no ⏱ Apontar o card continuava com o
   // número antigo ("18 vencidos" com 7 na lista). Marca como suja — a Início mantém o que tem na tela e relê
   // em segundo plano no próximo render (2026-10-01, a pedido do usuário).
-  if(estado.acoes) estado.acoes.vencSujo=true; }
+  if(estado.acoes) estado.acoes.vencSujo=true;
+  tkEscreveu(); }   // 🪦 e as próximas leituras das listas vão sem o cache do servidor (tkNocache)
 function removeUsuariosTecnicos(t, a){
   const raw = Object.assign({}, (a&&a.pessoas)||{}, (t&&t.pessoas)||{});
   const bots = new Set(Object.keys(raw).filter(id => RE_EXCLUIR.test((raw[id]&&raw[id].nome)||'')));
@@ -835,7 +1070,7 @@ const VCHROME={
   visao:{per:1,exp:1}, acoes:{}, resumo:{per:1,fil:1,exp:1}, timesheet:{per:1,fil:1,exp:1},
   ranking:{per:1,fil:1,exp:1}, tickets:{per:1,fil:1,exp:1}, qualidade:{}, receita:{per:1,exp:1}, controladoria:{},
   ams:{exp:1}, apontar:{}, rateio:{}, planejar:{}, ondecrio:{}, meustickets:{}, reclassificar:{},
-  reuvinc:{}, gestao:{}, alertas:{}, admin:{}, parcerias:{}, config:{}, audit:{}, meudia:{}, analytics:{}, relatorios:{}, metricas:{exp:1}, rentab:{}, meutempo:{}, cronograma:{exp:1}, mencoes:{}, inbox:{}, projetos:{}, agenda:{}, chamadas:{}, minhasemana:{}, prioridades:{}, roadmap:{}, planrel:{}, uso:{}, gp:{}, statusrep:{}, portal:{}, hoje:{}, hojetime:{}, dash:{}, dashfin:{}, dashhoras:{}, dashsaude:{}, dashtime:{}, dashdisc:{} };
+  reuvinc:{}, gestao:{}, alertas:{}, admin:{}, parcerias:{}, parctime:{}, config:{}, audit:{}, meudia:{}, analytics:{}, relatorios:{}, metricas:{exp:1}, rentab:{}, meutempo:{}, cronograma:{exp:1}, mencoes:{}, inbox:{}, projetos:{}, agenda:{}, chamadas:{}, minhasemana:{}, prioridades:{}, roadmap:{}, planrel:{}, uso:{}, gp:{}, statusrep:{}, cockpit:{}, bloqueios:{}, portal:{}, hoje:{}, hojetime:{}, dash:{}, dashfin:{}, dashhoras:{}, dashsaude:{}, dashtime:{}, dashdisc:{} };
 function aplicaChrome(){
   const c=VCHROME[estado.vista]||{per:1,fil:1,exp:1};
   const mostra=(sel,on)=>{ const e=document.querySelector(sel); if(e) e.style.display=on?'':'none'; };
@@ -844,6 +1079,7 @@ function aplicaChrome(){
   mostra('#grp-exportar', !!c.exp);
   mostra('#btn-novidades', !!(c.per||c.exp));   // novidades só nas telas de análise
   try{ atualizaBotaoGuia(); }catch(e){}          // 🧭 guia da tela (botão flutuante)
+  try{ if(typeof ajdAoTrocarTela==='function') ajdAoTrocarTela(); }catch(e){}   // ❓ painel de ajuda: acompanha a tela (25c)
 }
 
 // ---- Datas digitadas/coladas (dd/mm, dd/mm/aa, ISO, serial do Excel) — usadas pelos campos de data ----

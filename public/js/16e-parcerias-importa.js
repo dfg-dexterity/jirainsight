@@ -176,6 +176,7 @@ function pcImpCobre(c, ym, dMin, dMax){ const P=pcPeriodo(c,ym); const ini=pcDat
 //   • qualquer outro caso → vale a do arquivo.
 function pcImpMescla(c, ym, fid, novo){ const ant=fid?pcApurDe(c,ym,fid):null;
   if(!ant) return { ...novo, acao:'novo' };
+  if(ant.pre) return { ...novo, acao:'troca-pre', antes:Number(ant.h)||0 };   // 🛠️ a apuração oficial (qualquer cobertura) substitui a pré-apuração do Jira
   if(!ant.parcial&&novo.parcial) return { ...ant, acao:'mantem' };
   if(ant.parcial&&ant.fonte==='planilha'&&novo.parcial){ const P=pcPeriodo(c,ym);
     const od=ant.desde||P.ini, oa=ant.ate||P.fim, nd=novo.desde||P.ini, na=novo.ate||P.fim;
@@ -213,7 +214,7 @@ function pcImpAnalisa(c, I){
       return { nome, a, trechos, recortar }; });
     // estimativa: média dos últimos 3 períodos fechados com hora
     const cheios=apur.filter(x=>!x.parcial&&x.h>0).slice(-3); const est=cheios.length?Math.round(cheios.reduce((s,x)=>s+x.h,0)/cheios.length*2)/2:0;
-    return { ...g, fr:frAlvo, acao, tipo, jira, apur, recursos, est, aloc:esc0.aloc!=null?!!esc0.aloc:(tipo==='aloc'&&!(frAlvo&&pcEquipe(c).some(p=>pcRegras(p).some(r=>r.fr===frAlvo.id)))), regs:undefined };
+    return { ...g, fr:frAlvo, acao, tipo, jira, apur, recursos, est, aloc:esc0.aloc!=null?!!esc0.aloc:(tipo==='aloc'&&!(frAlvo&&pcEquipe(c).some(p=>pcRegras(p).some(r=>r.fr===frAlvo.id)))), regsArq:g.regs, regs:undefined };
   });
   // projetos do contrato que a planilha não traz: zerar (AMS) nos períodos fechados que o arquivo cobre?
   const casados=new Set(lista.filter(g=>g.acao.startsWith('fr:')).map(g=>g.acao.slice(3)));
@@ -256,8 +257,8 @@ function pcImpPinta(){ const st=estado.parcerias||{}; const I=st.imp; if(!I) ret
   const grade=yms.length?`<div class="scroll-x"><table class="mp-tab-mini pc-imp-grade"><thead><tr><th>Período</th>${gr.map(g=>`<th class="num" data-tip="${escA(g.nome)}">${esc(g.nome.split(' — ')[0].slice(0,16))}</th>`).join('')}<th class="num">Total</th></tr></thead><tbody>${yms.map(ym=>{ const P=pcPeriodo(c,ym); let tot=0;
       const cels=gr.map(g=>{ const x=g.apur.find(a=>a.ym===ym); if(!x) return '<td class="num muted">—</td>'; const F=x.fica||{ ...x, acao:'novo' }; tot+=Number(F.h)||0;
         const cob=F.parcial?`parcial${F.desde?' desde '+dataBR(F.desde):''}${F.ate?' até '+dataBR(F.ate):''} (o resto do período continua previsto)`:'período inteiro';
-        const nota=F.acao==='soma'?` <span class="muted small">soma ${fmtHd(F.antes)} já importadas</span>`:F.acao==='mantem'?' <span class="muted small">mantém a apuração completa</span>':F.acao==='troca'?` <span class="muted small">era ${fmtHd(F.antes)}</span>`:'';
-        return `<td class="num${F.acao==='troca'||F.acao==='soma'?' pc-imp-muda':''}" data-tip="${escA(`arquivo: ${fmtHd(x.h)} · ${cob}`)}">${F.parcial?'◐ ':''}${fmtHd(F.h)}${nota}</td>`; }).join('');
+        const nota=F.acao==='soma'?` <span class="muted small">soma ${fmtHd(F.antes)} já importadas</span>`:F.acao==='mantem'?' <span class="muted small">mantém a apuração completa</span>':F.acao==='troca'?` <span class="muted small">era ${fmtHd(F.antes)}</span>`:F.acao==='troca-pre'?` <span class="muted small">substitui a pré-apuração do Jira (${fmtHd(F.antes)})</span>`:'';
+        return `<td class="num${F.acao==='troca'||F.acao==='troca-pre'||F.acao==='soma'?' pc-imp-muda':''}" data-tip="${escA(`arquivo: ${fmtHd(x.h)} · ${cob}`)}">${F.parcial?'◐ ':''}${fmtHd(F.h)}${nota}</td>`; }).join('');
       return `<tr><td><b>${esc(labelMesAbbr(ym))}</b> <span class="muted small">${dataBR(P.ini)} → ${dataBR(P.fim)}</span></td>${cels}<td class="num"><b>${fmtHd(tot)}</b></td></tr>`; }).join('')}</tbody></table></div>`:'<div class="estado">Nada a apurar com as escolhas atuais.</div>';
   const aus=A.ausentes.length?`<div class="muted small" style="margin-top:8px">Projetos do contrato que <b>não aparecem</b> na planilha: ${A.ausentes.map(x=>`<label class="pc-imp-aus"><input type="checkbox" data-pc-imp-zerar="${escA(x.f.id)}" ${x.zerar?'checked':''}> ${esc(pcFrNome(x.f))}${x.tem>0?` <span class="muted">(já tem ${fmtHd(x.tem)} apuradas nesses períodos)</span>`:''}</label>`).join(' ')} — marcados = <b>0h apuradas</b> nos períodos fechados que o arquivo cobre (${A.cobertos.length?A.cobertos.map(labelMesAbbr).join(', '):'nenhum'}).</div>`:'';
   const ateDef=pcData(I.ate)?I.ate:(pcData(c.fim)?c.fim:pcUltimoDia(pcYmSoma(hojeSP().slice(0,7),6)));
@@ -278,17 +279,53 @@ async function pcImpCarrega(fonte, nome){ const st=estado.parcerias||{}; const I
     if(!R.regs.length){ I.erro='Nenhum apontamento com data e horas foi encontrado.'; pcImpPinta(); return; }
     I.regs=R.regs; I.info=R; I.arq=String(nome||'').slice(0,80); pcImpPinta();
   }catch(e){ I.lendo=false; I.erro=(e&&e.message)||String(e); if(pcImpModalAberto()) pcImpPinta(); else if(st.imp===I) st.imp=null; } }
-// Aplica: cria/atualiza os projetos, grava a apuração (fonte planilha), a alocação e a estimativa. Uma gravação só.
-function pcImpAplica(){ const st=estado.parcerias||{}; const I=st.imp; if(!I||!I.ultima) return; const c=pcDe(I.cid); if(!c||!pcPodeEditar()) return;
-  const A=pcImpAnalisa(c,I); const quem=pcQuem().nome; const em=hojeSP(); const res={ novos:0, apur:0, trechos:0, est:0, zerados:0, recortados:0, somados:0, mantidos:0 };
+// Aplica: cria/atualiza os projetos, grava a apuração (fonte planilha), a alocação e a estimativa — e, desde 2026-11-29, também as
+// CÉLULAS dia × profissional × projeto do arquivo no timesheet (origem 'plan', POST ?parc=1 lancar, lotes de 400). Ordem:
+//   1. muda a cfg em memória (projetos, alocação, estimativa) e monta as células e a apuração;
+//   2. só quando nasceu projeto/profissional/trecho a cfg é gravada ANTES das células (o servidor confere a alocação na cfg dele);
+//   3. as células vão ao servidor (recusa/falha só é dita — nunca impede a apuração);
+//   4. a ✔ apuração do período entra (IGUAL à de antes) e UMA salvaCfg() fecha. Reimportar não duplica (a célula é a chave f|p|d).
+const PC_IMP_CEL_LOTE=400;
+function pcImpAguardaCfg(ms){ return new Promise(ok=>{ const t0=Date.now(); const v=()=>{ let vivo=false; try{ vivo=!!(_cfgEmVoo||_cfgDeNovo); }catch(e){} if(!vivo||Date.now()-t0>ms) return ok(!vivo); setTimeout(v,120); }; setTimeout(v,60); }); }
+async function pcImpEnviaCels(cid, cels){ const out={ env:cels.length, gravadas:0, recusadas:[], falha:'' }; if(!cels.length) return out;
+  for(let i=0;i<cels.length;i+=PC_IMP_CEL_LOTE){ const parte=cels.slice(i,i+PC_IMP_CEL_LOTE);
+    try{ const r=await fetch('/api/config?parc=1',{ method:'POST', headers:mpHeaders(), body:JSON.stringify({ acao:'lancar', contrato:cid, cels:parte.map(x=>({ f:x.f, p:x.p, d:x.d, h:x.h, o:'plan' })) }) }); const j=await r.json().catch(()=>null);
+      const rec=(j&&Array.isArray(j.recusadas))?j.recusadas:[]; rec.forEach(x=>out.recusadas.push(x));
+      if(j&&j.ok) out.gravadas+=Math.max(0,parte.length-rec.length);
+      else if(!rec.length) out.falha=(j&&j.erro)||(r.status===409?'outra pessoa gravou ao mesmo tempo':`o servidor respondeu ${r.status}`);
+      else out.gravadas+=Math.max(0,parte.length-rec.length);
+    }catch(e){ out.falha=String(e&&e.message||e).slice(0,100); } }
+  return out; }
+// O que JÁ está lançado na grade no intervalo das células (lido em janelas de ≤ 120 dias, o teto da rota) — null = não consegui ler.
+async function pcImpLeReal(cid, de, ate){ const out={}; let d=de;
+  try{ while(d<=ate){ let f=d; for(let i=0;i<119&&f<ate;i++) f=proxDia(f);
+      const r=await fetch(`/api/config?parc=real&contrato=${encodeURIComponent(cid)}&de=${d}&ate=${f}`,{ headers:mpHeaders() }); const j=await r.json().catch(()=>null);
+      if(!r.ok||!j||!j.ok) return null; Object.assign(out,j.cel||{}); d=proxDia(f); }
+    return out; }catch(e){ return null; } }
+// D1 do usuário: o realizado é o que a pessoa DIGITA — a planilha não troca em silêncio um dia digitado com outro valor.
+// Devolve as células a enviar (as que batem com o digitado saem do lote; o resto depende da resposta da pessoa) e o que foi mantido.
+async function pcImpFiltraDigitadas(cid, cels){ if(!cels.length) return { cels, mantidas:0, semLer:false };
+  const ds=cels.map(x=>x.d).sort(); const real=await pcImpLeReal(cid, ds[0], ds[ds.length-1]);
+  if(!real){ const ok=confirm('Não consegui conferir se há dias já digitados na 🗓 grade deste contrato.\n\nOK = gravar a planilha mesmo assim (troca o que estiver digitado)\nCancelar = não gravar os dias no timesheet agora (a apuração do período é gravada igual)');
+    return ok?{ cels, mantidas:0, semLer:true }:{ cels:[], mantidas:cels.length, semLer:true }; }
+  const conflito=[]; const enviar=[];
+  cels.forEach(x=>{ const v=real[`${x.f}|${x.p}|${x.d}`]; if(v&&v.o!=='plan'&&Number(v.h)!==Number(x.h)) conflito.push(x); else if(!(v&&Number(v.h)===Number(x.h)&&v.o==='plan')) enviar.push(x); });
+  if(!conflito.length) return { cels:enviar, mantidas:0, semLer:false };
+  const ex=conflito.slice(0,4).map(x=>{ const v=real[`${x.f}|${x.p}|${x.d}`]; return `· ${dataBR(x.d)} ${(pessoasUnidas()[x.p]||{}).nome||x.p}: digitado ${fmtH(Number(v.h)*3600)} × planilha ${fmtH(x.h*3600)}`; }).join('\n');
+  const ok=confirm(`${conflito.length} dia(s) já têm realizado DIGITADO na 🗓 grade com outro valor:\n${ex}${conflito.length>4?'\n…':''}\n\nOK = usar o valor da planilha do parceiro\nCancelar = manter o que foi digitado (os outros dias recebem a planilha)`);
+  return ok?{ cels:enviar.concat(conflito), mantidas:0, semLer:false }:{ cels:enviar, mantidas:conflito.length, semLer:false }; }
+async function pcImpAplica(){ const st=estado.parcerias||{}; const I=st.imp; if(!I||!I.ultima||I.aplicando) return; const c=pcDe(I.cid); if(!c||!pcPodeEditar()) return;
+  I.aplicando=true; const bt=document.querySelector('#modal-body [data-pc-imp-aplicar]'); if(bt){ bt.disabled=true; bt.textContent='⏳ gravando…'; }
+  const A=pcImpAnalisa(c,I); const quem=pcQuem().nome; const em=hojeSP(); const res={ novos:0, apur:0, trechos:0, est:0, zerados:0, recortados:0, somados:0, mantidos:0, preTrocadas:0 };
   const acum={};   // fid → ym → {h, parcial, ate}
+  const celMapa=new Map(); const semPar=new Set(); let semAloc=0, recNovos=0;   // células do timesheet
   A.grupos.forEach(g=>{ if(g.acao==='ignorar') return; let f=g.acao.startsWith('fr:')?pcFrente(c,g.acao.slice(3)):null;
     if(!f){ f=pcNovaFrente(g.nome,g.tipo); f.proj=String(g.jira||'').toUpperCase().replace(/[^A-Z0-9_]/g,'').slice(0,20); f.ref=g.ref; f.casar=g.ref||g.proj.slice(0,120); pcFrentesW(c).push(f); res.novos++; }
     else { if(!f.ref&&g.ref) f.ref=g.ref; if(!f.casar) f.casar=g.ref||g.proj.slice(0,120); }
     g.apur.forEach(x=>{ const m=acum[f.id]=acum[f.id]||{}; const y=m[x.ym]=m[x.ym]||{ h:0, parcial:x.parcial, desde:x.desde, ate:x.ate }; y.h+=x.h; });
     if(pcFrTipo(f)==='aloc'&&g.aloc){ g.recursos.forEach(R=>{ const eq=pcEquipe(c);
         let rec=(R.a&&eq.find(p=>p.a===R.a))||eq.find(p=>!p.a&&pcImpNorm(p.nome)===pcImpNorm(R.nome));
-        if(!rec){ rec=pcNovoRec(R.a?((pessoasUnidas()[R.a]||{}).nome||R.nome):R.nome, R.a); eq.push(rec); }
+        if(!rec){ rec=pcNovoRec(R.a?((pessoasUnidas()[R.a]||{}).nome||R.nome):R.nome, R.a); eq.push(rec); recNovos++; }
         rec.regras=pcRegras(rec).filter(r=>r.fr!==f.id);
         if(R.trechos.length){ const D=R.trechos[0].de, Z=R.trechos[R.trechos.length-1].ate; const novas=[];   // recorta os trechos SEM projeto no intervalo derivado
           pcRegras(rec).forEach(r=>{ if(pcRegraFr(c,r)!==PC_SEM_FR||!pcData(r.de)||!pcData(r.ate)||r.ate<D||r.de>Z){ novas.push(r); return; }
@@ -296,16 +333,33 @@ function pcImpAplica(){ const st=estado.parcerias||{}; const I=st.imp; if(!I||!I
           rec.regras=novas; }
         R.trechos.forEach(t=>{ rec.regras.push({ id:pcId('rg'), de:t.de, ate:t.ate, modo:'dia', v:t.v, fr:f.id }); res.trechos++; }); }); }
     if(pcFrTipo(f)==='ams'){ if(g.est>0&&!(Number(f.estMes)>0)){ f.estMes=g.est; res.est++; }
-      const prim=(g.apur.find(x=>x.h>0)||g.apur[0]); if(prim&&!pcData(f.de)) f.de=pcPeriodo(c,prim.ym).ini; } });   // a janela da estimativa começa no 1º período do arquivo
+      const prim=(g.apur.find(x=>x.h>0)||g.apur[0]); if(prim&&!pcData(f.de)) f.de=pcPeriodo(c,prim.ym).ini; }   // a janela da estimativa começa no 1º período do arquivo
+    // células do timesheet: horas aprovadas por dia e profissional (só quem tem par no time E alocação neste projeto)
+    const porRec={}; (g.regsArq||[]).forEach(r=>{ const k=r.recurso||'(sem nome)'; (porRec[k]=porRec[k]||[]).push(r); });
+    Object.keys(porRec).forEach(nome=>{ const a=pcImpPessoa(nome); if(!a){ semPar.add(nome); return; }
+      const rec=pcEquipe(c).find(p=>p.a===a); const tem=rec&&pcRegras(rec).some(r=>r.fr===f.id);
+      if(!tem){ semAloc+=porRec[nome].length; return; }
+      porRec[nome].forEach(r=>{ const k=`${f.id}|${a}|${r.data}`; const x=celMapa.get(k)||{ f:f.id, p:a, d:r.data, h:0 }; x.h+=r.h; celMapa.set(k,x); }); }); });
+  const cels=[...celMapa.values()].map(x=>({ ...x, h:Math.round(x.h*100)/100 }));
+  // 2. cfg antes das células quando o servidor precisa enxergar projeto/alocação nova
+  let cfgAntes=false; if(cels.length&&(res.novos||recNovos||res.trechos)){ salvaCfg(); cfgAntes=true; await pcImpAguardaCfg(9000); }
+  // 3. as células
+  const F=await pcImpFiltraDigitadas(c.id,cels);
+  const C=await pcImpEnviaCels(c.id,F.cels);
+  const celTxt=[]; if(C.gravadas) celTxt.push(`${C.gravadas} dia(s) lançado(s) no timesheet`); if(C.recusadas.length) celTxt.push(`${C.recusadas.length} recusado(s) pelo servidor (${String((C.recusadas[0]||{}).motivo||'sem motivo').replace(/\.$/,'')}${C.recusadas.length>1?' …':''})`);
+  if(C.falha) celTxt.push(`falha ao gravar no timesheet (${C.falha}) — a apuração foi gravada mesmo assim; importe de novo para tentar`); if(semPar.size) celTxt.push(`${semPar.size} recurso(s) sem par no time (${[...semPar].slice(0,3).join(', ')}${semPar.size>3?' …':''}) fora do timesheet`); if(semAloc) celTxt.push(`${semAloc} apontamento(s) de quem não está alocado no projeto fora do timesheet`); if(F.mantidas) celTxt.push(`${F.mantidas} dia(s) digitado(s) na grade mantido(s)`);
+  // 4. a ✔ apuração (como sempre) e UMA salvaCfg()
   Object.keys(acum).forEach(fid=>Object.keys(acum[fid]).forEach(ym=>{ const y=acum[fid][ym];
     const F=pcImpMescla(c,ym,fid,{ h:Math.round(y.h*100)/100, parcial:y.parcial, desde:y.desde, ate:y.ate });
-    if(F.acao==='mantem'){ res.mantidos++; return; } if(F.acao==='soma') res.somados++;
+    if(F.acao==='mantem'){ res.mantidos++; return; } if(F.acao==='soma') res.somados++; if(F.acao==='troca-pre') res.preTrocadas++;
     pcApurSet(c,ym,fid,{ h:Math.round((Number(F.h)||0)*100)/100, fonte:'planilha', arq:I.arq||'texto colado', em, por:quem, ...(F.parcial?{ parcial:true, ...(F.desde?{ desde:F.desde }:{}), ...(F.ate?{ ate:F.ate }:{}) }:{}) }); res.apur++; }));
   A.ausentes.forEach(x=>{ if(!x.zerar) return; A.cobertos.forEach(ym=>{ const ant=pcApurDe(c,ym,x.f.id); if(ant&&ant.fonte==='manual') return;
     pcApurSet(c,ym,x.f.id,{ h:0, fonte:'planilha', arq:I.arq||'texto colado', em, por:quem }); res.zerados++; }); });
-  pcLog(c,'importação',`📥 ${I.arq||'texto colado'}: ${A.nUso} apontamento(s) ${dataBR(A.dMin)}–${dataBR(A.dMax)} · ${res.apur} apuração(ões)${res.novos?` · ${res.novos} projeto(s) novo(s)`:''}${res.trechos?` · ${res.trechos} trecho(s) de alocação`:''}${res.est?` · ${res.est} estimativa(s) AMS`:''}${res.zerados?` · ${res.zerados} período(s) zerado(s)`:''}${res.somados?` · ${res.somados} somada(s) à importação anterior`:''}${res.mantidos?` · ${res.mantidos} apuração(ões) completa(s) mantida(s)`:''}${res.recortados?` · ${res.recortados} trecho(s) sem projeto recortado(s)`:''}`);
-  salvaCfg(); st.imp=null; fechaModal(); st.aba={ id:c.id, qual:'proj' }; st.destaque=c.id;
-  toast(`Importado: ${res.apur} apuração(ões)${res.novos?`, ${res.novos} projeto(s) novo(s)`:''}${res.trechos?`, ${res.trechos} trecho(s) de alocação`:''}. Confira em 🗂 Projetos.`,'ok'); renderParcerias(); }
+  pcLog(c,'importação',`📥 ${I.arq||'texto colado'}: ${A.nUso} apontamento(s) ${dataBR(A.dMin)}–${dataBR(A.dMax)} · ${res.apur} apuração(ões)${res.novos?` · ${res.novos} projeto(s) novo(s)`:''}${res.trechos?` · ${res.trechos} trecho(s) de alocação`:''}${res.est?` · ${res.est} estimativa(s) AMS`:''}${res.zerados?` · ${res.zerados} período(s) zerado(s)`:''}${res.somados?` · ${res.somados} somada(s) à importação anterior`:''}${res.mantidos?` · ${res.mantidos} apuração(ões) completa(s) mantida(s)`:''}${res.preTrocadas?` · ${res.preTrocadas} pré-apuração(ões) do Jira substituída(s)`:''}${res.recortados?` · ${res.recortados} trecho(s) sem projeto recortado(s)`:''}${C.gravadas?` · ${C.gravadas} dia(s) no timesheet`:''}`);
+  salvaCfg(); void cfgAntes; I.aplicando=false; if(st.imp===I) st.imp=null; if(pcImpModalAberto()) fechaModal(); st.aba={ id:c.id, qual:'proj' }; st.destaque=c.id;
+  if(estado.parctime) estado.parctime.lido={};   // a grade relê o realizado (as células novas) quando for aberta
+  const aviso=!!(C.recusadas.length||C.falha||semPar.size||semAloc);
+  toast(`Importado: ${res.apur} apuração(ões)${res.novos?`, ${res.novos} projeto(s) novo(s)`:''}${res.trechos?`, ${res.trechos} trecho(s) de alocação`:''}.${celTxt.length?' Timesheet: '+celTxt.join('; ')+'.':''} Confira em 🗂 Projetos.`,aviso?'warn':'ok'); if(estado.vista==='parcerias') renderParcerias(); }
 // ---------------------------------------------------------------- listeners do modal
 document.getElementById('modal-body').addEventListener('click',(e)=>{
   if(estado.vista!=='parcerias') return; const st=estado.parcerias||{}; const I=st.imp; if(!I) return; const t=e.target.closest&&e.target.closest('button'); if(!t) return;

@@ -235,9 +235,18 @@ function mencoesPend(){
   const ign=mnIgnoradasSet();
   return (((estado.inbox.mencoes||{}).mencoes)||[]).filter(m=>!m.respondido && !ign.has(mnChave(m))).length;
 }
+// 📋 R074 — decisões do gestor sobre os MEUS planos (aprovado/devolvido), vindas do `meu` do 04. "Visto" mora no servidor
+// (planav_<conta>); `pdVistos` é só o Set otimista da sessão. Leitor: não cria nada.
+function inboxPlanoDecisoes(){
+  const vis=(estado.inbox&&estado.inbox.pdVistos)||null;
+  return (typeof mpDecisoes==='function'?mpDecisoes():[]).filter(d=>d&&d.chave&&!(vis&&vis.has(d.chave)));
+}
+function inboxZeraPd(){   // trocou/esqueceu a identidade: nada da pessoa anterior fica
+  try{ const mp=estado.minhasemana||{}; mp.decisoes=[]; mp.meu={}; mp.meuB={}; if(estado.inbox) estado.inbox.pdVistos=new Set(); }catch(e){}
+}
 function inboxPend(){
   const conv=(estado.apontar.convites||[]).length;
-  return conv+mencoesPend()+inboxAprovacoes().length+inboxAvisosAgenda().length+inboxAlertasAgenda().length+((estado.inbox.planos)||[]).length;
+  return inboxPlanoDecisoes().length+conv+mencoesPend()+inboxAprovacoes().length+inboxAvisosAgenda().length+inboxAlertasAgenda().length+((estado.inbox.planos)||[]).length+((typeof bqInboxN==='function')?bqInboxN():0);
 }
 function pintaBadgeInbox(){
   const n=inboxPend();
@@ -257,8 +266,8 @@ function carregaInbox(forca){
   const ib=estado.inbox; const id=idApontar(); if(!id||!id.accountId) return;
   ib.carregando=true; ib.erro='';
   const pC=fetch(`/api/apontar?convites=1&accountId=${encodeURIComponent(id.accountId)}`)
-    .then(r=>r.json()).then(j=>{ estado.apontar.convites=(j&&j.convites)||[]; pintaBadgeConvites(estado.apontar.convites.length); })
-    .catch(()=>{});
+    .then(r=>r.json()).then(j=>{ if(!j||j.erro||!Array.isArray(j.convites)){ ib.convErro=true; return; } ib.convErro=false; estado.apontar.convites=j.convites; pintaBadgeConvites(estado.apontar.convites.length); })
+    .catch(()=>{ ib.convErro=true; });
   const pM=fetch(`/api/vencimentos?mencoes=1&accountId=${encodeURIComponent(id.accountId)}&dias=${estado.mencoes.dias||14}${forca?'&nocache=1':''}`)
     .then(r=>r.json()).then(j=>{ if(j&&!j.erro){ ib.mencoes=j; estado.mencoes.dados=j; } else if(j&&j.erro) ib.erro=j.erro; })
     .catch(e=>{ ib.erro=String(e.message||e); });
@@ -270,6 +279,9 @@ function carregaInbox(forca){
   const pA=(typeof agTravaPost==='function')
     ? agTravaPost({agalertas:'ler'}).then(j=>{ ib.agAlertas=(j&&j.ok&&Array.isArray(j.avisos))?j.avisos:[]; }).catch(()=>{ ib.agAlertas=ib.agAlertas||[]; })
     : Promise.resolve();
+  if(typeof bqGarante==='function') try{ bqGarante(!!forca); }catch(e){}   // ⛔ bloqueios (20d): uma leitura em voo, redesenha sozinha
+  // 📋 decisões dos meus planos: é o MESMO pedido `meu` da semana atual que a Início já faz (uma leitura em voo só); o `then` do 04 repinta.
+  if(typeof mpGaranteMeu==='function') try{ mpGaranteMeu(semChave(hojeSP()), !!forca); }catch(e){}
   Promise.all([pC,pM,pP,pA]).then(()=>{ ib.carregando=false; ib.carregou=true; pintaBadgeInbox();
     if(typeof pshBadge==='function') pshBadge(estado.vista==='inbox'?0:inboxPend());   // 🔔 selo do ícone do app instalado (zerado com o Inbox aberto)
     if(estado.vista==='inbox') renderInbox(); else agendaRenderAcoes(); });   // o card 💬 Aguardando sua resposta da Início lê as menções
@@ -281,6 +293,7 @@ function renderInbox(){
     cont.replaceChildren(el(`<div><div class="card full"><h2>📥 Inbox <span>suas pendências em um só lugar</span></h2>
       <div class="estado">Identifique-se (e-mail + token do Jira) para montarmos a SUA caixa de entrada.<br>
         <button class="btn primario" data-ap-act="config-id" style="margin-top:10px">Identificar-se</button></div></div></div>`));
+    if(typeof cvLinkTenta==='function') cvLinkTenta();   // 🤖 veio do botão do Teams sem identidade: pede e continua
     return;
   }
   if(!ib.carregou && !ib.carregando){ carregaInbox(false); }
@@ -296,18 +309,39 @@ function renderInbox(){
   const avsGp=avsTodos.filter(a=>a&&a.gp);      // 🧭 pendências de projeto — o gerente cobrou pela tela 🧭 (20b)
   const plns=(souAprovador()&&ib.planos)||[];
   const als=inboxAlertasAgenda();               // ⏰ reuniões que você organizou e ninguém criou o ticket até o fim do dia
-  const total=cvs.length+mens.length+aprs.length+avs.length+avsGp.length+als.length+plns.length;
+  const bqN=(typeof bqInboxN==='function')?bqInboxN():0;   // ⛔ bloqueios que dependem de você (+ vencidos dos seus projetos, se gerente)
+  const secBq=(typeof bqInboxHTML==='function')?bqInboxHTML():'';
+  const pds=inboxPlanoDecisoes();               // 📋 decisão do gestor sobre o MEU plano (devolvido/aprovado)
+  const total=cvs.length+mens.length+aprs.length+avs.length+avsGp.length+als.length+plns.length+bqN+pds.length;
 
   const kpis=`<div class="kpis ts-kpis">
     <div class="kpi ${total?'w':'t'}"><div class="v">${total}</div><div class="l">📥 Pendências aguardando você</div></div>
     <div class="kpi a"><div class="v">${cvs.length}</div><div class="l">🤝 Convites de apontamento</div></div>
     <div class="kpi a"><div class="v">${mens.length}</div><div class="l">💬 Menções sem resposta</div></div>
+    ${pds.length?`<div class="kpi ${pds.some(d=>d.status==='devolvido')?'w':'a'}"><div class="v">${pds.length}</div><div class="l">📋 Decisões do seu plano</div></div>`:''}
     ${(avs.length+als.length)?`<div class="kpi w"><div class="v">${avs.length+als.length}</div><div class="l">📅 Reuniões sem ticket</div></div>`:''}
     ${avsGp.length?`<div class="kpi w"><div class="v">${avsGp.length}</div><div class="l">🧭 Pendências de projeto</div></div>`:''}
     ${souAprovador()?`<div class="kpi ${plns.length?'w':'a'}"><div class="v">${plns.length}</div><div class="l">📋 Planos semanais p/ aprovar</div></div>`:''}
     ${souAprovador()?`<div class="kpi a"><div class="v">${aprs.length}</div><div class="l">🔒 Alocações p/ aprovar</div></div>`:''}
   </div>`;
 
+  // 📋 Decisão do gestor sobre o MEU plano semanal: devolvido = pendência (até reenviar, dispensar ou 21 dias); aprovado = aviso
+  // (até "✓ Visto", abrir ou 7 dias). Texto de fora (nome, comentário) só por esc/escA.
+  const secPd=pds.length?`<div class="card full" id="ib-pd">
+    <h2>📋 Seu planejamento — decisão do gestor <span>o plano que você enviou foi respondido</span></h2>
+    <div class="cv-lista">${pds.map(d=>{ const dev=d.status==='devolvido'; const s=isoSemana(d.semana);
+      return `<div class="cv-row ib-pd-row" data-ib-pd="${escA(d.chave)}">
+        <span class="badge ib-pd-st ${dev?'dev':'apr'}">${dev?'↩ Devolvido':'✅ Aprovado'}</span>
+        <strong>Semana ${s.num}/${s.ano} · ${esc(fmtBR(d.semana))}</strong>
+        <span class="muted small">por <b>${esc(d.por||'gestor')}</b>${d.em?` em ${esc(fmtBR(String(d.em).slice(0,10)))}`:''}</span>
+        ${(d.versao||1)>1?`<span class="badge" data-tip="Versão do plano">v${esc(d.versao)}</span>`:''}
+        <span class="spacer"></span>
+        <button class="btn primario" data-ib-pd-abre="${escA(d.semana)}" data-ib-pd-k="${escA(d.chave)}">${dev?'Corrigir e reenviar →':'Abrir o plano →'}</button>
+        ${dev?`<button class="btn" data-ib-pd-visto="${escA(d.chave)}" data-tip="Dispensa este aviso do SEU Inbox (o plano continua devolvido até você reenviar)">✕</button>`
+             :`<button class="btn" data-ib-pd-visto="${escA(d.chave)}">✓ Visto</button>`}
+        ${d.comentario?`<div class="ib-pd-q">“${esc(d.comentario)}”</div>`:''}
+      </div>`; }).join('')}</div>
+  </div>`:'';
   // 🧭 Pendências de projeto — o gerente pediu atualização (tela 🧭 Pendências do projeto): abre a lista já
   // filtrada em você; ✕ dispensa só do seu Inbox.
   const secGp=avsGp.length?`<div class="card full">
@@ -362,8 +396,9 @@ function renderInbox(){
         <span class="ap-resumo">${esc(c.resumo||'')}</span>
         <span class="badge com-horas">${fmtH(c.segundos)}</span>
         <span class="badge">${fmtBR(c.inicio)}</span>
+        ${/^\d{2}:\d{2}$/.test(c.hora||'')?`<span class="badge cv-hora" data-tip="Hora da reunião — o worklog sai nela">🕘 ${esc(c.hora)}</span>`:''}
         ${c.comentario?`<span class="badge" data-tip="${escA(c.comentario)}">💬</span>`:''}
-        <span class="badge" data-tip="Quem convidou">por ${esc(c.criadoPor||'?')}</span>
+        ${c.origem==='bot'?'<span class="badge cv-bot" data-tip="Você pediu no chat do Teams — confirme e o worklog sai no seu usuário">🤖 pedido seu no Teams</span>':`<span class="badge" data-tip="Quem convidou">por ${esc(c.criadoPor||'?')}</span>`}
         <span class="spacer"></span>
         <button class="btn primario" data-cv-conf="${escA(c.id)}">✓ Apontar ${fmtH(c.segundos)}</button>
         <button class="btn" data-cv-rec="${escA(c.id)}" data-tip="Não participei / não vou apontar">✕</button>
@@ -436,12 +471,13 @@ function renderInbox(){
     ${ib.erro?`<div class="aviso">Parte da caixa pode estar incompleta: ${esc(ib.erro)} <button class="btn" id="ib-retry">tentar de novo</button></div>`:''}
     ${kpis}
     ${total?'':'<div class="alx-vazio" style="margin-bottom:12px">🎉 Caixa limpa — nada aguardando você.</div>'}
-    ${secGp}${secAl}${secAg}
+    ${secPd}${secBq}${secGp}${secAl}${secAg}
     ${secPl}
     ${secConv}
     ${secMen}
     ${secApr}
   </div>`));
+  if(typeof cvLinkTenta==='function') cvLinkTenta();   // 🤖 ?cvc=<convite>: destaca (e, se for pedido recente do bot, lança em 3 s) o convite do botão do Teams
 }
 // ⏰ Alerta de fim do dia: 📝 Criar agora (abre o 📝 da reunião pela chave comum — a agenda carrega se preciso) e ✕.
 document.getElementById('conteudo').addEventListener('click',(e)=>{
@@ -451,6 +487,23 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   const uid=ad.getAttribute('data-ib-aldel'); const ib=estado.inbox;
   ib.agAlertas=(ib.agAlertas||[]).filter(a=>a.uid!==uid); pintaBadgeInbox(); if(estado.vista==='inbox') renderInbox();
   agTravaPost({agalertas:'dispensar', uid}).catch(()=>toast('Não consegui dispensar o alerta no servidor — ele pode voltar na próxima leitura.','warn'));
+});
+// 📋 Decisão do plano: abrir (aprovado já conta como visto) e ✕/✓ Visto (otimista; o servidor guarda por pessoa).
+function inboxPdVisto(chave){
+  const ib=estado.inbox; ib.pdVistos=ib.pdVistos||new Set(); ib.pdVistos.add(chave);
+  pintaBadgeInbox(); if(estado.vista==='inbox') renderInbox();
+  const volta=()=>{ ib.pdVistos.delete(chave); pintaBadgeInbox(); if(estado.vista==='inbox') renderInbox(); toast('Não consegui marcar como visto — tente de novo.','warn'); };
+  Promise.resolve().then(()=>mpApi({acao:'visto', chaves:[chave]})).then(j=>{ if(!(j&&j.ok)) volta(); }).catch(volta);
+}
+document.getElementById('conteudo').addEventListener('click',(e)=>{
+  const ab=e.target.closest&&e.target.closest('[data-ib-pd-abre]');
+  if(ab){ const mp=estado.minhasemana; const k=ab.getAttribute('data-ib-pd-k');
+    const d=mpDecisoes().find(x=>x.chave===k);
+    mp.w=ab.getAttribute('data-ib-pd-abre'); mp.aba='plano'; mp.form=null;
+    if(d&&d.status==='aprovado') inboxPdVisto(k);
+    vaiPara('minhasemana'); return; }
+  const vv=e.target.closest&&e.target.closest('[data-ib-pd-visto]');
+  if(vv) inboxPdVisto(vv.getAttribute('data-ib-pd-visto'));
 });
 // Dispensar aviso de reunião sem ticket (só some do MEU Inbox) + abrir aprovações de plano.
 document.getElementById('conteudo').addEventListener('click',(e)=>{

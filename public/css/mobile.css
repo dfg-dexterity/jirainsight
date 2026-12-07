@@ -57,6 +57,9 @@
   .hdr-tools{gap:6px;padding:4px 0 6px}
   .hdr-acoes{flex:0 1 auto;gap:2px}
   .hdr-acoes .btn{padding:7px 10px}
+  /* ❓ Ajuda: só o ícone (o nome fica no aria-label/title) e alvo de dedo */
+  #btn-ajuda-topo .hdr-rot{display:none}
+  #btn-ajuda-topo{min-width:44px;min-height:44px;padding:7px 10px}
   /* ↻ e ⬇ só com o ícone (o nome fica no aria-label). O texto do botão NÃO foi
      partido em <span>: isso mexia 1px no desenho do "Atualizar" no computador. */
   #btn-refresh,#grp-exportar>.hdrmenu-b{font-size:0}
@@ -93,7 +96,35 @@
   /* cards do "seu dia" em 2 colunas; o de horas (com o anel) ocupa a linha toda */
   .ax-grid.ax-hero{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
   /* linha inteira: o card de horas (com o anel) — que desde o 📆 Hoje é o 2º, atrás do card "Seu dia" — e o próprio "Seu dia" */
-  .ax-grid.ax-hero>.ax-card:first-child,.ax-grid.ax-hero>.hj-card-inicio+.ax-card{grid-column:1/-1}
+  .ax-grid.ax-hero:not(.ax-estado)>.ax-card:first-child,.ax-grid.ax-hero:not(.ax-estado)>.hj-card-inicio+.ax-card{grid-column:1/-1}
+  /* 🏠 3 tiles de estado: "Seu dia" em linha inteira, horas e semana lado a lado */
+  .ax-grid.ax-estado{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .ax-grid.ax-estado>.hj-card-inicio{grid-column:1/-1}
+  .ax-estado .ax-card{padding:12px 12px 8px;min-height:0;gap:4px;border-radius:12px}
+  .ax-estado .ax-top{font-size:12.5px;line-height:1.3;padding-right:4px}
+  .ax-estado .ax-top>span:first-child{display:none}
+  .ax-estado .ax-num{font-size:30px}
+  .ax-estado .ax-det{max-width:none;font-size:12px;line-height:1.4;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+  .ax-estado .ax-foot .btn{font-size:13px;text-align:left;white-space:normal;line-height:1.3}
+  .ax-estado .ax-foot .btn::before{content:'';position:absolute;inset:0;z-index:1}
+  .ax-estado .ax-card a,.ax-estado .ax-card button:not(.ax-foot .btn){position:relative;z-index:2}
+  /* topo: dois botões lado a lado, 44 px */
+  .ax-topo{flex-direction:column;align-items:stretch;gap:8px}
+  .ax-topo-btns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .ax-topo-btns .btn{min-height:44px;justify-content:center;text-align:center}
+  /* fila: cada linha vira cartão (título + número, detalhe, botão); a linha inteira é o alvo */
+  .ax-fila-l{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"s s" "t n" "d d" "b b";row-gap:4px;column-gap:10px;padding:10px 12px;min-height:44px}
+  .ax-fila-l>.ax-sev{grid-area:s;justify-self:start;font-size:12px}
+  .ax-fila-l>.ax-fila-t{grid-area:t;white-space:normal}
+  .ax-fila-l>.ax-num{grid-area:n}
+  .ax-fila-l>.ax-det{grid-area:d;white-space:normal;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+  .ax-fila-l>.btn{grid-area:b;min-height:44px;justify-content:center;white-space:normal}
+  .ax-fila-mais{min-height:44px}
+  /* "Em dia": chips rolam na horizontal em vez de empilhar */
+  .ax-emdia{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;padding-bottom:6px}
+  .ax-chip{flex:0 0 auto;min-height:44px}
+  .ax-sec>summary{min-height:44px}
+  .ax-sec-res{max-width:45%}
   .ax-hero .ax-card{padding:12px 12px 8px;min-height:0;gap:4px;border-radius:12px}
   .ax-hero .ax-top{font-size:12.5px;line-height:1.3;padding-right:4px}
   .ax-hero .ax-top>span:first-child{display:none}   /* marca d'água: em meia largura caía em cima do link */
@@ -199,7 +230,9 @@
   .ax-home .nv-cards .ax-num{font-size:30px}
   .ax-home .hxd-row .badge{font-size:12px}
   /* chave do ticket e "entrar ↗": área de toque maior sem mexer na altura da linha */
-  .ax-home .hxd-row>a:first-child,.ax-home .hxd-row>a.small{padding:9px 0;margin:-9px 0}
+  .ax-home .hxd-row>a:first-child,.ax-home .hxd-row>.lnk-ficha:first-child{padding:11px 0;margin:-11px 0}
+  .ax-home .hxd-row>a.small{padding:14px 18px;margin:-14px -18px}
+  .ax-home .hxd-row .lnk-ficha strong{font-size:12px}
   /* 🔍 da ficha: 36×36 (o min-height de 42px do toque abria um vão em cada linha) */
   .ax-home .hxd-row>.rt-step{min-height:36px;min-width:36px;padding:0 6px}
   /* Radar: com 2+ selos a 🔍 caía sozinha numa linha — chave + 🔍 em cima, título,
@@ -278,7 +311,13 @@
   .ib-tela .cv-row{padding:10px;gap:6px}
   .ib-tela .cv-row>.ap-resumo{flex:1 1 100%}
   .ib-tela .cv-row>.btn.primario{flex:1 1 auto}
+  /* 🤖 aviso "Lançando…" do convite do bot (?cvc=): fica no topo do #conteudo, fora do .ib-tela */
+  .cv-link-aviso{padding:10px 12px}
+  .cv-link-aviso .btn{min-height:44px;flex:1 1 100%}
   .ib-tela .alx-vazio{padding:12px}
+  /* 📋 decisão do plano (R074): citação em linha inteira, botões com alvo de toque */
+  .ib-tela .ib-pd-row>.btn{min-height:44px;box-sizing:border-box}
+  .ib-tela .ib-pd-q{flex:1 1 100%;font-size:13px}
 
   /* ---------- 💬 Menções (tela e o bloco do Inbox) ---------- */
   :is(.ib-tela,.mn-tela) .mn-card{padding:10px}
@@ -511,6 +550,7 @@
   /* ===== ⏱ Meu timesheet (grade semanal) ===== */
   #mh-card .mts-head{gap:8px 10px}
   #mh-card .mts-nav .btn{min-width:40px;font-size:14px}
+  #mh-card .mts-abre{min-height:44px;min-width:44px;font-size:14px}
   /* legenda: uma faixa que rola de lado em vez de 5 linhas (o nome e as horas de cada
      projeto também estão nas linhas da grade) */
   #mh-card .mts-leg{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 0 8px;padding-bottom:2px;scrollbar-width:none}
@@ -662,6 +702,11 @@
   /* 🚧 trava do planejamento: caixa justa e botões de dedo */
   .pg-bg{padding:10px;align-items:flex-end} .pg-box{padding:14px;border-radius:12px}
   .pg-acoes .btn{flex:1 1 100%;min-height:44px}
+  /* 🔑 login (13c): sobreposição do token no pé da tela, botões e campos de dedo, campo a 16 px (o iOS não dá zoom) */
+  .lg-bg{padding:10px;align-items:flex-end} .lg-box{padding:14px;border-radius:12px}
+  .lg-acoes .btn,.lg-eu-sair .btn,.lg-ms .lg-entra,.lg-eu-form .btn{flex:1 1 100%;min-height:44px}
+  .lg-box input,.lg-eu input{min-height:44px;font-size:16px}
+  .lg-box a,.lg-eu a{display:inline-block;min-height:32px;line-height:32px}
 }
 /* ---- fim: apontar ---- */
 
@@ -1629,6 +1674,31 @@
     border-radius:8px;background:var(--cartao);color:var(--grafite);width:100%;min-width:0!important;box-sizing:border-box}
   .pc-form>.campo>span{min-width:0}
   .pc-form>.campo>span>input{flex:1 1 auto}
+  /* 🤝 (2026-11-29) contrato em 3 passos: campos em largura total, sem a grade antiga de 2 colunas */
+  .pc-f-grid{grid-template-columns:minmax(0,1fr);gap:10px}
+  .pc-f-grid :is(input:not([type=checkbox]),select){width:100%!important;min-width:0!important;font-size:16px;min-height:44px;font-family:var(--corpo)}
+  .pc-passo{padding:8px 8px} .pc-f-semfim{min-height:44px}
+  /* classe repetida de propósito: ganha dos 36 px dos botões-ícone de tabela (:is(.pc-tela…) td>.btn.rt-step), só nas regiões novas */
+  .pc-tela.pc-tela :is(.pc-form,.pc-ent-ficha,.pc-al-form,.pc-l-acoes,.pc-l-grp,.pc-al,.pc-fr-acoes,.pc-ent-acoes,.pc-ent-btns) .btn,.pc-tela.pc-tela .pc-fr>.pc-eq-h .btn{min-height:44px;min-width:44px}
+  .pc-f-mais .campo input:not([type=checkbox]){min-height:44px;font-size:16px;width:100%;min-width:0!important;box-sizing:border-box;font-family:var(--corpo)}
+  .pc-f-mais .campo>span{display:flex;gap:6px;align-items:center;min-width:0}
+  .pc-l-tab thead{display:none} .pc-l-tab,.pc-l-tab tbody{display:block} .pc-l-tab tr{display:flex;flex-wrap:wrap;gap:4px 8px;padding:8px 0;border-bottom:1px solid var(--linha)} .pc-l-tab td{border:0;padding:0;min-width:0}
+  .pc-l-tab,.pc-l-tab tbody{width:100%;min-width:0!important} .pc-l-tab td,.pc-l-tab td:first-child{white-space:normal} .pc-l-tab td:first-child{flex:1 1 100%}
+  .pc-l-tab tr.pc-l-grp{padding:0} .pc-l-tab tr.pc-l-grp td{flex:1 1 100%;padding:8px}
+  .pc-l-tab td.pc-l-acoes{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px} .pc-l-acoes .btn{margin:0;flex:1 1 auto}
+  .pc-ent-grid{grid-template-columns:minmax(0,1fr)} .pc-ent-acoes .btn{min-height:44px;min-width:44px}
+  .pc-al-tab,.pc-al-tab>tbody{display:block;width:100%;min-width:0!important} .pc-al-tab>thead{display:none}
+  .pc-al-tab>tbody>tr[data-pc-al]{display:flex;flex-wrap:wrap;gap:6px 8px;padding:8px 0;border-bottom:1px solid var(--mpb)} .pc-al-tab>tbody>tr[data-pc-al]>td{border:0;padding:0;min-width:0}
+  .pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(1){flex:1 1 100%} .pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(2),.pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(3){flex:1 1 calc(50% - 4px)}
+  .pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(4){flex:1 1 40%} .pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(5){flex:1 1 40%;text-align:left}
+  .pc-al-tab>tbody>tr[data-pc-al]>td:nth-child(6){flex:1 1 100%} .pc-al-tab>tbody>tr.pc-al-exp,.pc-al-tab>tbody>tr.pc-al-exp>td{display:block;width:100%}
+  .pc-al-tab input{width:100%!important;min-width:0!important;box-sizing:border-box;font-size:16px;min-height:44px} .pc-al-acoes .btn,.pc-al-tab .btn{min-height:44px}
+  .pc-al-tab td:nth-child(2)::before,.pc-al-tab td:nth-child(3)::before,.pc-al-tab td:nth-child(4)::before,.pc-al-tab td:nth-child(5)::before{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+  .pc-al-tab td:nth-child(2)::before{content:'De'} .pc-al-tab td:nth-child(3)::before{content:'Até'} .pc-al-tab td:nth-child(4)::before{content:'h/dia'} .pc-al-tab td:nth-child(5)::before{content:'Total previsto'}
+  .pc-al-exp .scroll-x{max-width:100%}
+  .pc-al-tab td{white-space:normal} .pc-al-tab td.pc-al-acoes{display:flex;flex-wrap:wrap;gap:6px} .pc-al-tab td:nth-child(1){min-width:0}
+  .pc-fr .pc-eq-h .btn{min-height:44px} .pc-fr-acoes>.btn{min-height:44px}
+  .pc-det>summary{padding:12px 10px;min-height:44px;box-sizing:border-box} .pc-ent>summary{min-height:44px}
 }
 @media (pointer:coarse){
   /* o app.css dá 42px a todo .btn no toque; os botões-ícone DENTRO das linhas de tabela (🧾 📁 🗑 ↺ ✕)
@@ -1672,7 +1742,76 @@
   /* 🔗 custo/h do Odoo (2026-11-06): o ↺ "voltar ao Odoo" é alvo de dedo também no tablet (a regra de 600 px não o alcançava) */
   .ct-cfg .ct-orig-volta{min-width:32px;min-height:32px}
 }
+/* 🗓 Alocação e timesheet do parceiro (16i): no celular a grade vira lista de dias por pessoa */
+@media (max-width:760px){
+  .ptg-scroll{display:none}
+  .ptg-lista{display:block}
+  .ptg-lote{position:static}
+  .ptg-ciclo-t{min-width:0;flex:1}
+  .ptg-ctl{align-items:stretch}.ptg-ctl label{flex:1 1 100%}.ptg-ctl select{flex:1;min-width:0}
+  .ptg-tela :is(.btn,.chip,.seg button){min-height:44px}
+  .ptg-tela :is(input[type=text],input[type=date],select){min-height:44px;font-size:16px;box-sizing:border-box}
+  .ptg-ver{display:flex;flex-wrap:wrap}.ptg-ver button{flex:1 1 auto;text-align:center}
+  .ptg-m-pes{margin-bottom:8px}
+  .ptg-m-dia{border:1px solid var(--linha);border-radius:8px;padding:8px 10px;margin-bottom:8px;background:var(--cartao)}
+  .ptg-m-dia.ptg-hoje{border-color:var(--marca)}
+  .ptg-nofds .ptg-m-dia.ptg-nu:not(.ptg-tem){display:none}
+  .ptg-m-l{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+  .ptg-m-prj{flex:1 1 100%;font-size:12px;color:var(--muted)}
+  .ptg-m-l label{display:flex;align-items:center;gap:4px;font-weight:600}
+  .ptg-m-l input{width:76px;text-align:center}
+  .ptg-m-l input.ptg-sem{background:color-mix(in srgb,var(--amarelo) 18%,var(--cartao))}
+  .ptg-m-tot{position:sticky;bottom:0;padding:8px 10px;background:var(--cartao2);border-top:1px solid var(--linha);font-size:13px}
+  .ptg-lf label{flex:1 1 45%}.ptg-lf input,.ptg-lf select{width:100%}
+}
+/* 🛠️ Pré-apuração do AMS pelo Jira (16j, modal #ppa): as tabelas viram cartão, alvos de 44 px e campos de 16 px; sem rolagem lateral */
+@media (max-width:560px){
+  #ppa{max-width:100%;min-width:0;overflow-x:hidden}
+  #ppa .scroll-x{overflow-x:visible}
+  #ppa table.ppa-tab,#ppa table.ppa-tab tbody,#ppa table.ppa-tab tr,#ppa table.ppa-tab td{display:block;width:100%;min-width:0;box-sizing:border-box}
+  #ppa table.ppa-tab tr{border:1px solid var(--linha);border-radius:8px;padding:8px 10px;margin:0 0 8px;background:var(--cartao)}
+  #ppa table.ppa-tab td{padding:3px 0;border:0;text-align:left;min-width:0}
+  #ppa table.ppa-tab td.num{text-align:left}
+  #ppa table.ppa-tab td[data-l]::before{content:attr(data-l);display:block;font-size:11px;letter-spacing:.3px;text-transform:uppercase;color:var(--muted)}
+  #ppa table.ppa-tab .ppa-tit{min-width:0;overflow-wrap:anywhere}
+  #ppa table.ppa-tab .ppa-ac{text-align:left;white-space:normal;display:flex;flex-wrap:wrap;gap:8px;padding-top:6px}
+  #ppa :is(.btn,.rt-step){min-height:44px;min-width:44px;box-sizing:border-box}
+  #ppa :is(input[type=text],select){min-height:44px;font-size:16px;box-sizing:border-box;max-width:100%}
+  #ppa a.ppa-k{display:inline-flex;align-items:center;min-height:44px}
+  #ppa details>summary{min-height:44px;display:flex;align-items:center;box-sizing:border-box}
+  #ppa .ppa-sel{align-items:stretch}
+  #ppa .ppa-acoes .btn{flex:1 1 100%}
+  #ppa .ppa-regra-l input{flex:1 1 100%}
+}
+/* 🧹 Horas órfãs da grade (16k, modal #pto): a tabela vira cartão por grupo, alvos de 44 px, campos de 16 px, sem rolagem lateral */
+@media (max-width:560px){
+  #pto{max-width:100%;min-width:0;overflow-x:hidden}
+  #pto .scroll-x{overflow-x:visible}
+  #pto table.pto-tab,#pto table.pto-tab tbody,#pto table.pto-tab tr,#pto table.pto-tab td{display:block;width:100%;min-width:0;box-sizing:border-box}
+  #pto table.pto-tab thead{display:none}
+  #pto table.pto-tab tr.pto-l{border:1px solid var(--linha);border-radius:8px;padding:8px 10px;margin:0 0 8px;background:var(--cartao)}
+  #pto table.pto-tab tr.pto-form{margin:-4px 0 10px}
+  #pto table.pto-tab td{padding:3px 0;border:0;text-align:left;min-width:0}
+  #pto table.pto-tab td.num{text-align:left}
+  #pto table.pto-tab td[data-l]::before{content:attr(data-l);display:block;font-size:11px;letter-spacing:.3px;text-transform:uppercase;color:var(--muted)}
+  #pto table.pto-tab .pto-ac{display:flex;flex-wrap:wrap;gap:8px;padding-top:6px;text-align:left;white-space:normal}
+  #pto :is(.btn,.rt-step){min-height:44px;min-width:44px;box-sizing:border-box}
+  #pto select{min-height:44px;font-size:16px;box-sizing:border-box;max-width:100%;width:100%}
+  #pto .pto-sel label{flex:1 1 100%}
+  #pto .pto-acoes .btn{flex:1 1 100%}
+  #pto .pto-ciente{min-height:44px}
+  #pto .pto-ciente input{width:24px;height:24px}
+}
 /* ---- fim: negocio ---- */
+
+/* ---- 🗒 Histórico de ações (R296): o modal é compartilhado, então fica fora dos blocos por tela ---- */
+@media (max-width:600px){
+  .la-modal .la-ctl{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .la-modal .la-ctl .la-per{grid-column:1/-1}
+  .la-modal .la-ctl select,.la-modal .la-ctl input,.la-modal .la-ctl .btn{min-height:44px;font-size:16px}
+  .la-modal .la-ctl input{grid-column:1/-1}
+  .la-modal .ts-wrap{max-height:55vh!important}
+}
 
 /* ---- 📱 grupo: config (Admin, Central de configurações, Criar ticket, Onde crio, Reclassificar, Reuniões) ---- */
 /* Cada tela marca a raiz com .vw-<tela> (classe sem estilo no computador): .ad-top, .ams-dgrid,
@@ -1686,7 +1825,7 @@
   /* campos que o app.css não estiliza (input sem type, fora do .pl-grid) nasciam com a borda
      cinza nativa; :where() deixa o tema (cantos do Dexterity, fundo do escuro) mandar */
   :where(.vw-planejar .pl-grid input:not([type]),.vw-admin #ad-obs,.vw-ondecrio .campo>input.arv-in[type=text],
-    .vw-reuvinc #rv-origem,.vw-config #cf-reu-thora){font-family:var(--corpo);font-size:13px;padding:8px 10px;
+    .vw-config #cf-reu-thora){font-family:var(--corpo);font-size:13px;padding:8px 10px;
     border:1px solid var(--linha);border-radius:8px;background:var(--cartao);color:var(--grafite);
     width:100%;box-sizing:border-box}
   .vw-ondecrio .campo>input.arv-in[type=text]{margin-bottom:10px}
@@ -1699,6 +1838,11 @@
   .vw-meustickets .mt-opcao input[type=text]{flex:1 1 100%;min-width:0}
   .vw-meustickets .mt-opcao.mt-outro input.mt-chave{flex:1 1 100%}
   .vw-meustickets .mt-acoes .btn{flex:1 1 auto}
+  .vw-meustickets .mtv-barra{flex-direction:column;align-items:stretch}
+  .vw-meustickets .mtv-pergunta{flex:1 1 auto}
+  .vw-meustickets .mtv-acoes{margin-left:0}
+  .vw-meustickets .mtv-acoes .btn,.vw-meustickets .mtv-liga .btn{flex:1 1 0;min-height:44px}
+  .vw-meustickets .mtv-liga .btn{width:100%}
   /* "Atualizar lista" não precisa do rótulo vazio que o alinha no computador */
   :is(.vw-reclass,.vw-reuvinc) .ap-filtros{gap:8px}
   :is(.vw-reclass,.vw-reuvinc) .ap-filtros .campo:last-child>label{display:none}
@@ -1861,15 +2005,22 @@
   .vw-reuvinc .rc-tab td:first-child{order:1;flex:1 1 auto}
   .vw-reuvinc .rc-tab td.num{order:2;margin-left:auto}
   .vw-reuvinc .rc-tab td.rc-resumo{order:3}
-  .vw-reuvinc .rc-tab td:nth-child(3){order:4}
-  .vw-reuvinc .rc-tab td.num .btn{padding:6px 12px}
-  .vw-reuvinc #rv-origem{width:100%!important}
+  .vw-reuvinc .rc-tab td.rv-meta{order:4}
+  .vw-reuvinc .rc-tab td.num .btn{padding:6px 12px;min-height:40px}
+  .vw-reuvinc .rv-esc .chip{min-height:40px;padding:8px 14px}
+  .vw-reuvinc :is(#rv-projf,#rv-tipof){width:100%}
   .vw-reuvinc .rv-transf{padding:10px;gap:8px}
   .vw-reuvinc #rv-transf-key{flex:1 1 120px;width:auto!important;min-width:0}
   /* assistente (modal): o "registrar como meu apontamento" encostava na direita */
   #modal .rv-form .campo[style*="align-items"]{align-items:flex-start!important}
   #modal .rv-form .campo[style*="align-items"]>label{display:block!important;line-height:1.5}
   #modal .rv-form .campo[style*="align-items"]>label input{vertical-align:-3px;margin:0 6px 0 0}
+  /* ⏰ Lembretes (31c): hora e botão de exemplo ocupam a linha toda, campos de 16 px (o iOS não dá zoom) */
+  #conteudo .vw-config :is(.lmb-card,.lmb-time) select{width:100%;font-size:16px;min-height:44px}
+  .vw-config .lmb-linha{flex-direction:column;align-items:stretch}
+  .vw-config .lmb-hora{width:100%}
+  .vw-config .lmb-linha .btn{width:100%}
+  .vw-config .lmb-time .mt-form .campo{max-width:none!important;width:100%}
 }
 @media (pointer:coarse){
   /* campos e botões das telas deste grupo com altura de dedo; caixas de marcar maiores */
@@ -2049,6 +2200,39 @@
 }
 /* ---- fim: gp ---- */
 
+/* ---- 📱 grupo: cockpit (🧭 Meus projetos) ---- */
+@media (max-width:880px){
+  .ckp-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+}
+@media (max-width:760px){
+  /* a linha da tabela vira um cartão: o nome em cima, cada medida numa linha com o rótulo à esquerda */
+  .scroll-x table.ckp-tab{min-width:0;width:100%}   /* o app.css força 560px nas tabelas do .scroll-x: aqui é cartão */
+  .ckp-tab,.ckp-tab tbody{display:block}
+  .ckp-tab thead{display:none}
+  .ckp-l{display:block;padding:10px 10px 6px;border-bottom:1px solid var(--linha);border-radius:6px}
+  .ckp-tab td{display:flex;align-items:center;gap:8px;padding:3px 0;border-bottom:0}
+  .ckp-tab td>:first-child{margin-left:auto}
+  .ckp-tab td::before{content:attr(data-rot);flex:0 0 38%;color:var(--muted);font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.3px}
+  .ckp-tab td>*{min-width:0;max-width:62%;text-align:right}
+  .ckp-tab td.ckp-c-p{display:block;padding-bottom:4px}
+  .ckp-tab td.ckp-c-p::before{content:none}
+  .ckp-tab td.ckp-c-p>*{max-width:100%;text-align:left;margin-left:0}
+  .ckp-tab td .ckp-res{max-width:100%;text-align:right}
+  .ckp-num,.ckp-por,.ckp-c-p .lnk-ficha{min-height:44px}
+  .ckp-por{max-width:100%}
+  .ckp-sug{text-align:right}
+}
+@media (max-width:600px){
+  .ckp-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .ckp-filtros .campo{width:100%}
+  .ckp-filtros select,.ckp-filtros .btn,.ckp-filtros .chip{min-height:44px}
+}
+@media (pointer:coarse){
+  .ckp-num,.ckp-por,.ckp-filtros .btn,.ckp-filtros .chip,.ckp-filtros select,.ckp-fontes .btn{min-height:44px}
+  .ckp-num{min-width:44px;justify-content:flex-end}
+}
+/* ---- fim: cockpit ---- */
+
 /* ---- 📱 grupo: statusrep (📋 Status report) ---- */
 @media (max-width:880px){
   .sr-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -2114,6 +2298,32 @@
   [data-sr-tipos],.srx-tipo,.srx-modo label,.srx-add .btn,#srx-salva{min-height:44px}
   .srx-lista{grid-template-columns:1fr}
   .srx-add input{font-size:16px;min-height:44px}
+}
+@media (max-width:760px){
+  /* ⏱ Horas da semana: cada pessoa vira um cartão, os dias quebram em linha */
+  .sr-h-kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+  .sr-h-tab,.sr-h-tab tbody,.sr-h-tab tfoot{display:block}
+  .scroll-x>.sr-h-tab{min-width:0;width:100%}
+  .sr-h-tab thead{display:none}
+  .sr-h-tab tr{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--linha);min-height:44px}
+  .sr-h-tab th,.sr-h-tab td{display:inline-flex;align-items:center;gap:6px;border-bottom:0;padding:1px 0;text-align:left}
+  .sr-h-tab tbody th{flex:0 0 100%}
+  .sr-h-tab td::before{content:attr(data-rot);font-size:11px;color:var(--muted)}
+  .sr-h-nav .gp-mini,.sr-horas>summary{min-height:44px;min-width:44px}
+  .sr-h-modal .gp-mini,.sr-h-modal .btn{min-height:44px}
+}
+@media (max-width:760px){
+  /* 📈 Tendência: abas e chips com 44 px; a grade pessoa × semana vira cartão por pessoa com as semanas roláveis */
+  .sr-h-modos button,.sr-t-barra .chip,.sr-t-barra .gp-mini,.sr-t-barra .btn{min-height:44px}
+  .sr-t-graf{grid-template-columns:minmax(0,1fr)}
+  .sr-t-tab,.sr-t-tab tbody,.sr-t-tab tfoot{display:block}
+  .sr-t-tab thead{display:none}
+  .scroll-x>.sr-t-tab{min-width:0;width:100%}
+  .sr-t-tab tr{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;padding:8px 0;border-bottom:1px solid var(--linha);min-height:44px}
+  .sr-t-tab th,.sr-t-tab td{display:inline-flex;align-items:center;justify-content:center;gap:4px;border-bottom:0;padding:1px 0;min-width:44px;flex:0 0 auto}
+  .sr-t-tab tbody th{flex:0 0 100%;justify-content:flex-start}
+  .sr-t-tab td::before{content:attr(data-rot);font-size:11px;color:var(--muted)}
+  .sr-t-tab td{flex-direction:column;min-height:44px}
 }
 /* ---- fim: statusrep ---- */
 
@@ -2213,3 +2423,56 @@
   .dsh-q-row,.ct-rapida .btn{min-height:44px}
   .dsh-glossario summary{min-height:44px;display:flex;align-items:center}
 }
+
+/* ---- 📱 grupo: bloqueios (🚧 Pendências e bloqueios) ---- */
+@media (max-width:760px){
+  .bq-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bq-fl .campo{flex:1 1 100%;min-width:0}
+  .bq-fl select,.bq-fl input[type=text]{min-height:44px;font-size:16px}
+  .bq-item{padding:10px}
+  .bq-l1,.bq-l2{flex-direction:column;align-items:flex-start}
+  .bq-acoes .btn{min-height:44px;flex:1 1 auto;justify-content:center}
+  .bq-escopo .chip{min-height:44px;flex:1 1 auto;justify-content:center}
+  .bq-niveis{grid-template-columns:1fr}
+  .bq-nv{min-height:44px}
+  #bq-texto,#bq-cliente,#bq-prazo,#bq-pessoa-add{font-size:16px;min-height:44px}
+  .bq-selo{min-height:32px;padding:0 10px}
+  .bq-row-ib .btn{min-height:44px}
+  .bq-res-row .btn{min-height:44px}
+  .bq-item a.k{display:inline-flex;align-items:center;min-height:44px}
+  .bq-prazo{font-size:12px}
+  .bq-barra .btn{min-height:44px}
+  #modal-body:has(#bq-root) .btn,#modal-body:has(#bq-root) .chip,#modal-body:has(#bq-root) select{min-height:44px}
+}
+@media (pointer:coarse){
+  .bq-selo,.bq-x{min-width:32px;min-height:32px}
+  .bq-acoes .btn,.bq-row-ib .btn,.bq-res-row .btn,.bq-resolv>summary{min-height:44px}
+  .bq-quemtipo label,.bq-venc-l{min-height:44px}
+}
+/* ---- fim: bloqueios ---- */
+
+/* ---- 📱 grupo: ajuda (❓ painel de Ajuda — 25c; o corte de 760 px é o MESMO do ajdMobile() do JS) ---- */
+@media (max-width:760px){
+  /* o painel vira tela cheia (sem lateral) e respeita o entalhe e a barra de início do iPhone */
+  .ajd{top:0;right:0;bottom:0;left:0;width:100%;max-width:100%;height:100vh;height:100dvh;border-left:0;box-shadow:none}
+  .ajd-cab{padding:calc(10px + env(safe-area-inset-top,0px)) calc(12px + env(safe-area-inset-right,0px)) 6px calc(12px + env(safe-area-inset-left,0px))}
+  .ajd-x{min-width:44px;min-height:44px;font-size:16px}
+  .ajd-busca{padding:0 calc(12px + env(safe-area-inset-right,0px)) 8px calc(12px + env(safe-area-inset-left,0px))}
+  .ajd-q{min-height:44px;font-size:16px}
+  .ajd-abas{padding:0 calc(6px + env(safe-area-inset-right,0px)) 0 calc(6px + env(safe-area-inset-left,0px))}
+  .ajd-aba{flex:1 1 0;min-height:44px;padding:8px 6px}
+  .ajd-corpo{padding:12px calc(12px + env(safe-area-inset-right,0px)) 16px calc(12px + env(safe-area-inset-left,0px));-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+  /* rodapé compacto: nunca passa de ~30% da altura (rola dentro dele), botões lado a lado */
+  .ajd-rodape{max-height:30vh;max-height:30dvh;overflow:auto;padding:6px calc(12px + env(safe-area-inset-right,0px)) calc(8px + env(safe-area-inset-bottom,0px)) calc(12px + env(safe-area-inset-left,0px))}
+  .ajd-rod-l{gap:6px;margin:2px 0}
+  .ajd-rodape .btn,.ajd-corpo .btn{min-height:44px}
+  .ajd-rodape summary{min-height:44px;padding:11px 0;box-sizing:border-box}
+  .ajd-proc,.ajd-res-i{min-height:44px}
+  .ajd-sec-lk{min-height:44px;padding:6px 12px;display:inline-flex;align-items:center}
+  .ajd-plink{min-height:44px;display:inline-flex;align-items:center}
+  .ajd-det>summary,.ajd-secd>summary{min-height:44px;box-sizing:border-box;padding-top:11px;padding-bottom:11px}
+  .ajd-diag>summary{min-height:44px;padding:11px 0;box-sizing:border-box}
+  .ajd-indice{gap:6px}
+  .ajd-tab{font-size:12px}
+}
+/* ---- fim: ajuda ---- */

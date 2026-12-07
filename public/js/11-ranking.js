@@ -7,6 +7,29 @@ const RK_PAL={ verde:'#008300', azul:'#009994', laranja:'#eb6834', roxo:'#4a3aa7
 function rkSemanaDe(dia){ const dt=new Date(dia+'T12:00:00Z'); const w=(dt.getUTCDay()+6)%7;
   dt.setUTCDate(dt.getUTCDate()-w); return dt.toISOString().slice(0,10); }
 
+// ---- 🛠 Ações no painel por período (R296): contagem do servidor, sem baixar os eventos ----
+// Uma leitura por de|ate|accountId (TTL 5 min, uma em voo, falha não insiste por 60 s); redesenha só se o número mudou e a tela ainda é a do ranking.
+const RK_ACOES_TTL_MS=5*60000, RK_ACOES_FALHA_MS=60000;
+let _rkAc={ k:'', dados:null, em:0, falhouEm:0, emVoo:false };
+function rkAcoesChave(de,ate){ return `${de}|${ate}|${(idApontar()||{}).accountId||''}`; }
+function rkAcoesDe(de,ate){ return (_rkAc.dados&&_rkAc.k===rkAcoesChave(de,ate))?_rkAc.dados:null; }
+function rkAcoesPer(){ const m=(estado.tempo&&estado.tempo.meta)||{}; return [m.startDate||'', m.endDate||'']; }
+function rkAcoesZera(){ _rkAc.em=0; _rkAc.falhouEm=0; }
+function rkAcoesGarante(de,ate){
+  if(!de||!ate||!idApontar()||_rkAc.emVoo) return;
+  const k=rkAcoesChave(de,ate); const agora=Date.now();
+  if(_rkAc.k===k&&_rkAc.dados&&agora-_rkAc.em<RK_ACOES_TTL_MS) return;
+  if(_rkAc.k===k&&_rkAc.falhouEm&&agora-_rkAc.falhouEm<RK_ACOES_FALHA_MS) return;
+  _rkAc.emVoo=true;
+  const falha=()=>{ const mesma=_rkAc.k===k; _rkAc={ k, dados:mesma?_rkAc.dados:null, em:mesma?_rkAc.em:0, falhouEm:Date.now(), emVoo:false }; };
+  fetch(`/api/config?acoes=1&conta=1&de=${de}&ate=${ate}`,{ headers:mpHeaders() }).then(r=>r.json().catch(()=>null).then(j=>({r,j}))).then(({r,j})=>{
+    if(!r.ok||!j||j.ok!==true||!j.porPessoa){ falha(); return; }
+    const antes=(_rkAc.k===k&&_rkAc.dados)?JSON.stringify(_rkAc.dados.porPessoa):null;
+    _rkAc={ k, dados:{ porPessoa:j.porPessoa, total:j.total, truncado:j.truncado===true }, em:Date.now(), falhouEm:0, emVoo:false };
+    if(antes!==JSON.stringify(j.porPessoa) && estado.vista==='ranking' && ((estado.ranking&&estado.ranking.aba)||'apontamento')==='uso') renderRankingUso();
+  }).catch(()=>{ falha(); });
+}
+
 // Agrega TODOS os indicadores de engajamento por pessoa no período/filtros da tela:
 // horas (+ por semana), tickets com horas, tickets tocados, alterações, transições,
 // comentários, criados, concluídos (resolução no changelog), ações no painel
@@ -33,14 +56,18 @@ function calcEngajamento(){
     else if(e.e==='criado') r.criado++;
     else if(e.e==='concluido') r.concl++;
   });
-  // Ações feitas NA FERRAMENTA (auditoria compartilhada, últimas 300) dentro do período.
+  // Ações feitas NA FERRAMENTA dentro do período (R296): contagem por pessoa vinda do servidor (linhas por pessoa e dia, guardadas por 180 dias)
+  // + o formato antigo (cfg.auditoria, casado por nome/e-mail) + as minhas que ainda estão na fila de envio.
   const metaP=(estado.tempo&&estado.tempo.meta)||{}; const de=metaP.startDate||'', ate=metaP.endDate||'';
+  const noPeriodo=(q)=>!(!q || (de&&q<de) || (ate&&q>ate));
+  const cont=rkAcoesDe(de,ate);
+  if(cont) Object.values(P).forEach(r=>{ const c=cont.porPessoa&&cont.porPessoa[r.a]; if(c&&Number(c.n)) r.acoes+=Number(c.n); });
   const porChave={};
   Object.values(P).forEach(r=>{ porChave[r.nome.toLowerCase()]=r;
     const em=(nomes[r.a]&&nomes[r.a].email)||''; if(em) porChave[em.toLowerCase()]=r; });
-  (cfg.auditoria||[]).forEach(ev=>{ const q=String(ev.q||'').slice(0,10);
-    if(!q || (de&&q<de) || (ate&&q>ate)) return;
+  (cfg.auditoria||[]).forEach(ev=>{ if(!noPeriodo(String(ev.q||'').slice(0,10))) return;
     const r=porChave[String(ev.u||'').toLowerCase()]; if(r) r.acoes++; });
+  try{ const eu=(idApontar()||{}).accountId; if(eu&&P[eu]) acoesPendentes().forEach(ev=>{ if(noPeriodo(String(ev.q||'').slice(0,10))) P[eu].acoes++; }); }catch(e){}
   // % da meta (planejado × realizado) — mesma conta da aba Apontamento.
   const pctDe={}; try{ calcRanking().linhas.forEach(l=>{ pctDe[l.a]=l.pctv; }); }catch(e){}
   const semanas=Object.keys(semTot).sort();
@@ -82,7 +109,7 @@ function rkLeaderboard(rows){
           <span data-tip="Alterações + transições feitas nos tickets">✏️ ${r.alter+r.trans} atualizações</span>
           <span data-tip="Comentários (colaboração)">💬 ${r.coment}</span>
           <span data-tip="Tickets criados / concluídos por esta pessoa">🧾 ${r.criado} criados · ${r.concl} concl.</span>
-          <span data-tip="Ações feitas por esta pessoa dentro do painel (auditoria)">🛠 ${r.acoes} no painel</span>
+          <span data-tip="Ações feitas por esta pessoa dentro do painel, no período">🛠 ${r.acoes} no painel</span>
         </div>
       </div>
     </div>`).join('')+`</div>`;
@@ -144,6 +171,7 @@ function rkAtualizacoes(rows){
 function renderRankingUso(){
   const cont=document.getElementById('conteudo');
   const eng=calcEngajamento();
+  { const mP=(estado.tempo&&estado.tempo.meta)||{}; rkAcoesGarante(mP.startDate, mP.endDate); }   // R296: a contagem por período vem do servidor; chega e redesenha só se mudou
   const rows=eng.rows;
   if(!rows.length){
     cont.replaceChildren(el(`<div class="vtm vtm-rk">${rkAbas('uso')}<div class="estado">Sem dados para os filtros atuais.</div></div>`));
@@ -152,13 +180,14 @@ function renderRankingUso(){
   const nomes=pessoasUnidas();
   const nomeDe=(a)=>((nomes[a]||{}).nome)||a;
   const tot=(fn)=>rows.reduce((s,r)=>s+fn(r),0);
+  const acTr=!!(rkAcoesDe(...rkAcoesPer())||{}).truncado;   // a contagem de ações do servidor pode vir cortada (R296)
   const kpis=`<div class="kpis ts-kpis">
     <div class="kpi t"><div class="v">${fmtH(tot(r=>r.seg))}</div><div class="l">Horas apontadas</div></div>
     <div class="kpi t"><div class="v">${tot(r=>r.tkHoras)}</div><div class="l">Tickets com horas</div></div>
     <div class="kpi t"><div class="v">${tot(r=>r.alter+r.trans)}</div><div class="l">Atualizações em tickets</div></div>
     <div class="kpi t"><div class="v">${tot(r=>r.criado)}</div><div class="l">Tickets criados</div></div>
     <div class="kpi ${tot(r=>r.concl)>=tot(r=>r.criado)?'t':'w'}"><div class="v">${tot(r=>r.concl)}</div><div class="l">Tickets concluídos</div></div>
-    <div class="kpi t"><div class="v">${tot(r=>r.acoes)}</div><div class="l">Ações no painel</div></div>
+    <div class="kpi t"><div class="v">${tot(r=>r.acoes)}</div><div class="l"${acTr?' data-tip="O servidor contou só parte do histórico deste período"':''}>Ações no painel${acTr?' ⚠ contagem parcial':''}</div></div>
   </div>`;
   const serSem=[
     { nome:'Horas apontadas', cor:RK_PAL.azul, vals:eng.semanas.map(s=>({x:s, v:+((eng.semTot[s]||0)/3600).toFixed(1)})) },
@@ -181,7 +210,7 @@ function renderRankingUso(){
     <div class="card"><h2>Tickets com horas apontadas <span>nº de tickets distintos em que a pessoa apontou</span></h2>
       ${Object.keys(objTkHoras).length?barlist(objTkHoras, v=>String(v), cores.cerceta, 12, nomeDe, nomeDe,
         { tip2Fn:(a,v)=>`${v} ticket(s) com horas · ${tocadosDe[a]||0} tocado(s) no Jira` }):'<div class="estado">Sem horas no período.</div>'}</div>
-    <div class="card"><h2>Uso da ferramenta <span>ações feitas dentro do painel (auditoria compartilhada, últimas 300)</span></h2>
+    <div class="card"><h2>Uso da ferramenta <span>ações feitas dentro do painel no período (histórico guardado por 180 dias)</span></h2>
       ${Object.keys(objAcoes).length?barlist(objAcoes, v=>String(v), cores.roxo, 12, nomeDe, nomeDe):'<div class="estado">Nenhuma ação registrada no período.</div>'}</div>
   </div>`));
 }
@@ -202,15 +231,18 @@ function rkFaixaChips(atual){
 function rkGaranteFaixa(fx){
   const rk=estado.ranking;
   rk.tempoPer=rk.tempoPer||{};
-  if(rk.tempoPer[fx]) return true;
+  // ⏱ (revisão do PR #245) a faixa lida ANTES de um lançamento de horas não serve — e a releitura vai sem o cache de
+  // 20 min do servidor enquanto o lançamento é recente (`tkNocacheHoras`), senão a semana/mês/ano do Ranking seguia
+  // sem as horas que o Timesheet já mostrava. `_em` = quando a leitura foi PEDIDA (a nova é sempre posterior: sem laço).
+  if(rk.tempoPer[fx] && !horasDepoisDe(rk.tempoPer[fx]._em)) return true;
   if(rk.carregandoPer!==fx){
-    rk.carregandoPer=fx;
-    fetch(`/api/tempo?janela=${RK_FAIXAS[fx].jan}`).then(r=>r.json()).then(j=>{
+    rk.carregandoPer=fx; const em=Date.now();
+    fetch(`/api/tempo?janela=${RK_FAIXAS[fx].jan}${tkNocacheHoras()?'&nocache=1':''}`).then(r=>r.json()).then(j=>{
       rk.carregandoPer='';
-      rk.tempoPer[fx]=j&&j.worklogs?j:{erro:(j&&j.erro)||'Resposta inesperada.'};
+      rk.tempoPer[fx]=j&&j.worklogs?j:{erro:(j&&j.erro)||'Resposta inesperada.'}; rk.tempoPer[fx]._em=em;
       if(estado.vista==='ranking') renderRanking();
     }).catch(e=>{ rk.carregandoPer='';
-      rk.tempoPer[fx]={erro:String(e.message||e)};
+      rk.tempoPer[fx]={erro:String(e.message||e), _em:em};
       if(estado.vista==='ranking') renderRanking(); });
   }
   return false;

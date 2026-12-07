@@ -1,5 +1,5 @@
 // =====================================================================================================================
-// 13c — 🕑 "Continuar de onde parei" no topo do ⏱ Apontar + chips "até a meta" / "desde as HH:MM" (R003, 2026-11-18,
+// 13d — 🕑 "Continuar de onde parei" no topo do ⏱ Apontar + chips "até a meta" / "desde as HH:MM" (R003, 2026-11-18,
 // pedido registrado no roadmap em 2026-10-20: o caso mais comum — o mesmo ticket de ontem ou da manhã — exigia rolar até o
 // fim da tela e expandir os 🕑 recentes; e fechar o dia certinho exigia conta de cabeça, embora a meta e o total do dia já
 // estivessem calculados).

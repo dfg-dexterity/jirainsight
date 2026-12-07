@@ -9,7 +9,9 @@ const PSH_DISP_KEY='jirainsight_push_dispensado_v1';
 const PSH_TIPOS=[['convites','🤝 Convites para apontar','alguém te convida a apontar horas num ticket'],
   ['reunioes','⏰ Reunião sem ticket','você organizou uma reunião e ninguém criou o ticket até o fim do dia'],
   ['sexta','🧭 Pendências de sexta','o resumo das pendências dos seus projetos (só para gerentes e gestores)'],
-  ['plano','📋 Plano da semana','seu plano foi aprovado ou devolvido']];
+  ['plano','📋 Plano da semana','seu plano foi aprovado ou devolvido'],
+  ['bloqueios','⛔ Bloqueios','um bloqueio depende de você, foi destravado ou passou do prazo'],
+  ['lembretes','⏰ Lembretes','planejar o dia e o resumo da sua semana']];
 const psh={ cfg:null, carregou:false, carregando:false, erro:'', sub:false, e:'', ocupado:'', msg:'', msgTipo:'', idk:'', badge:null };
 
 function pshSuporte(){
@@ -28,7 +30,14 @@ function pshEstado(){
   if(perm==='granted' && psh.cfg.inscrito===true) return 'ativo';
   return 'pedir';
 }
-function pshHeaders(){ const id=idApontar()||{}; return { 'Content-Type':'application/json', 'x-jira-email':id.email||'', 'x-jira-token':id.token||'' }; }
+// 🔑 Headers de uma identidade: e-mail, token (se houver) e a sessão da Microsoft ainda válida (Bearer). Sem token NÃO manda x-jira-token vazio.
+function pshHeadersDe(id){
+  id=id||{}; const h={ 'Content-Type':'application/json', 'x-jira-email':id.email||'' };
+  if(id.token) h['x-jira-token']=id.token;
+  if(id.sessao&&Number(id.sessaoExp)>Date.now()) h['Authorization']='Bearer '+id.sessao;
+  return h;
+}
+function pshHeaders(){ return pshHeadersDe(idApontar()); }
 async function pshSha16(s){
   const b=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(s)));
   return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,16);
@@ -146,9 +155,9 @@ async function pshSolta(idAntiga){
     // conseguir cancelar morre sozinho: o push seguinte volta 404/410 e a inscrição é podada.
     const endpoint=sub.endpoint;
     try{ await sub.unsubscribe(); }catch(_){}
-    if(idAntiga&&idAntiga.email&&idAntiga.token){
+    if(idAntiga&&idAntiga.email&&(idAntiga.token||(idAntiga.sessao&&Number(idAntiga.sessaoExp)>Date.now()))){   // 🔑 a pessoa anterior pode ter entrado só pela Microsoft
       try{ const sinal=(typeof AbortSignal!=='undefined'&&AbortSignal.timeout)?AbortSignal.timeout(5000):undefined;
-        await fetch('/api/config?push=1',{ method:'POST', signal:sinal, headers:{ 'Content-Type':'application/json', 'x-jira-email':idAntiga.email, 'x-jira-token':idAntiga.token },
+        await fetch('/api/config?push=1',{ method:'POST', signal:sinal, headers:pshHeadersDe(idAntiga),
         body:JSON.stringify({ acao:'cancelar', endpoint }) }); }catch(_){}
     }
     try{ if(window.caches) caches.open('ji-push').then(c=>c.delete('/__push/pendente')).catch(()=>{}); }catch(_){}

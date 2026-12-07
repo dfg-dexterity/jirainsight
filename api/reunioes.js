@@ -14,8 +14,10 @@ import {
   cacheGet, cacheSetTTL, cacheClear, jiraBase, jiraSearchAll, json, configCompartilhada,
 } from './_lib/util.js';
 import { transferir } from './_lib/transferir.js';
+import { identidade, sessaoDoPedido, credJira, idParaEscrever, respostaTokenInvalido } from './_lib/sessao.js';
+import { comMarca, marcaToca, medeResposta, cacheLe, cacheGrava } from './_lib/marcas.js';   // 🏷 marcas de mudança entre instâncias
 import {
-  graphToken, uidOk, travasLer, travaReservar, travaConfirmar, travaLiberar, travaDisponivel,
+  graphToken, uidOk, travasLer, travaReservar, travaConfirmar, travaLiberar, travaHoras, travaDisponivel,
   alertasLer, alertasDispensar, achaTicketsReuniao, tituloBusca,
 } from './_lib/agenda.js';
 // Reexportada para o 🌐 portal (api/_lib/portal.js), que a importava daqui antes de ela ir para api/_lib/agenda.js.
@@ -32,9 +34,6 @@ function authSvc() {
   const e = process.env.JIRA_EMAIL, t = process.env.JIRA_API_TOKEN;
   if (!e || !t) throw new Error('JIRA_EMAIL / JIRA_API_TOKEN não configurados');
   return 'Basic ' + Buffer.from(`${e}:${t}`).toString('base64');
-}
-function authUser(email, token) {
-  return 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64');
 }
 function lerBody(req) {
   return new Promise((resolve) => {
@@ -81,37 +80,61 @@ function agendaDiaSP(offsetDias) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(d);
 }
 // graphToken mora em api/_lib/agenda.js desde 2026-10-27 (o agendador do alerta de fim do dia também lê a agenda).
-// Confere que o par e-mail+token pertence mesmo à pessoa (via /myself do Jira).
-// O token nunca entra em cache — só um hash dele compõe a chave de validação.
-// Devolve também QUEM é (accountId + nome do /myself): a 🔒 trava do ticket de reunião grava quem reservou/criou.
-async function agendaDonoValido(email, token) {
-  const { createHash } = await import('node:crypto');
-  const ck = `agenda:dono:${email}:${createHash('sha256').update(token).digest('hex').slice(0, 24)}`;
-  const c = cacheGet(ck);
-  if (c) return { ok: true, acc: c.acc || '', nome: c.nome || '' };
-  const r = await fetch(`${jiraBase()}/rest/api/3/myself`, {
-    headers: { Authorization: authUser(email, token), Accept: 'application/json' },
-  });
-  if (!r.ok) return { ok: false, status: 401, erro: 'Identificação inválida — confira o e-mail e o token de API do Jira (aba Apontar → identifique-se).' };
-  const me = await r.json().catch(() => ({}));
-  const emailJira = String(me.emailAddress || '').trim().toLowerCase();
+// Confere que a identidade do pedido é MESMO a dona da agenda: o par e-mail+token (via /myself do Jira, em cache de 10 min) OU a sessão do
+// Hub (login com a Microsoft — o e-mail é o da sessão). O token nunca entra em cache — só um hash dele compõe a chave (em `identidade`).
+// Devolve também QUEM é (accountId + nome): a 🔒 trava do ticket de reunião grava quem reservou/criou.
+const RE_EMAIL_AG = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+function emailDoPedido(req, b) {
+  const e = String((b && b.email) || '').trim().toLowerCase();
+  if (e) return e;
+  const ses = sessaoDoPedido(req);
+  return ses ? String(ses.email || '').toLowerCase() : '';
+}
+const temIdentidade = (req, b) => !!(credJira(req, b) || sessaoDoPedido(req));
+async function agendaDono(req, b, email) {
+  const id = await identidade(req, { ...(b || {}), email }, {});
+  if (!id.ok) return { ok: false, status: id.status || 401, erro: id.semCredencial ? 'Identifique-se (e-mail + token de API do Jira).' : 'Identificação inválida — confira o e-mail e o token de API do Jira (aba Apontar → identifique-se) ou entre com a Microsoft.' };
+  const emailJira = String(id.emailJira || '').trim().toLowerCase();
   if (!emailJira || emailJira !== email) {
     return { ok: false, status: 403, erro: 'O e-mail pedido não corresponde ao dono do token — a agenda é pessoal.' };
   }
-  const quem = { acc: String(me.accountId || ''), nome: String(me.displayName || email) };
-  cacheSetTTL(ck, quem, 10);
-  return { ok: true, ...quem };
+  return { ok: true, acc: String(id.accountId || ''), nome: String(id.nome || email) };
+}
+// Quem participa da reunião, para casar com os usuários do Jira e convidar a apontar (2026-11-24, a pedido do usuário:
+// "os convites que estou mandando não estão entrando nas minhas horas apontadas"). Três defeitos da lista antiga
+// (`attendees.slice(0, 20)`), vistos nos dados reais do dia 23/11:
+//   1. o Graph NÃO lista o ORGANIZADOR entre os `attendees` — quem organizava a reunião ficava fora da lista: nem as
+//      próprias horas (na agenda dele), nem o convite (na agenda dos colegas);
+//   2. com mais de 20 convidados (reunião de cliente com 72 pessoas) o corte pegava os 20 primeiros da ordem do
+//      Outlook — o time podia ficar inteiro de fora;
+//   3. o mesmo endereço duas vezes ocupava duas vagas.
+// Agora: organizador primeiro, depois os convidados do MESMO DOMÍNIO da caixa lida (o time, até 40), depois os demais
+// até completar 20 (servem só para a contagem de externos na tela). Sem e-mail não entra.
+const AGENDA_PESSOAS_TIME = 40;
+const AGENDA_PESSOAS_MIN = 20;
+export function agendaPessoas(e, email) {
+  const dom = String(email || '').toLowerCase().split('@')[1] || '';
+  const vistos = new Set(); const time = []; const fora = [];
+  const add = (ea) => {
+    const end = String((ea && ea.address) || '').trim().toLowerCase();
+    if (!end || vistos.has(end)) return;
+    vistos.add(end);
+    ((dom && end.endsWith(`@${dom}`)) ? time : fora).push({ nome: String((ea && ea.name) || ''), email: end });
+  };
+  add(e && e.organizer && e.organizer.emailAddress);
+  ((e && e.attendees) || []).filter((a) => a && a.type !== 'resource').forEach((a) => add(a.emailAddress));
+  const doTime = time.slice(0, AGENDA_PESSOAS_TIME);
+  return [...doTime, ...fora.slice(0, Math.max(0, AGENDA_PESSOAS_MIN - doTime.length))];
 }
 async function agenda(req, res, b) {
-  const email = String((b && b.email) || '').trim().toLowerCase();
-  const token = String((b && b.token) || '').trim();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json(res, 400, { erro: 'E-mail inválido.' });
-  if (!token) return json(res, 401, { erro: 'Identifique-se (e-mail + token de API do Jira) para ver a SUA agenda.' });
+  const email = emailDoPedido(req, b);
+  if (!RE_EMAIL_AG.test(email)) return json(res, 400, { erro: 'E-mail inválido.' });
+  if (!temIdentidade(req, b)) return json(res, 401, { erro: 'Identifique-se (e-mail + token de API do Jira) para ver a SUA agenda.' });
   if (!process.env.MS_TENANT_ID || !process.env.MS_CLIENT_ID || !process.env.MS_CLIENT_SECRET) {
     return json(res, 200, { configurado: false,
       erro: 'Integração com o Outlook não configurada. Defina MS_TENANT_ID, MS_CLIENT_ID e MS_CLIENT_SECRET na Vercel (app do Entra ID com permissão de aplicativo Calendars.Read + consentimento do admin).' });
   }
-  const dono = await agendaDonoValido(email, token);
+  const dono = await agendaDono(req, b, email);
   if (!dono.ok) return json(res, dono.status, { erro: dono.erro });
   const ck = `agenda:${email}`;
   if (!(b && b.nocache)) { const c = cacheGet(ck); if (c) return json(res, 200, c); }
@@ -156,10 +179,7 @@ async function agenda(req, res, b) {
     organizador: { nome: (e.organizer && e.organizer.emailAddress && e.organizer.emailAddress.name) || '', email: orgDe(e) },
     participantes: (e.attendees || []).filter((a) => a.type !== 'resource').length,
     // Quem foi convidado (para casar com os usuários do Jira e convidar a apontar).
-    pessoas: (e.attendees || []).filter((a) => a.type !== 'resource').slice(0, 20).map((a) => ({
-      nome: (a.emailAddress && a.emailAddress.name) || '',
-      email: String((a.emailAddress && a.emailAddress.address) || '').toLowerCase(),
-    })),
+    pessoas: agendaPessoas(e, email),
     privado: e.sensitivity === 'private' || e.sensitivity === 'confidential',
     local: (e.location && e.location.displayName) || '',
     link: (e.onlineMeeting && e.onlineMeeting.joinUrl) || e.webLink || '',
@@ -213,12 +233,12 @@ async function conferirTickets(req, res, b) {
 //   reservar  { uid, titulo, dia, org:{email,nome} }         → {ok,reservado,rotulo} | {ok:false, ja|criando}
 //   confirmar { uid, k, titulo, dia, org }                   → {ok} | {ok:false, ja}   (ticket criado/vinculado)
 //   liberar   { uid[, desvincular] }                         → {ok}  (criação falhou / ✂ desvincular)
+//   horas     { uid, k[, soltar] }                           → {ok,marcado} | {ok:false, feito}  (⏱ as horas já saíram?)
 // Sempre com a identidade verificada no Jira (/myself): a trava grava QUEM reservou — o navegador não escolhe o nome.
 async function agTrava(req, res, b) {
-  const email = String((b && b.email) || '').trim().toLowerCase();
-  const token = String((b && b.token) || '').trim();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !token) return json(res, 401, { erro: 'Identifique-se (e-mail + token de API do Jira).' });
-  const dono = await agendaDonoValido(email, token);
+  const email = emailDoPedido(req, b);
+  if (!RE_EMAIL_AG.test(email) || !temIdentidade(req, b)) return json(res, 401, { erro: 'Identifique-se (e-mail + token de API do Jira).' });
+  const dono = await agendaDono(req, b, email);
   if (!dono.ok) return json(res, dono.status, { erro: dono.erro });
   const quem = { acc: dono.acc, nome: dono.nome };
   const acao = String(b.agtrava || '');
@@ -236,14 +256,18 @@ async function agTrava(req, res, b) {
     return json(res, 200, await travaConfirmar(m, k, quem, { migracao: !!b.migracao, tok: String(b.tok || '') }));
   }
   if (acao === 'liberar') return json(res, 200, await travaLiberar(uid, quem, !!b.desvincular, String(b.tok || '')));
+  if (acao === 'horas') {   // ⏱ marca (ou solta) "as horas desta reunião já saíram" — uma vez por reunião
+    const k = String(b.k || '').trim().toUpperCase();
+    if (!RE_ISSUE.test(k)) return json(res, 400, { erro: 'Chave de ticket inválida.' });
+    return json(res, 200, await travaHoras(uid, k, quem, !!b.soltar, String(b.via || '')));
+  }
   return json(res, 400, { erro: 'Ação de trava desconhecida.' });
 }
 // POST { agalertas:'ler'|'dispensar', email, token[, uid] } — ⏰ os alertas de fim do dia DESTA pessoa (organizador).
 async function agAlertas(req, res, b) {
-  const email = String((b && b.email) || '').trim().toLowerCase();
-  const token = String((b && b.token) || '').trim();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !token) return json(res, 401, { erro: 'Identifique-se (e-mail + token de API do Jira).' });
-  const dono = await agendaDonoValido(email, token);
+  const email = emailDoPedido(req, b);
+  if (!RE_EMAIL_AG.test(email) || !temIdentidade(req, b)) return json(res, 401, { erro: 'Identifique-se (e-mail + token de API do Jira).' });
+  const dono = await agendaDono(req, b, email);
   if (!dono.ok) return json(res, dono.status, { erro: dono.erro });
   if (b.agalertas === 'dispensar') {
     const uid = String(b.uid || '');
@@ -335,12 +359,10 @@ async function keysDeIds(base, ids) {
 
 async function mover(req, res) {
   const b = await lerBody(req);
-  const email = String(b.email || '').trim(), token = String(b.token || '').trim();
-  if (!email || !email.includes('@') || !token) {
-    return json(res, 400, { erro: 'Identifique-se (e-mail + token de API) para mover.' });
-  }
+  const id = await idParaEscrever(req, res, b, 'Identifique-se (e-mail + token de API) para mover.');
+  if (!id) return;
   const base = jiraBase();
-  const headers = { Authorization: authUser(email, token), Accept: 'application/json' };
+  const headers = { Authorization: id.auth, Accept: 'application/json' };
 
   let taskId = String(b.taskId || '').trim();
 
@@ -352,6 +374,7 @@ async function mover(req, res) {
     if (itens.length > 200) return json(res, 400, { erro: 'Máximo de 200 tickets por vez.' });
 
     const rp = await fetch(`${base}/rest/api/3/project/${encodeURIComponent(alvo)}`, { headers });
+    if (rp.status === 401) return respostaTokenInvalido(res, 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.');   // S5
     if (!rp.ok) { const t = await rp.text(); return json(res, 200, { ok: false, erro: `Destino ${alvo}: ${rp.status} ${t.slice(0, 150)}` }); }
     const pdata = await rp.json();
     const nomeParaId = {};
@@ -382,12 +405,14 @@ async function mover(req, res) {
       };
     });
 
-    const r = await fetch(`${base}/rest/api/3/bulk/issues/move`, {
+    // 🏷 mover tickets muda as listas E o projeto das horas deles (o timesheet agrupa por projeto): toca as duas, em paralelo
+    const r = await comMarca(['horas', 'listas'], fetch(`${base}/rest/api/3/bulk/issues/move`, {
       method: 'POST',
       headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ sendBulkNotification: false, targetToSourcesMapping }),
-    });
-    if (r.status === 401 || r.status === 403) {
+    }));
+    if (r.status === 401) return respostaTokenInvalido(res, 'Sem permissão — precisa de "Mover itens" na origem e "Criar" no destino.');   // S5
+    if (r.status === 403) {
       return json(res, 200, { ok: false, erro: 'Sem permissão — precisa de "Mover itens" na origem e "Criar" no destino.' });
     }
     const data = await r.json().catch(() => ({}));
@@ -415,6 +440,7 @@ async function mover(req, res) {
   const ids = (st.processedAccessibleIssues || []).map(String);
   const keys = await keysDeIds(base, ids);
   const movidos = ids.map((id) => ({ id, key: (keys[id] && keys[id].key) || id, resumo: (keys[id] && keys[id].resumo) || '' }));
+  await marcaToca(['horas', 'listas']);   // a mudança acabou de valer (a marca do início pode ter ficado para trás: a fila do Jira demora)
   cacheClear('reunioes:'); cacheClear('atividade:'); cacheClear('venc:');
   return json(res, 200, {
     ok: true, status: 'completo', taskId, movidos,
@@ -446,6 +472,7 @@ const fmtDataBR = (iso) => (iso && /^\d{4}-\d{2}-\d{2}/.test(iso) ? `${iso.slice
 async function carregaReuniao(base, headers, key) {
   const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(key)}?fields=summary,description,created,reporter,status,issuetype`, { headers });
   if (r.status === 404) throw new Error(`Reunião ${key} não encontrada (ou sem permissão).`);
+  if (r.status === 401) throw Object.assign(new Error('Sem permissão — token inválido/expirado ou sem acesso ao projeto.'), { status: 401 });   // S5
   if (!r.ok) { const t = await r.text(); throw new Error(`Jira ${r.status}: ${t.slice(0, 200)}`); }
   const it = await r.json();
   const f = it.fields || {};
@@ -518,10 +545,55 @@ async function abertos(req, res) {
   return json(res, 200, cacheSetTTL(ck, { projeto, tickets, truncado: !!truncado }, 3));
 }
 
+// GET ?vinc=1&escopo=meus|todos[&accountId=][&proj=] — 🔗 Vincular a tickets (2026-11-29, a pedido do usuário: "amplia essa opção
+// para não somente os projetos do projeto tarefas avulsas, mas para todos os chamados"). Antes a aba listava só as REUNIÕES de UM
+// projeto (`?projeto=`, padrão RDF — que segue servindo o 🔀 Reclassificar); agora: os chamados ABERTOS de TODOS os projetos e de
+// QUALQUER tipo. Cada linha diz se é reunião (`reu`): a tela manda a reunião para o assistente de vincular e o resto para o
+// 🔗 Transferir (que leva o histórico e as horas dos colegas como convite). Escopo: "meus" = responsável OU quem criou (o padrão
+// da tela; o accountId vem do navegador, como nas outras leituras — o R291 fecha isso) · "todos" = de todo mundo. Teto de 500 (os
+// atualizados mais recentemente primeiro, `truncado` avisa) — o filtro de projeto vai para a JQL para alcançar o resto. Conta de
+// serviço; cache de 3 min por escopo + pessoa + projeto, conferindo a marca de `listas` (api/_lib/marcas.js).
+const RE_ACC_V = /^[A-Za-z0-9:_-]{6,128}$/;
+const VINC_MAX_PAGINAS = 5;   // × 100 = 500
+async function vincAbertos(req, res) {
+  const q = req.query || {};
+  const escopo = q.escopo === 'todos' ? 'todos' : 'meus';
+  const acc = String(q.accountId || '').trim();
+  const proj = String(q.proj || '').trim().toUpperCase();
+  if (escopo === 'meus' && !RE_ACC_V.test(acc)) return json(res, 400, { erro: 'Identifique-se para ver os seus chamados (ou escolha "Todos").' });
+  if (proj && !RE_PROJ.test(proj)) return json(res, 400, { erro: 'Projeto inválido.' });
+  const ctx = medeResposta(res, { tipo: 'listas' });
+  const ck = `reuvinc:todos:${escopo}:${escopo === 'meus' ? acc : ''}:${proj}`;
+  const cached = await cacheLe(ctx, ck, q.nocache === '1');
+  if (cached) return json(res, 200, cached);
+  const cond = ['statusCategory != Done', `(labels IS EMPTY OR labels != "${LABEL_ADM}")`];
+  if (proj) cond.unshift(`project = ${proj}`);
+  if (escopo === 'meus') cond.push(`(assignee = "${acc}" OR reporter = "${acc}")`);
+  const { issues, truncado } = await jiraSearchAll({
+    jql: `${cond.join(' AND ')} ORDER BY updated DESC`,
+    fields: ['summary', 'status', 'issuetype', 'project', 'assignee'],
+    pageSize: 100, maxPages: VINC_MAX_PAGINAS,
+  });
+  const tickets = issues.map((it) => {
+    const f = it.fields || {};
+    const tipo = (f.issuetype && f.issuetype.name) || '';
+    return {
+      id: it.id, k: it.key, resumo: f.summary || '',
+      status: (f.status && f.status.name) || '',
+      cat: (f.status && f.status.statusCategory && f.status.statusCategory.key) || '',
+      tipo, reu: RE_REUNI.test(tipo), sub: !!(f.issuetype && f.issuetype.subtask),
+      proj: (f.project && f.project.key) || String(it.key || '').split('-')[0],
+      projNome: (f.project && f.project.name) || '',
+      resp: (f.assignee && f.assignee.displayName) || '',
+    };
+  });
+  return json(res, 200, await cacheGrava(ctx, ck, { escopo, proj, tickets, truncado: !!truncado, max: VINC_MAX_PAGINAS * 100 }, 3));
+}
+
 // POST { vincular:1 } — cria/comenta no destino, worklog opcional e EXCLUI a reunião.
 async function vincular(req, res, b) {
-  const email = String(b.email || '').trim(); const token = String(b.token || '').trim();
-  if (!email || !email.includes('@') || !token) return json(res, 400, { erro: 'Identifique-se (e-mail + token de API).' });
+  const id = await idParaEscrever(req, res, b, 'Identifique-se (e-mail + token de API).');
+  if (!id) return;
   const transferir = !!b.transferir;          // origem é um ticket qualquer (Gestão), não uma reunião
   const reuniaoKey = String(b.reuniao || '').trim().toUpperCase();
   if (!RE_ISSUE.test(reuniaoKey)) return json(res, 400, { erro: transferir ? 'Ticket de origem inválido.' : 'Reunião inválida.' });
@@ -529,10 +601,12 @@ async function vincular(req, res, b) {
   const horasSeg = Math.max(0, Math.round((Number(b.horas) || 0) * 3600));
 
   const base = jiraBase();
-  const headers = { Authorization: authUser(email, token), Accept: 'application/json', 'Content-Type': 'application/json' };
+  const headers = { Authorization: id.auth, Accept: 'application/json', 'Content-Type': 'application/json' };
 
   // 1) Lê a origem com o token da pessoa (garante que ela enxerga/pode operar).
-  const m = await carregaReuniao(base, headers, reuniaoKey);
+  let m;
+  try { m = await carregaReuniao(base, headers, reuniaoKey); }
+  catch (e) { if (e && e.status === 401) return respostaTokenInvalido(res, e.message); throw e; }
   const detalhes = textoDetalhes(m, transferir);
 
   let destinoKey = '';
@@ -543,12 +617,14 @@ async function vincular(req, res, b) {
       || (transferir ? String(m.resumo || reuniaoKey) : `Apoio funcional — ${m.resumo}`).slice(0, 255);
     if (!RE_PROJ.test(projeto)) return json(res, 400, { erro: 'Projeto destino inválido.' });
     if (!/^\d+$/.test(tipoId)) return json(res, 400, { erro: 'Tipo de ticket inválido.' });
-    const rc = await fetch(`${base}/rest/api/3/issue`, {
+    // 🏷 vincular cria/comenta o destino e EXCLUI a reunião (com as horas dela): toca `listas` e `horas`, em paralelo com a 1ª escrita
+    const rc = await comMarca(['horas', 'listas'], fetch(`${base}/rest/api/3/issue`, {
       method: 'POST', headers,
       body: JSON.stringify({ fields: { project: { key: projeto }, issuetype: { id: tipoId }, summary: resumo, description: textoParaAdf(detalhes) } }),
-    });
+    }));
     const dc = await rc.json().catch(() => ({}));
-    if (rc.status === 401 || rc.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para criar no projeto destino (token/perfil).' });
+    if (rc.status === 401) return respostaTokenInvalido(res, 'Sem permissão para criar no projeto destino (token/perfil).');
+    if (rc.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para criar no projeto destino (token/perfil).' });
     if (!rc.ok || !dc.key) {
       const msgs = dc.errorMessages || (dc.errors && Object.values(dc.errors)) || [];
       return json(res, 200, { ok: false, erro: `Falha ao criar: ${(msgs.join(' ') || JSON.stringify(dc)).slice(0, 250)}` });
@@ -557,10 +633,11 @@ async function vincular(req, res, b) {
   } else {
     destinoKey = String(b.ticket || '').trim().toUpperCase();
     if (!RE_ISSUE.test(destinoKey)) return json(res, 400, { erro: 'Ticket destino inválido.' });
-    const rc = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(destinoKey)}/comment`, {
+    const rc = await comMarca(['horas', 'listas'], fetch(`${base}/rest/api/3/issue/${encodeURIComponent(destinoKey)}/comment`, {
       method: 'POST', headers, body: JSON.stringify({ body: textoParaAdf(detalhes) }),
-    });
-    if (rc.status === 401 || rc.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para comentar no ticket destino.' });
+    }));
+    if (rc.status === 401) return respostaTokenInvalido(res, 'Sem permissão para comentar no ticket destino.');
+    if (rc.status === 403) return json(res, 200, { ok: false, erro: 'Sem permissão para comentar no ticket destino.' });
     if (!rc.ok) { const t = await rc.text(); return json(res, 200, { ok: false, erro: `Falha ao comentar: ${t.slice(0, 250)}` }); }
   }
 
@@ -595,18 +672,17 @@ async function vincular(req, res, b) {
 // {ok:false, motivo:'permissao'} e o painel cai para a duração agendada — nunca
 // quebra o fluxo de apontamento.
 async function presenca(req, res, b) {
-  const email = String((b && b.email) || '').trim().toLowerCase();
-  const token = String((b && b.token) || '').trim();
+  const email = emailDoPedido(req, b);
   const joinUrl = String((b && b.joinUrl) || '').trim();
-  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return json(res, 400, { erro: 'E-mail inválido.' });
-  if (!token) return json(res, 401, { erro: 'Identifique-se (e-mail + token de API do Jira).' });
+  if (!RE_EMAIL_AG.test(email)) return json(res, 400, { erro: 'E-mail inválido.' });
+  if (!temIdentidade(req, b)) return json(res, 401, { erro: 'Identifique-se (e-mail + token de API do Jira).' });
   if (!/^https:\/\/teams\.microsoft\.com\//i.test(joinUrl)) {
     return json(res, 200, { ok: false, motivo: 'sem-link', erro: 'Esta reunião não tem link do Teams — a duração real só existe para reuniões do Teams.' });
   }
   if (!process.env.MS_TENANT_ID || !process.env.MS_CLIENT_ID || !process.env.MS_CLIENT_SECRET) {
     return json(res, 200, { ok: false, motivo: 'config', erro: 'Integração com o Microsoft Graph não configurada na Vercel.' });
   }
-  const dono = await agendaDonoValido(email, token);
+  const dono = await agendaDono(req, b, email);
   if (!dono.ok) return json(res, dono.status, { erro: dono.erro });
 
   const ck = `presenca:${email}:${joinUrl.slice(-40)}`;
@@ -677,6 +753,7 @@ export default async function handler(req, res) {
     if (req.query && req.query.agenda) return json(res, 405, { erro: 'Use POST com email e token para ver a sua agenda.' });
     if (req.query && req.query.detalhe) return await detalhe(req, res);
     if (req.query && req.query.abertos) return await abertos(req, res);
+    if (req.query && req.query.vinc) return await vincAbertos(req, res);
     return await listar(req, res);
   } catch (err) {
     return json(res, 500, { erro: String(err && err.message ? err.message : err) });

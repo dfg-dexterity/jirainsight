@@ -408,9 +408,9 @@ function chmConvAdiciona(accs){
 function chmConvRemove(acc){ const m=_chm; if(!m) return; m.conv.pessoas=m.conv.pessoas.filter(p=>p.acc!==acc); chmConvAtualiza(); }
 // Envia os convites de UMA ligação: { ok, n } ou { ok:false, erro, incerto } (incerto = sem resposta do servidor —
 // eles podem ter saído). Sem e-mail no payload, como na Agenda: o servidor acha o do aviso no Teams pelo accountId.
-async function chmEnviaConvites(key, seg, dia, coment, pessoas, id){
+async function chmEnviaConvites(key, seg, dia, coment, pessoas, id, hora){
   try{
-    const j=await chmPost('/api/apontar',{ convidar:true, issue:key, segundos:seg, inicio:dia, comentario:String(coment||'').slice(0,200),
+    const j=await chmPost('/api/apontar',{ convidar:true, issue:key, segundos:seg, inicio:dia, hora:/^\d{2}:\d{2}$/.test(hora||'')?hora:'', comentario:String(coment||'').slice(0,200),
       pessoas:pessoas.map(p=>({ accountId:p.acc, nome:p.nome||'' })), avisarTeams:true }, id);
     if(!j||j.ok===false) return { ok:false, erro:(j&&j.erro)||'o servidor recusou os convites' };
     return { ok:true, n:pessoas.length };
@@ -566,8 +566,8 @@ async function chmConfirma(btn){
     // 👥 Convites (2026-11-03): só depois do SEU apontamento. Falharam → a ligação fica registrada mesmo assim e guarda quem
     // ficou (res.convPend) para o 📨 reenviar de "Já tratadas" — o seu worklog não pode ser refeito por causa deles.
     const convP=((m.conv&&m.conv.pessoas)||[]).filter(p=>p.acc&&p.acc!==id.accountId);
-    const conv=convP.length?await chmEnviaConvites(key, seg, m.dia, coment||`Ligação ${c.rot}`, convP, id):null;
-    chmMuda(c.id, x=>{ x.st='feito'; x.res={ key, seg, dia:m.dia, criado, em:new Date().toISOString(), ev:ev?ev.titulo:'', coment,
+    const conv=convP.length?await chmEnviaConvites(key, seg, m.dia, coment||`Ligação ${c.rot}`, convP, id, hora):null;
+    chmMuda(c.id, x=>{ x.st='feito'; x.res={ key, seg, dia:m.dia, hora, criado, em:new Date().toISOString(), ev:ev?ev.titulo:'', coment,
       conv:conv&&conv.ok?conv.n:0 };
       if(conv&&!conv.ok){ x.res.convPend=convP.map(p=>({ acc:p.acc, nome:p.nome })); x.res.convErro=String(conv.erro||'').slice(0,200); if(conv.incerto) x.res.convIncerto=true; }
       delete x.parcial; });
@@ -614,7 +614,7 @@ async function chmConvReenvia(idc, btn){
   if(btn&&btn.disabled) return;
   ocupado(btn,true);
   const pend=r.convPend.slice();
-  const conv=await chmEnviaConvites(r.key, r.seg, r.dia, r.coment||`Ligação ${c.rot}`, pend, id);
+  const conv=await chmEnviaConvites(r.key, r.seg, r.dia, r.coment||`Ligação ${c.rot}`, pend, id, r.hora||'');
   if(conv.ok){
     chmMuda(idc, x=>{ x.res.conv=(x.res.conv||0)+conv.n; delete x.res.convPend; delete x.res.convErro; delete x.res.convIncerto; });
     logAcao({ acao:'chamada-convidar', t:r.key, para:pend.map(p=>p.nome).join(', ').slice(0,200), motivo:`reenvio · ${c.rot} ${chmHoraSP(c.ini)}–${chmHoraSP(c.fim)} · ${fmtH(r.seg)} em ${r.dia}`.slice(0,200), n:pend.length, ok:true });

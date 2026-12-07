@@ -101,8 +101,8 @@ function pcLinhasOrdem(c, plan){
         if(!pode(x.ym,`p:${x.ym}:${f.id}`)) return;
         const qtd=h>0?h:1, unit=h>0?Math.round(v/h*100)/100:v; const fn=pcFrNome(f)+(f.ref?' ('+f.ref+')':'');
         out.push({ chave:`p:${x.ym}:${f.id}`, tipo:'periodo', mes:x.ym, frente:f.id, de:x.iniPlano, ate:x.fimPlano, nota:x.nota, qtd, unitario:unit, valor:v,
-          descricao:`Consultoria — ${nome} · ${fn} · ${dataBR(x.iniPlano)} a ${dataBR(x.fimPlano)} (${fmtHd(h)}${z.fonte==='apur'?' apuradas':''} × ${fmtBRL(unit)}) · nota ${dataBR(x.nota)}`,
-          rateio:(f.ac?[{ ac:f.ac, pct:100 }]:pcRateioEfetivo(c,x.ym)).map(r=>({ ac:r.ac, pct:r.pct })) }); });
+          descricao:`Consultoria — ${nome} · ${fn} · ${dataBR(x.iniPlano)} a ${dataBR(x.fimPlano)} (${fmtHd(h)}${z.pre?(z.fonte==='apur'?' pré-apuradas pelo Jira':' em parte pré-apuradas pelo Jira'):(z.fonte==='apur'?' apuradas':'')} × ${fmtBRL(unit)}) · nota ${dataBR(x.nota)}`,
+          rateio:(f.ac?[{ ac:f.ac, pct:100 }]:pcRateioEfetivo(c,x.ym)).map(r=>({ ac:r.ac, pct:r.pct })), ...(z.pre?{ pre:true }:{}) }); });   // `pre` só vive no painel (o corpo do pedido monta os campos um a um e não o leva)
       return; }
     let h=Math.round((Number(x.horas)||0)*100)/100, v=Math.round((Number(x.valor)||0)*100)/100;
     // período do formato antigo num contrato que ganhou projetos: o ✎ ajuste manual antigo (c.prev) continua mandando
@@ -157,7 +157,7 @@ function pcNotasPendentes(hoje, atras, frente){
       if(!(total>0)||per.nota<de||per.nota>ate) return;
       const sts=pcChavesPeriodo(c,per).map(k=>pcOdooStatusChave(c,k,per.nota,hoje)); ex.forEach(x=>sts.push(pcOdooStatusChave(c,'x:'+x.id,per.nota,hoje)));
       const fat=(s)=>s.k==='faturado'||s.k==='pago'; if(sts.length&&sts.every(fat)) return;
-      out.push({ c, ym, P:per, total, horas:Number(per.horas)||0, extras:ex.length, valorExtras:vEx, st:sts.find(s=>!fat(s))||sts[0]||{ k:'sem', rot:'sem ordem de venda' }, atrasada:per.nota<hoje, semApur:!!per.semApur }); }); });
+      out.push({ c, ym, P:per, total, horas:Number(per.horas)||0, extras:ex.length, valorExtras:vEx, st:sts.find(s=>!fat(s))||sts[0]||{ k:'sem', rot:'sem ordem de venda' }, atrasada:per.nota<hoje, semApur:!!per.semApur, ...(per.nPre?{ nPre:per.nPre, soPre:!!per.soPre }:{}) }); }); });
   return out.sort((a,b)=>a.P.nota.localeCompare(b.P.nota)||String(a.c.consultoria||'').localeCompare(String(b.c.consultoria||''),'pt'));
 }
 const pcStCls=(s)=>s.k==='pago'||s.k==='faturado'?'ok':s.k==='parcial'?'aten':(s.k==='fora'||s.k==='atrasada')?'crit':'na';
@@ -166,7 +166,7 @@ function pcProximasNotasHTML(lista, hoje){
   if(!(lista||[]).some(c=>pcEquipe(c).length||pcExtras(c).length||pcTemFrentes(c))) return '';
   const notas=pcNotasPendentes(hoje,31,45); const atras=notas.filter(x=>x.atrasada).length;
   const rows=notas.slice(0,12).map(x=>{ const o=pcOdoo(x.c); const rot=o?x.st.rot:(x.atrasada?'⚠ atrasada · sem ordem no Odoo':'sem ordem no Odoo'); const cls=o?pcStCls(x.st):(x.atrasada?'crit':'na');
-    return `<div class="pc-nt-row ${x.atrasada?'crit':''}"><span class="pc-nt-data"><b>${dataBR(x.P.nota)}</b></span><span class="pc-nt-txt"><b>${esc(x.c.consultoria||'')}</b> · ${esc(labelMesAbbr(x.ym))} · ${dataBR(x.P.iniPlano)} → ${dataBR(x.P.fimPlano)} · ${x.horas?fmtHd(x.horas):'—'}${x.extras?` + ${x.extras} extra(s)`:''} · <b>${fmtBRL(x.total)}</b> <span class="ct-sem ${cls}">${esc(rot)}</span>${x.semApur?' <span class="ct-sem crit" data-tip="O período fechou e falta a apuração de algum projeto — importe a planilha de apontamentos aprovados (📥) ou digite em 🗂 Projetos › ✔ apurar">⚠ sem apuração</span>':''}</span><span class="spacer"></span><button class="btn" data-pc-ir="${escA(x.c.id)}">Ver →</button></div>`; }).join('');
+    return `<div class="pc-nt-row ${x.atrasada?'crit':''}"><span class="pc-nt-data"><b>${dataBR(x.P.nota)}</b></span><span class="pc-nt-txt"><b>${esc(x.c.consultoria||'')}</b> · ${esc(labelMesAbbr(x.ym))} · ${dataBR(x.P.iniPlano)} → ${dataBR(x.P.fimPlano)} · ${x.horas?fmtHd(x.horas):'—'}${x.extras?` + ${x.extras} extra(s)`:''} · <b>${fmtBRL(x.total)}</b> <span class="ct-sem ${cls}">${esc(rot)}</span>${x.semApur?' <span class="ct-sem crit" data-tip="O período fechou e falta a apuração de algum projeto — importe a planilha de apontamentos aprovados (📥) ou digite em 🗂 Projetos › ✔ apurar">⚠ sem apuração</span>':''}${x.nPre?' <span class="pc-pre-marca" data-pc-nota-pre="1" data-tip="Parte desta nota usa a pré-apuração pelo Jira — quando a apuração oficial do parceiro chegar, ela a substitui e o valor pode mudar">◇ pré-apuração — falta a oficial</span>':''}</span><span class="spacer"></span><button class="btn" data-pc-ir="${escA(x.c.id)}">Ver →</button></div>`; }).join('');
   return `<div class="card full pc-notas"><h2>🧾 Próximas notas <span>todos os contratos · atrasadas e próximos 45 dias · ${notas.length?`${notas.length} nota(s)${atras?`, <b class="rp-neg">${atras} atrasada(s)</b>`:''}`:'nada pendente'}</span></h2>
     ${notas.length?`<div class="pc-nt-lista">${rows}${notas.length>12?`<div class="muted small">+ ${notas.length-12} nota(s) — abra 🧾 Faturamentos em cada contrato.</div>`:''}</div>`:'<div class="muted small">Nenhuma nota a emitir nos próximos 45 dias (nem atrasada). As notas saem da previsão de cada contrato (👥 equipe e alocação + ➕ horas extras).</div>'}
     <div class="muted small" style="margin-top:6px">Uma nota sai daqui quando o item correspondente é <b>faturado no Odoo</b> (↻ Sincronizar no contrato). "Sem ordem no Odoo" = o contrato ainda não tem ordem de venda — crie em 🧾 Faturamentos.</div></div>`;
@@ -264,12 +264,17 @@ function pcRateioEditorHTML(rt, anals, gestor, attr, attrRm){
 }
 function pcPlanoHTML(c, pl, gestor, ocupado){
   const n=(pl.criar||[]).length+(pl.atualizar||[]).length+(pl.remover||[]).length;
-  const li=(x,extra)=>`<li>${esc(x.descricao||x.chave)} — ${fmtHd(x.qtd)} × ${fmtBRL(x.unitario)} = <b>${fmtBRL(x.valor!=null?x.valor:Math.round(x.qtd*x.unitario*100)/100)}</b>${extra||''}</li>`;
+  const li=(x,extra)=>`<li>${esc(x.descricao||x.chave)} — ${fmtHd(x.qtd)} × ${fmtBRL(x.unitario)} = <b>${fmtBRL(x.valor!=null?x.valor:Math.round(x.qtd*x.unitario*100)/100)}</b>${preMarca(x)}${extra||''}</li>`;
   const bloco=(rot,arr,f)=>(arr&&arr.length)?`<div><b>${rot} (${arr.length})</b><ul>${arr.map(f).join('')}</ul></div>`:'';
   const rateioTxt=(x)=>(x.rateio&&x.rateio.length)?` <span class="muted small">🎯 ${esc(x.rateio.map(r=>`${r.pct}% ${pcNomeAnalitica(r.ac)}`).join(' · '))}</span>`:'';
+  // ◇ pré (R108): itens cuja quantidade vem da pré-apuração do Jira — a marca e o aviso são só do painel, o servidor não os vê
+  let preSet=new Set(); try{ preSet=new Set(pcLinhasOrdem(c).filter(l=>l.pre).map(l=>l.chave)); }catch(e){}
+  const preMarca=(x)=>preSet.has(x.chave)?' <span class="pc-pre-marca" data-pc-pre-marca="1" title="Pré-apuração pelo Jira — a apuração oficial do parceiro ainda não chegou">◇ pré</span>':'';
+  const nPre=[].concat(pl.criar||[],pl.atualizar||[]).filter(x=>preSet.has(x.chave)).length;
+  const avPre=nPre?`<div class="pc-plano-pre" role="note" data-pc-plano-pre="${nPre}">◇ <b>${nPre} item(ns) com pré-apuração do Jira</b> — a apuração oficial ainda não chegou. Quando ela entrar, a quantidade muda e o item volta aqui para ser atualizado. Item já faturado nunca muda.</div>`:'';
   const botoes=gestor?`<div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap"><button class="btn primario" data-pc-odoo-aplicar="${escA(c.id)}" ${ocupado?'disabled':''}>${ocupado==='aplicando'?'⏳ Gravando no Odoo…':(pl.novo?'✅ Criar a ordem no Odoo':`✅ Aplicar ${n} alteração(ões) no Odoo`)}</button><button class="btn" data-pc-odoo-descartar="${escA(c.id)}">descartar</button></div>`:'';
   if(pl.novo) return `<div class="aviso pc-plano">📤 <b>Vai criar a ordem de venda</b> no cliente <b>${esc(pl.parceiroNome||c.consultoria||'')}</b> com ${(pl.criar||[]).length} item(ns) — total <b>${fmtBRL(pl.total||0)}</b> (cotação em rascunho; nada é confirmado no Odoo).
-    ${bloco('Itens',pl.criar,x=>li(x,rateioTxt(x)))}${botoes}</div>`;
+    ${bloco('Itens',pl.criar,x=>li(x,rateioTxt(x)))}${avPre}${botoes}</div>`;
   if(!n) return `<div class="aviso ok pc-plano">✓ A ordem <b>${esc(pl.name||'')}</b> está em dia com a previsão (${pl.iguais||0} item(ns) iguais${(pl.mantidas||[]).length?`, ${pl.mantidas.length} já faturado(s)`:''}${(pl.manuais||[]).length?`, ${pl.manuais.length} item(ns) criado(s) à mão no Odoo`:''}). <button class="btn rt-step" data-pc-odoo-descartar="${escA(c.id)}">ok</button></div>`;
   const rascunho=pl.state==='draft'||pl.state==='sent';
   return `<div class="aviso pc-plano">📤 <b>O que muda no Odoo</b> (ordem ${esc(pl.name||'')}, ${esc(PC_ODOO_ST[pl.state]||pl.state||'')}): ${n} alteração(ões) — confira e aplique.
@@ -278,7 +283,7 @@ function pcPlanoHTML(c, pl, gestor, ocupado){
     ${bloco(rascunho?'Apagar (saíram da previsão)':'Zerar (saíram da previsão — ordem confirmada não deixa apagar)',pl.remover,x=>li(x))}
     ${bloco('Mantidos (já faturados — o painel não mexe)',pl.mantidas,x=>li(x,x.motivo?` <span class="muted small">${esc(x.motivo)}</span>`:''))}
     ${bloco('Criados à mão no Odoo (ficam como estão)',pl.manuais,x=>li(x))}
-    ${botoes}</div>`;
+    ${avPre}${botoes}</div>`;
 }
 function pcNomeAnalitica(ac){ const cat=pcCat(); const a=cat&&(cat.analiticas||[]).find(x=>x.id===Number(ac)); return a?a.nome:('#'+ac); }
 function pcFaturamentosHTML(c, gestor, plan, hoje){
@@ -326,8 +331,8 @@ function pcFaturamentosHTML(c, gestor, plan, hoje){
       <td class="muted small">${dataBR(per.nota)}${per.semApur?' <span class="rp-neg" data-tip="Período fechado sem a apuração de algum projeto — 📥 importe a planilha ou ✔ apure em 🗂 Projetos">⚠</span>':''}</td><td>${stP?`<span class="ct-sem ${stP.k==='antes'?'na':pcStCls(stP)}">${esc(stP.rot)}</span>`:'<span class="muted small">só extras</span>'}</td></tr>`;
     // 🗂 com projetos: uma sub-linha por projeto (o item dele na ordem, com o objeto de resultado próprio)
     const subFr=per.porFr?(P.frentes||[]).map(f=>{ const z=per.porFr[f.id]; if(!z||!(z.v>0)) return ''; const chF=pcChaveItem(c,ym,f.id); const travado=noOdoo&&fatYms.has(ym)&&!existe.has(chF);
-      const sf=travado?{ k:'fora', rot:'período já faturado — não vira item novo (lance como ➕ hora extra se precisar)' }:noOdoo?pcOdooStatusChave(c,chF,per.nota,hoje):null; const F=PC_FONTE_ROT[z.fonte]||PC_FONTE_ROT.prev;
-      return `<tr class="pc-xt-row pc-fr-sub"><td></td><td class="small">↳ ${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrNome(f))}${f.ref?` <span class="muted small">${esc(f.ref)}</span>`:''}</td><td class="num"><span class="pc-fr-cel pc-fc-${z.fonte}" data-tip="${escA(F[1]+' · previsto '+fmtHd(z.prev))}">${F[0]?F[0]+' ':''}${fmtHd(z.h)}</span></td><td class="num muted small">× ${fmtBRL(z.vh)}</td><td class="num">${fmtBRL(z.v)}</td><td></td><td class="small">${esc(f.ac?`100% ${f.acNome||('#'+f.ac)}`:pcRateioRot(rEf))}</td><td></td><td>${sf?`<span class="ct-sem ${pcStCls(sf)}">${esc(sf.rot)}</span>`:''}</td></tr>`; }).join(''):'';
+      const sf=travado?{ k:'fora', rot:'período já faturado — não vira item novo (lance como ➕ hora extra se precisar)' }:noOdoo?pcOdooStatusChave(c,chF,per.nota,hoje):null; const F=z.pre?PC_FONTE_ROT.pre:(PC_FONTE_ROT[z.fonte]||PC_FONTE_ROT.prev);
+      return `<tr class="pc-xt-row pc-fr-sub"><td></td><td class="small">↳ ${PC_FR_TIPOS[pcFrTipo(f)][0]} ${esc(pcFrNome(f))}${f.ref?` <span class="muted small">${esc(f.ref)}</span>`:''}</td><td class="num"><span class="pc-fr-cel pc-fc-${z.pre?'pre':z.fonte}" data-tip="${escA(F[1]+' · previsto '+fmtHd(z.prev))}">${F[0]?F[0]+' ':''}${fmtHd(z.h)}</span></td><td class="num muted small">× ${fmtBRL(z.vh)}</td><td class="num">${fmtBRL(z.v)}</td><td></td><td class="small">${esc(f.ac?`100% ${f.acNome||('#'+f.ac)}`:pcRateioRot(rEf))}</td><td></td><td>${sf?`<span class="ct-sem ${pcStCls(sf)}">${esc(sf.rot)}</span>`:''}</td></tr>`; }).join(''):'';
     const sub=ex.map(e=>{ const se=pcOdooStatusChave(c,'x:'+e.id,per.nota,hoje); return `<tr class="pc-xt-row"><td></td><td class="small">↳ ➕ ${esc(e.desc||'horas extras')}${e.proj?` <span class="muted small">${esc(e.proj)}</span>`:''}${e.quem?` <span class="muted small">· ${esc(e.quem)}</span>`:''}</td><td class="num">${fmtHd(Number(e.h)||0)}</td><td class="num muted small">× ${fmtBRL(Number(e.vh)||0)}</td><td class="num">${fmtBRL(pcExtraValor(e))}</td><td></td><td class="small">${esc(e.ac?`100% ${e.acNome||('#'+e.ac)}`:pcRateioRot(rEf))}</td><td></td><td><span class="ct-sem ${pcStCls(se)}">${esc(se.rot)}</span></td></tr>`; }).join('');
     return linha+subFr+sub; }).join('');
   const totEx=Math.round(pcExtras(c).reduce((s,e)=>s+pcExtraValor(e),0)*100)/100;
