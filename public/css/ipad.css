@@ -639,6 +639,8 @@
   #conteudo .vw-config .lmb-tog{min-height:44px;box-sizing:border-box}
   #ipj .btn,#ipj .ipj-l,#ipj .ipj-q,#ipj select,#ipj input[type=text],#ipj input[type=date],#ipj input[type=search]{min-height:44px;box-sizing:border-box}
   #ipj summary,#ipj .check{min-height:44px;display:flex;align-items:center}
+  .vw-admin :is(.ad-ftipo,.ad-proj-cat,.ad-proj-mais) .btn,.vw-admin .ad-mais-proj{min-height:44px;box-sizing:border-box}
+  .vw-admin .ad-ciclos-det>summary{min-height:44px;display:flex;align-items:center}
 }
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){

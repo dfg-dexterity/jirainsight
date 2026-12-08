@@ -4312,3 +4312,13 @@ span.ckp-num{cursor:default}
 .ipj-avisos:empty{display:none}
 .ipj-aviso{font-size:12.5px;line-height:1.45}
 .ipj-acoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+/* 🏢 Contratos: filtro por tipo, ＋ projeto na linha e no cartão, bloco 🗓 recolhível, mais projetos e reler (T3) */
+.ad-ftipo{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 10px}
+.ad-ftipo .btn.on{background:var(--grafite);color:var(--cartao);border-color:var(--grafite)}
+.ad-mais-proj{white-space:nowrap}
+.ad-proj-mais{margin-top:8px}
+.ad-proj-cat{margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.ad-ciclos-det{margin-top:12px}
+.ad-ciclos-det>summary{cursor:pointer;font-family:var(--titulo);font-weight:700;font-size:14px;padding:10px 4px}
+.ad-ciclos-det[open]>summary{margin-bottom:6px}
+.pc-f-projs{margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:center}

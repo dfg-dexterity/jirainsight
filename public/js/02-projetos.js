@@ -354,9 +354,9 @@ function projEspinha(key, d) {
     chip('cliente', 'negocio', '🏢 Cliente', cliE ? `${cliE.cl.nome || '(sem nome)'} · ${(typeof clFechaRot === 'function') ? clFechaRot(cliE.cl) : ''}` : 'sem cliente ligado',
       cliE ? `Abre a 📇 Ficha do cliente ${cliE.cl.nome || ''}: contratos e saldo, projetos com o semáforo, planos, horas e receita do ciclo e próximas notas` : 'Este projeto ainda não está ligado a um cliente — ligue no ✏️ editar do contrato ou nos Dados do projeto do plano'),
     chip('contrato', 'negocio', '📑 Contrato', contrato ? `${contrato.cliente || '(sem nome)'} · ${rotTipo(contrato.tipo)}` : 'nenhum cadastrado',
-      contrato ? 'Abre o contrato deste projeto em 📑 Contratos › 🏢 Clientes (valor-hora, horas, vigência)' : 'Nenhum contrato do Admin mapeia este projeto — abre 📑 Contratos › 🏢 Clientes para cadastrar'),
+      contrato ? 'Abre o contrato deste projeto em 📑 Contratos › 🏢 Clientes (valor-hora, horas, vigência)' : 'Nenhum contrato do Admin mapeia este projeto — ＋ inclui este projeto em um contrato (escolha o contrato e o que ele precisa)'),
     chip('parceria', 'negocio', '🤝 Parceria', parceria ? `${parceria.consultoria || '(sem nome)'} · ${frente ? '🗂 ' + ((typeof pcFrCurto === 'function') ? pcFrCurto(frente) : (frente.nome || 'projeto')) : 'fecha dia ' + (parceria.fatFecha || 31)}` : (plano ? 'plano sem contrato de parceria' : 'sem contrato de parceria'),
-      parceria ? (frente ? `Este projeto é faturado à ${parceria.consultoria || 'consultoria'} como o projeto "${frente.nome || ''}" do contrato — abre 📑 Contratos › 🤝 Parceiros em 🗂 Projetos (previsão por ciclo e dia, apuração, Odoo)` : 'Abre 📑 Contratos › 🤝 Parceiros com o contrato desta consultoria em destaque (validade, aviso prévio, ciclos de faturamento)') : 'Nenhum contrato de parceria ligado a este projeto — abre 🤝 Parceiros (cadastre-o como 🗂 projeto do contrato da consultoria, ou vincule pelo plano em 💹 Rentabilidade)'),
+      parceria ? (frente ? `Este projeto é faturado à ${parceria.consultoria || 'consultoria'} como o projeto "${frente.nome || ''}" do contrato — abre 📑 Contratos › 🤝 Parceiros em 🗂 Projetos (previsão por ciclo e dia, apuração, Odoo)` : 'Abre 📑 Contratos › 🤝 Parceiros com o contrato desta consultoria em destaque (validade, aviso prévio, ciclos de faturamento)') : 'Nenhum contrato de parceria ligado a este projeto — ＋ inclui este projeto em um contrato (de parceria, como 🗂 projeto da consultoria, ou de cliente)'),
     chip('plano', 'negocio', '💹 Plano', plano ? `${plano.nome || '(sem nome)'}${tipoPlano ? ' · ' + tipoPlano : ''}${odoo}` : 'sem plano de rentabilidade',
       plano ? `Abre o plano de rentabilidade deste projeto (cenários, períodos de faturamento${odoo ? ', ordem de venda ' + (plano.odoo.name || '') + ' no Odoo' : ''})` : 'Sem plano ainda — abre a 💹 Rentabilidade com um plano novo já apontando para este projeto'),
     chip('cronograma', 'entrega', '📅 Cronograma', mk.n ? `${nBR(mk.n)} épico(s)${mk.prox ? ' · próximo marco ' + dataBR(mk.prox) : (mk.atras ? ` · ${nBR(mk.atras)} marco(s) atrasado(s)` : ' · sem marcos com data')}` : 'sem épicos',
@@ -421,8 +421,11 @@ function projEspinhaVai(id, key) {
   }
   if (id === 'statusrep') { if (typeof srProjSet === 'function') srProjSet(key); vaiPara('statusrep'); return; }
   if (id === 'gp') { if (estado.gp) { estado.gp.proj = key; estado.gp.meus = false; estado.gp.resp = ''; } vaiPara('gp'); return; }
-  if (id === 'contrato') { estado.admin.editId = contrato ? contrato.id : null; vaiPara('admin'); return; }
+  if (id === 'contrato') {
+    if (!contrato && typeof ipjAbre === 'function') { ipjAbre({ proj: key, origem: 'espinha' }); return; }   // ＋ sem contrato: o fluxo único já com este projeto
+    estado.admin.editId = contrato ? contrato.id : null; vaiPara('admin'); return; }
   if (id === 'parceria') {
+    if (!parceria && typeof ipjAbre === 'function') { ipjAbre({ proj: key, origem: 'espinha' }); return; }
     const st = estado.parcerias = estado.parcerias || {}; st.novo = false; st.editId = null; st.rasc = null;
     st.destaque = parceria ? parceria.id : ''; if (parceria) st.cal = '';
     if (parceria && frente) st.aba = { id: parceria.id, qual: 'proj' };   // 🗂 já na gaveta dos projetos do contrato

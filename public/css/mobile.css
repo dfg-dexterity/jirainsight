@@ -2076,6 +2076,9 @@
   #ipj .campo input,#ipj .campo select{max-width:100%!important;width:100%}
   #ipj summary{min-height:44px;display:flex;align-items:center}
   #ipj .check{min-height:44px;display:flex;align-items:center;gap:8px}
+  /* 🏢/🤝 (T3): filtro por tipo, ＋ projeto e reler com alvo de dedo; resumo do bloco 🗓 */
+  .vw-admin .ad-ftipo .btn,.vw-admin .ad-mais-proj,.vw-admin .ad-proj-cat .btn,.vw-admin .ad-proj-mais .btn,.pc-tela .pc-f-projs .btn,.pc-tela .pc-l-acoes .btn{min-height:44px;box-sizing:border-box}
+  .vw-admin .ad-ciclos-det>summary{min-height:44px;display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 }
 /* ---- fim: config ---- */
 

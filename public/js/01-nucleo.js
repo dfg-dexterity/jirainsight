@@ -119,7 +119,7 @@ const estado = { periodo:'7d', vista:'acoes', tempo:null, atividade:null, usuari
     semHoras:null, shCarregando:false },  // concluídos SEM horas apontadas (30d)
   // Administração (cadastro de contratos/clientes/valor-hora).
   // acessos = 🔐 contas do portal do cliente, carregadas sob demanda por contrato
-  admin:{ editId:null, acessos:{}, acessosAbertos:{} },
+  admin:{ editId:null, acessos:{}, acessosAbertos:{}, ftipo:'todos', tipoIni:'', ciclosAbertos:false },
   // Ranking: aba ativa (apontamento clássico | engajamento & uso do Jira).
   ranking:{ aba:'apontamento', faixa:'semana', tempoPer:{}, carregandoPer:'' },
   // 🕵️ Auditoria de Tickets (apontamentos × validações TI-04-014, por pessoa).
