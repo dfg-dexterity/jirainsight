@@ -65,6 +65,7 @@ function renderVista(){
   if(estado.vista==='statusrep') return renderSr();
   if(estado.vista==='bloqueios') return renderBloqueios();   // 🚧 pendências e bloqueios (20d, aba do 📥 Inbox)
   if(estado.vista==='alertas') return renderAlertas();
+  if(estado.vista==='amspainel'&&typeof renderAmsPainel==='function') return renderAmsPainel();   // 🛡 Painel do AMS (16n, aba do 🛡 AMS)
   if(estado.vista==='ams') return renderAMS();
   if(estado.vista==='receita') return renderReceita();
   if(estado.vista==='controladoria') return renderControladoria();
@@ -125,7 +126,7 @@ const ABAS=[
   { id:'planrel',      rot:'📊 Planejamento do time',   abas:[ {v:'planrel',aud:'gestor',rot:'👥 Por gestor'}, {v:'planrel',aud:'exec',rot:'👔 Visão executiva'}, {v:'planrel',aud:'proj',rot:'📁 Por projetos'} ] },
   // fase 3 — Dexterity Negócio
   { id:'admin',        rot:'📑 Contratos',              abas:[ {v:'admin',rot:'🏢 Clientes'}, {v:'parcerias',rot:'🤝 Parceiros (consultorias)'}, {v:'parctime',rot:'🗓 Alocação e timesheet'}, {v:'clficha',rot:'📇 Ficha do cliente'} ] },
-  { id:'ams',          rot:'🛡 Apuração de contratos',  abas:[ {v:'ams',rot:'🛡 AMS (por ciclo)'}, {v:'receita',rot:'💰 Bolsa de horas & projetos'} ] },
+  { id:'amspainel',    rot:'🛡 AMS',                    abas:[ {v:'amspainel',rot:'🛡 Painel do AMS'}, {v:'ams',rot:'🧮 Apuração por ciclo'} ] },   // 💰 receita saiu do grupo (seção "Horas e projetos", sem abas)
   // fase 3 — Dexterity Insights
   // 2026-11-07 (📊 Dashboard de KPIs): a visão geral e as 4 visões por indicador, lidas das fotos semanais/mensais do servidor.
   { id:'dash',         rot:'📈 Dashboard de KPIs',      abas:[ {v:'dash',rot:'📈 Resumo dos KPIs'}, {v:'dashfin',rot:'💰 Financeiro'}, {v:'dashhoras',rot:'⏱ Horas'}, {v:'dashsaude',rot:'🩺 Saúde da entrega'}, {v:'dashtime',rot:'👥 Time e capacidade'}, {v:'dashdisc',rot:'🧭 Disciplina do time'} ] },
@@ -334,8 +335,9 @@ const NAVCAT=[
   ['clficha','📑 Contratos › 📇 Ficha do cliente','negocio','ficha do cliente como esta o cliente contratos vigentes saldo de horas projetos semaforo status report planos vendido gasto horas receita ciclo de faturamento proximas notas visao 360'],
   ['parcerias','📑 Contratos › 🤝 Parceiros (consultorias)','negocio','contratos parceria consultoria parceira modalidade horas abertas ams demanda fechada valor hora negociada aviso previo validade faturamento fechamento dia nota conta bancaria calendario configuracoes odoo ordem de venda faturamentos sincronizar horas extras objeto de resultado rateio conta analitica proximas notas'],
   ['parctime','📑 Contratos › 🗓 Alocação e timesheet','negocio','alocacao timesheet parceiros parceria previsto realizado dia horas profissional projeto grade lancar horas ciclo nota apurar consultoria'],
-  ['ams','🛡 Apuração de contratos › 🛡 AMS (por ciclo)','negocio','ciclo faturado banco horas chamados gestao apuracao ams governanca'],
-  ['receita','🛡 Apuração de contratos › 💰 Bolsa de horas & projetos (Receita)','negocio','bolsa horas projetos consumo contratado gestao receita apuracao'],
+  ['amspainel','🛡 AMS › 🛡 Painel do AMS','negocio','ams painel contratos ams clientes parceiros ciclo banco de horas minimo teto pre apuracao sob demanda sustentacao incluir projeto novo contrato'],
+  ['ams','🛡 AMS › 🧮 Apuração por ciclo','negocio','ciclo faturado banco horas chamados gestao apuracao ams governanca ciclo por ciclo pdf'],
+  ['receita','💰 Bolsa de horas & projetos (Receita)','negocio','bolsa horas projetos consumo contratado gestao receita apuracao'],
   ['rentab','💹 Rentabilidade de projetos','negocio','rentabilidade plano projeto duracao carga horaria valor hora receita esforco previsto eficiencia cenario simulacao alocacao consultor junior gestao custo margem folga planner visual realizado odoo ordem de venda faturamento periodos'],
   ['controladoria','🏦 Controladoria de Projetos','insights','margem custo receita funcionario gestao esforco executado financeiro categoria ams tarefas avulsas controladoria resultado do projeto custo por nivel vendido realizado todas as categorias'],
   // Dexterity Insights — diretoria e governança

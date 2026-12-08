@@ -4312,6 +4312,34 @@ span.ckp-num{cursor:default}
 .ipj-avisos:empty{display:none}
 .ipj-aviso{font-size:12.5px;line-height:1.45}
 .ipj-acoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+/* ---- 🛡 Painel do AMS (16n, prefixo amp) ---- */
+.amp-tela{display:grid;grid-template-columns:minmax(0,1fr);gap:14px}
+.amp-cab h2{margin:0 0 4px;font-size:20px}
+.amp-acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.amp-b-cab{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.amp-b-cab h3{margin:0}
+.amp-row{border:1px solid var(--linha);border-left:5px solid var(--cerceta,#009994);border-radius:12px;padding:12px 14px;background:var(--cartao);margin-top:10px;min-width:0}
+.amp-row.amp-enc{opacity:.65;border-left-color:var(--linha)}
+.amp-r-top{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.amp-r-proj{margin-top:6px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:13px}
+.amp-r-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px 18px;margin-top:10px;font-size:13.5px}
+.amp-r-grid>div{min-width:0;overflow-wrap:anywhere}
+.amp-k{display:block;font-size:11.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.03em;margin-bottom:2px}
+.amp-r-acoes{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.amp-bar{height:8px;border-radius:6px;background:var(--cartao2);border:1px solid var(--linha);overflow:hidden;margin-bottom:4px}
+.amp-bar i{display:block;height:100%}
+.amp-bar-ok{background:var(--musgo)}
+.amp-bar-ris{background:var(--amarelo)}
+.amp-bar-est{background:var(--err)}
+.amp-av{color:var(--amarelo);font-weight:600}
+.amp-ok{color:var(--musgo);font-weight:600}
+.amp-erro{color:var(--err)}
+.amp-fonte{font-weight:700;white-space:nowrap}
+.amp-f-apur{color:var(--musgo)}
+.amp-f-pre,.amp-f-parcial{color:var(--amarelo)}
+.amp-como{border:1px dashed var(--linha);border-radius:10px;padding:8px 12px}
+.amp-como>summary{cursor:pointer;font-weight:700;padding:4px 0}
+.amp-como-corpo{font-size:13.5px;line-height:1.5}
 /* 🏢 Contratos: filtro por tipo, ＋ projeto na linha e no cartão, bloco 🗓 recolhível, mais projetos e reler (T3) */
 .ad-ftipo{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 10px}
 .ad-ftipo .btn.on{background:var(--grafite);color:var(--cartao);border-color:var(--grafite)}

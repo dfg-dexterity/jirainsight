@@ -75,11 +75,11 @@
 <script defer src="/_vercel/speed-insights/script.js"></script>
 <!-- Fonte "72" do SAP Fiori (com fallback Arial/Helvetica, que é bem próximo). -->
 <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="stylesheet" href="/css/app.css?v=629f586cdb">
+<link rel="stylesheet" href="/css/app.css?v=2ebb04f468">
 <!-- 📱 camada mobile: só media queries (o desktop não muda) — carrega depois para vencer pela ordem -->
-<link rel="stylesheet" href="/css/mobile.css?v=2af3607770">
+<link rel="stylesheet" href="/css/mobile.css?v=f1d28a8ca0">
 <!-- 🍎 camada iPad (2026-11-09): só media de tablet com toque / modo instalado — mouse não muda; carrega depois do mobile.css -->
-<link rel="stylesheet" href="/css/ipad.css?v=ce7b0eca0f">
+<link rel="stylesheet" href="/css/ipad.css?v=f90e3b0546">
 <script>
   // Aplica o tema salvo o quanto antes (evita "flash" claro ao abrir no escuro).
   try{ var _t=localStorage.getItem('jirainsight_theme');
@@ -222,9 +222,11 @@
           <button data-v="parctime" data-exata class="nav-sub" title="Alocação e timesheet dos parceiros: a grade projeto × profissional × dia, previsto × realizado por ciclo de faturamento — edite um dia ou um período e os totais (e o que vai para a nota) mudam na hora (aba dos 📑 Contratos)">🗓 Alocação e timesheet dos parceiros</button>
           <button data-v="clficha" data-exata class="nav-sub" title="Ficha do cliente: contratos vigentes e saldo de horas, projetos com o semáforo do status report, planos com vendido × gasto, horas e receita do período, ciclo de faturamento e próximas notas — tudo de um cliente numa tela (aba do 📑 Contratos)">📇 Ficha do cliente</button>
           <button type="button" data-acao="incluirproj" title="Inclui um projeto do Jira em um contrato (de cliente ou de parceria) num fluxo só: escolha o contrato, o projeto — mesmo um criado agora no Jira — e o que o contrato precisa (horas a alocar, tipo do projeto); nada é gravado antes do botão Incluir"><svg class="nav-ic"><use href="#ic-admin"/></svg>＋ Incluir projeto em um contrato…</button>
-          <div class="navg-sec">Apuração e faturamento</div>
-          <button data-v="ams" data-exata title="Apuração de contratos — AMS por ciclo: banco de horas, faturável × não faturável, chamados consolidados por ticket principal, relatórios do ciclo e o PDF da apuração"><svg class="nav-ic"><use href="#ic-ams"/></svg>🛡 Apuração de contratos: AMS</button>
-          <button data-v="receita" data-exata class="nav-sub" title="Bolsa de horas & projetos (Receita): consumo × contratado, projeção, receita estimada por período e a seção ⏱ Horas abertas (aba do 🛡 Apuração de contratos)">💰 Bolsa de horas & projetos</button>
+          <div class="navg-sec">🛡 AMS</div>
+          <button data-v="amspainel" data-exata title="Painel do AMS: todos os contratos de sustentação num lugar só — os AMS de clientes (projetos, ciclo vigente, pacote de horas, consumo e ciclo anterior) e os AMS de parceiros (estimativa, previsto × ◇ pré × ✔ apurado do ciclo), com ＋ Novo contrato AMS, ＋ Incluir projeto e Apurar o ciclo"><svg class="nav-ic"><use href="#ic-ams"/></svg>🛡 AMS: painel dos contratos</button>
+          <button data-v="ams" data-exata class="nav-sub" title="Apuração por ciclo — AMS de cliente: banco de horas, faturável × não faturável, chamados consolidados por ticket principal, relatórios do ciclo e o PDF da apuração (aba do 🛡 AMS)">🧮 Apuração por ciclo</button>
+          <div class="navg-sec">Horas e projetos</div>
+          <button data-v="receita" data-exata title="Bolsa de horas & projetos (Receita): consumo × contratado, projeção, receita estimada por período e a seção ⏱ Horas abertas"><svg class="nav-ic"><use href="#ic-receita"/></svg>💰 Bolsa de horas & projetos</button>
           <div class="navg-sec">Resultado</div>
           <button data-v="rentab" data-exata title="Rentabilidade de projetos: o plano financeiro de cada projeto — receita por modelo, alocação, custo e margem, períodos de faturamento ligados à ordem de venda no Odoo, ⚖️ vendido × gasto, 📖 indicadores explicados e 📈 histórico"><svg class="nav-ic"><use href="#ic-receita"/></svg>💹 Rentabilidade de projetos</button>
         </div>
@@ -373,12 +375,12 @@
 <!-- JS do painel: scripts clássicos, escopo global compartilhado, carregados NESTA ORDEM
      (ver o mapa em README.md → "Como funciona"). `defer` = baixam em paralelo, executam em ordem
      depois do HTML. Novo módulo? Acrescente aqui E em scripts/check-syntax.mjs (a CI confere a ordem). -->
-<script defer src="/js/01-nucleo.js?v=20ba74dbb4"></script>
+<script defer src="/js/01-nucleo.js?v=55299a7853"></script>
 <script defer src="/js/02-projetos.js?v=c2422fd67f"></script>
 <script defer src="/js/02b-cronograma.js?v=e54ef7566c"></script>
 <script defer src="/js/03-agenda-reunioes.js?v=81d2e10ba1"></script>
 <script defer src="/js/04-meu-planejamento.js?v=56f389f991"></script>
-<script defer src="/js/05-novidades-roadmap.js?v=4387feffea"></script>
+<script defer src="/js/05-novidades-roadmap.js?v=fd80071763"></script>
 <script defer src="/js/06-prioridades.js?v=f5223ad826"></script>
 <script defer src="/js/07-graficos-cards.js?v=cd28d5329f"></script>
 <script defer src="/js/08-inicio.js?v=ff05dde582"></script>
@@ -410,6 +412,7 @@
 <script defer src="/js/16f-parcerias-caixa.js?v=d4798c1890"></script>
 <script defer src="/js/16l-cliente-ficha.js?v=8259e10dc3"></script>
 <script defer src="/js/16m-incluir-projeto.js?v=edfecb34e8"></script>
+<script defer src="/js/16n-ams-painel.js?v=84bddeb5e5"></script>
 <script defer src="/js/17-metricas-tipo.js?v=73030385f3"></script>
 <script defer src="/js/17b-rentabilidade.js?v=2ca6e73e37"></script>
 <script defer src="/js/18-controladoria-relatorios.js?v=d1ea578815"></script>
@@ -429,13 +432,13 @@
 <script defer src="/js/23b-transferir.js?v=a32280852d"></script>
 <script defer src="/js/24-reunioes-vincular-reclassificar.js?v=1919c8f9f3"></script>
 <script defer src="/js/24b-hoje.js?v=cd23a0c9a7"></script>
-<script defer src="/js/25-ajuda-guias.js?v=5e80454894"></script>
+<script defer src="/js/25-ajuda-guias.js?v=b04c241997"></script>
 <script defer src="/js/25b-reportar.js?v=1a1dc5ea9d"></script>
-<script defer src="/js/25c-ajuda-painel.js?v=1404d721b4"></script>
-<script defer src="/js/26-navegacao.js?v=e0d54e6f00"></script>
+<script defer src="/js/25c-ajuda-painel.js?v=36f5dbbb3d"></script>
+<script defer src="/js/26-navegacao.js?v=1a5371ed31"></script>
 <script defer src="/js/27-exportacao.js?v=89290b9421"></script>
 <script defer src="/js/28-config-metas.js?v=a066ffccc4"></script>
-<script defer src="/js/29-url-topo.js?v=ba8c7c9f4f"></script>
+<script defer src="/js/29-url-topo.js?v=f587c77541"></script>
 <script defer src="/js/30-eventos-boot.js?v=b65dfd3349"></script>
 <script defer src="/js/31-uso.js?v=5672cdbc2c"></script>
 <script defer src="/js/31b-push.js?v=e3a2235c5b"></script>
