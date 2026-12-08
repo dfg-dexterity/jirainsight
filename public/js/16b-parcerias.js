@@ -139,6 +139,7 @@ const PC_MODOS={ pct:['% do dia','%','percentual da meta diária da pessoa — 5
 const PC_MODO_IDS=['pct','dia','mes','total'];
 function pcModo(r){ return PC_MODO_IDS.includes(r&&r.modo)?r.modo:'dia'; }
 function pcEquipe(c){ if(!Array.isArray(c.equipe)) c.equipe=[]; return c.equipe; }
+function pcRegrasR(p){ return (p&&Array.isArray(p.regras))?p.regras:[]; }   // leitor: não cria p.regras
 function pcRegras(p){ if(!p||!Array.isArray(p.regras)) { if(p) p.regras=[]; } return (p&&p.regras)||[]; }
 function pcNovoRec(nome, a){ return { id:pcId('rc'), nome:String(nome||'').slice(0,80), a:a||'', obs:'', regras:[] }; }
 // Trecho novo: começa hoje (ou no início do contrato, se ele ainda não começou) e vai até o fim do contrato
@@ -263,7 +264,7 @@ function pcInicioPeriodoAtual(c){ return pcPeriodo(c,pcYmDaData(c,hojeSP())).ini
 // estimativa mensal (h por mês, rateada pelos dias úteis de cada mês civil — como o modo "h por mês" dos trechos).
 function pcFrPrevistoAuto(c, f, ini, fim){ if(!f||!pcData(ini)||!pcData(fim)||fim<ini) return 0;
   let h=0, tem=false;
-  pcEquipe(c).forEach(p=>pcRegras(p).forEach(r=>{ if(pcRegraFr(c,r)!==f.id) return; tem=true; h+=pcHorasRegra(r,p.a,ini,fim); }));
+  pcEquipeR(c).forEach(p=>pcRegrasR(p).forEach(r=>{ if(pcRegraFr(c,r)!==f.id) return; tem=true; h+=pcHorasRegra(r,p.a,ini,fim); }));   // leitores: não criam equipe/regras (o 🛡 Painel do AMS só lê)
   const est=Math.max(0,Number(f.estMes)||0);
   if(!tem&&est>0&&pcFrTipo(f)==='ams'){ const J=pcFrJanelaAms(c,f); const a=ini>J.de?ini:J.de, b=fim<J.ate?fim:J.ate;
     if(pcData(a)&&pcData(b)&&b>=a){ const rec=pcDiasUteisPorMes(a,b);

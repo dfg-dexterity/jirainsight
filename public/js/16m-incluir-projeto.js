@@ -31,12 +31,14 @@ function ipjAlvoDe(al){ if(!al||!al.id) return null;
   const c=(Array.isArray(cfg.contratos)?cfg.contratos:[]).find(x=>ctItemValido(x)&&x.id===al.id); return c?{ kind:'ct', c }:null; }
 
 // ---------- puras ----------
-function ipjContratos(so){ const hoje=ipjHoje(); const out=[];
+// Quem pode editar cada tipo (hoje abertos a todo identificado; ligam sozinhos se PC_SO_GESTORES/CL_SO_GESTORES forem religados).
+function ipjPodeKind(kind){ try{ return kind==='pc'?(typeof pcPodeEditar!=='function'||!!pcPodeEditar()):(typeof clPodeEditar!=='function'||!!clPodeEditar()); }catch(e){ return true; } }
+function ipjContratos(so){ const hoje=ipjHoje(); const out=[]; const podeCt=ipjPodeKind('ct'), podePc=ipjPodeKind('pc');
   // so: 'ams' = só AMS de cliente (+ parcerias) · 'ct' = só contratos de cliente · 'pc' = só contratos de parceria · '' = todos
-  (Array.isArray(cfg.contratos)?cfg.contratos:[]).forEach(c=>{ if(so==='pc'||!ctItemValido(c)||!c.id) return; const tipo=c.tipo||'ams'; if(so==='ams'&&tipo!=='ams') return;
+  (Array.isArray(cfg.contratos)?cfg.contratos:[]).forEach(c=>{ if(so==='pc'||!podeCt||!ctItemValido(c)||!c.id) return; const tipo=c.tipo||'ams'; if(so==='ams'&&tipo!=='ams') return;
     out.push({ kind:'ct', id:c.id, cod:ctCodCli(c), nome:String(c.cliente||'(sem cliente)'), tipo, tipoRot:IPJ_TIPOS_ROT[tipo]||tipo, vigente:!c.fim||c.fim>=hoje,
       projetos:(Array.isArray(c.projetos)?c.projetos:[]).slice() }); });
-  if(so!=='ct') pcListaR().forEach(c=>{ out.push({ kind:'pc', id:c.id, cod:ipjCodPc(c), nome:String(c.consultoria||'(sem consultoria)'), tipo:'parceria', tipoRot:IPJ_TIPOS_ROT.parceria,
+  if(so!=='ct'&&podePc) pcListaR().forEach(c=>{ out.push({ kind:'pc', id:c.id, cod:ipjCodPc(c), nome:String(c.consultoria||'(sem consultoria)'), tipo:'parceria', tipoRot:IPJ_TIPOS_ROT.parceria,
     vigente:!!c.semFim||!c.fim||c.fim>=hoje, projetos:pcFrentes(c).map(f=>f.proj).filter(Boolean) }); });
   return out; }
 // Todos os contratos (🏢 e 🤝) que já têm o projeto.
@@ -58,6 +60,8 @@ function ipjProjetos(q, alvo){ const busca=ctNorm(q).trim(); const cats=ipjSugCa
 // Tipo efetivo da frente nova: o escolhido; senão o pedido por quem abriu (o.tipo/so); senão o sugerido pela categoria do projeto.
 function ipjFrTipo(st, key){ const C=(st&&st.campos)||{}; if(PC_FR_TIPOS[C.frTipo]) return C.frTipo; if(PC_FR_TIPOS[st&&st.tipoPadrao]) return st.tipoPadrao; return ipjSugTipoFrente(ipjSigDe(key)); }
 function ipjNomePadrao(key){ const p=(Array.isArray(_projetosCache)?_projetosCache:[]).find(x=>x&&x.key===key); return String((p&&p.nome)||key||'').slice(0,90); }
+// Total alocado do contrato COM este projeto: soma só os OUTROS projetos + as horas deste (a mesma conta na validação, na aplicação e no resumo do modal).
+function ipjTotalCom(c,key,h){ return ((c&&c.projetos)||[]).reduce((s,k)=>k===key?s:s+ctAlocDe(c,k),0)+(Number(h)||0); }
 function ipjSigDe(key){ const p=(Array.isArray(_projetosCache)?_projetosCache:[]).find(x=>x&&x.key===key); return p?ctSiglaProj(p):''; }
 
 // st = { alvo:{kind,id}, proj, fid?, campos:{aloc,aumenta,frTipo,frNome,frVh,frEst,frTermos,alA,alDe,alAte,alH} }
@@ -66,6 +70,7 @@ function ipjValida(st){ const erros=[], avisos=[]; const E=(campo,msg,extra)=>er
   if(!R) E('ct', al?'Esse contrato não existe mais — escolha outro.':'Escolha o contrato.');
   if(!key) E('proj','Escolha o projeto do Jira.');
   if(!R||!key) return { ok:false, erros, avisos };
+  if(!ipjPodeKind(R.kind)) E('ct',R.kind==='pc'?'Você não tem permissão para editar contratos de parceria.':'Você não tem permissão para editar contratos de clientes.');
   const c=R.c, hoje=ipjHoje(); const cod=ipjCodDe(R.kind,c);
   const onde=ipjOndeEsta(key);
   const aqui=onde.filter(x=>x.kind===R.kind&&x.id===c.id);
@@ -79,7 +84,7 @@ function ipjValida(st){ const erros=[], avisos=[]; const E=(campo,msg,extra)=>er
     const tipo=c.tipo||'ams';
     if(tipo==='horas'){ const a=ipjNum(C.aloc);
       if(a.ruim||(a.v!=null&&a.v<0)) E('aloc','Horas a alocar: um número maior ou igual a 0.');
-      else { const h=a.v||0; const tot=ctAlocTotal(c)+h; const cap=Number(c.horasContratadas)||0;
+      else { const h=a.v||0; const tot=ipjTotalCom(c,key,h); const cap=Number(c.horasContratadas)||0;
         if(h>0&&tot>cap+0.001&&!C.aumenta) E('aloc',`A alocação (${ipjH(tot)}) passa das horas contratadas (${ipjH(cap)}) — tire horas de outro projeto ou marque “aumentar o total do contrato”.`); } }
     else if((tipo==='projeto'||tipo==='bolsa')&&Array.isArray(c.projetos)&&c.projetos.length) avisos.push(`O total de ${ipjH(c.horasContratadas)} do contrato vale para os projetos juntos (já tem ${c.projetos.join(', ')}).`);
   } else if(!fid){
@@ -105,7 +110,7 @@ function ipjAplica(st){ const R=ipjAlvoDe(st.alvo); const key=String(st.proj||''
   if(R.kind==='ct'){
     if(!Array.isArray(c.projetos)) c.projetos=[]; c.projetos.push(key); resumo='projeto incluído';
     if((c.tipo||'ams')==='horas'){ const h=ipjNum(C.aloc).v||0;
-      if(h>0){ const tot=ctAlocTotal(c)+h; if(!c.alocacao||typeof c.alocacao!=='object') c.alocacao={};
+      if(h>0){ const tot=ipjTotalCom(c,key,h); if(!c.alocacao||typeof c.alocacao!=='object') c.alocacao={};
         if(C.aumenta&&tot>(Number(c.horasContratadas)||0)+0.001) c.horasContratadas=Math.round(tot*100)/100;
         c.alocacao[key]=h; resumo=`${ipjH(h)} alocadas`; }
       else resumo='sem horas alocadas ainda'; }
@@ -177,6 +182,9 @@ function ipjSecProjHTML(){ const key=_ipj.proj;
     return `<div class="ipj-tit">② Projeto</div>${ipjChip('proj',`<b>${esc(key)}</b> ${esc((p&&p.nome)||'')}${p&&p.categoria?` <span class="muted small">· ${esc(p.categoria)}</span>`:''}`,'data-ipj-troca="proj"')}`; }
   return `<div class="ipj-tit">② Projeto</div><input type="search" id="ipj-q" class="ipj-q" placeholder="🔎 buscar projeto do Jira (chave, nome ou categoria)" value="${escA(_ipj.q)}" autocomplete="off" aria-label="Buscar projeto">
     <div id="ipj-lista" class="ipj-lista" role="listbox">${ipjListaProjHTML()}</div>`; }
+// Dica do "não achei o projeto": leitura contida pelo limite de 20 s do servidor (limitado) ≠ conta de serviço sem acesso.
+function ipjDicaAcesso(){ const m=window._projetosMeta; if(m&&m.limitado) return 'A lista acabou de ser relida (o servidor só consulta o Jira de novo a cada 20 s) — tente de novo em alguns segundos.';
+  return 'Se o projeto existe e não aparece, a conta de serviço do painel não tem acesso a ele no Jira.'; }
 function ipjHoraMeta(){ const m=window._projetosMeta; if(!m) return ''; let h=''; if(m.em){ const d=new Date(m.em); if(!isNaN(d)) h=' às '+d.toLocaleTimeString('pt-BR',{ hour:'2-digit', minute:'2-digit' }); }
   return `catálogo lido${h} · ${m.total} projeto(s)${m.truncado?' · ⚠ só os primeiros 500 — o resto não aparece':''}`; }
 function ipjRelerBtn(){ return `<button type="button" class="btn rt-step" data-ipj-reler ${_ipj.relendo?'disabled':''}>${_ipj.relendo?'lendo…':'↻ reler os projetos do Jira'}</button>`; }
@@ -186,7 +194,7 @@ function ipjListaProjHTML(){
   const linha=(it)=>{ const outros=it.em.filter(x=>!(alvo&&x.kind===alvo.kind&&x.id===alvo.id));
     return `<button type="button" class="ipj-l${it.noAlvo?' ipj-ja':''}" data-ipj-p="${escA(it.k)}" role="option"><b>${esc(it.k)}</b> ${esc(it.nome)} <span class="muted small">${it.sig?'('+esc(it.sig)+')':'(sem categoria)'}</span>${it.noAlvo?' <span class="ad-proj-outro">já neste contrato</span>':''}${outros.length?` <span class="ad-proj-outro" data-tip="Já está em ${escA(outros.map(x=>x.cod).join(', '))} — a receita do projeto usa só um dos contratos">já em ${esc(outros.map(x=>x.cod).join(', '))}</span>`:''}</button>`; };
   let html='';
-  if(!L.total){ html=`<div class="muted small" id="ipj-vazio">Nenhum projeto${b?` com “${esc(b)}”`:''} no catálogo. Criou agora no Jira? ${ipjRelerBtn()}<br>Se o projeto existe e não aparece, a conta de serviço do painel não tem acesso a ele no Jira.</div>`; }
+  if(!L.total){ html=`<div class="muted small" id="ipj-vazio">Nenhum projeto${b?` com “${esc(b)}”`:''} no catálogo. Criou agora no Jira? ${ipjRelerBtn()}<br>${esc(ipjDicaAcesso())}</div>`; }
   else {
     const mostraOutros=!!(b||_ipj.mais||!L.sug.length); const lista=L.sug.concat(mostraOutros?L.outros:[]);
     html=lista.slice(0,IPJ_MAX_LISTA).map(linha).join('');
@@ -220,7 +228,7 @@ function ipjPasso3HTML(){ const R=_ipj.alvo?ipjAlvoDe(_ipj.alvo):null; if(!R||!_
       <div class="campo"><label for="ipj-al-h">Horas por dia útil</label><input type="text" inputmode="decimal" id="ipj-al-h" value="${escA(C.alH)}" style="max-width:100px"></div></div></details>`:''}`; }
   return `<div class="ipj-tit">③ O que este contrato precisa</div>${corpo}`; }
 // Linha "a alocar: X h de Y" + a caixa de aumentar o total (só quando passa).
-function ipjAlocResHTML(c){ const C=_ipj.campos; const a=ipjNum(C.aloc); const h=(a.ruim||a.v==null)?0:Math.max(0,a.v); const ja=ctAlocTotal(c); const cap=Number(c.horasContratadas)||0; const tot=ja+h;
+function ipjAlocResHTML(c){ const C=_ipj.campos; const a=ipjNum(C.aloc); const h=(a.ruim||a.v==null)?0:Math.max(0,a.v); const ja=ctAlocTotal(c); const cap=Number(c.horasContratadas)||0; const tot=ipjTotalCom(c,_ipj.proj,h);
   const sobra=cap-ja; let html=`Alocado hoje: <b>${esc(ipjH(ja))}</b> de ${esc(ipjH(cap))} (sobram ${esc(ipjH(Math.max(0,sobra)))}).`;
   if(h>0&&tot>cap+0.001) html+=` <span class="neg">Com este projeto: ${esc(ipjH(tot))} — passa ${esc(ipjH(tot-cap))}.</span>
     <label class="check"><input type="checkbox" id="ipj-aumenta" ${C.aumenta?'checked':''}> aumentar o total do contrato para ${esc(ipjH(tot))}</label>`;
@@ -243,18 +251,33 @@ function ipjReler(){ if(!ipjAberto()||_ipj.relendo) return; _ipj.relendo=true; _
 function ipjAbreContrato(al){ if(!al) return; _ipj=null; fechaModal();
   if(al.kind==='pc'){ estado.parcerias.aba={ id:al.id, qual:'proj' }; estado.parcerias.destaque=al.id; vaiPara('parcerias'); }
   else { if(!estado.admin) estado.admin={}; estado.admin.editId=al.id; vaiPara('admin'); } }
-function ipjConfirma(){ if(!ipjAberto()||_ipj.gravando) return;
-  const st=ipjEstadoDe(); const V=ipjValida(st);
-  if(!V.ok){ const e=V.erros[0]; let msg=e.msg; ipjMostraFb(msg,e.campo);
-    if(e.abre){ const fb=document.getElementById('ipj-fb'); if(fb){ fb.innerHTML=`${esc(msg)} <button type="button" class="btn rt-step" data-ipj-abre-ct="${escA(e.abre.kind+':'+e.abre.id)}">abrir o contrato</button>`; } }
-    return; }
+function ipjErroConfirma(V){ const e=V.erros[0]; ipjMostraFb(e.msg,e.campo);
+  if(e.abre){ const fb=document.getElementById('ipj-fb'); if(fb){ fb.innerHTML=`${esc(e.msg)} <button type="button" class="btn rt-step" data-ipj-abre-ct="${escA(e.abre.kind+':'+e.abre.id)}">abrir o contrato</button>`; } } }
+// 🔀 O formulário de edição ABERTO do mesmo contrato de cliente (🏢 ✏️) precisa saber do projeto recém-incluído — senão o "Salvar alterações" o apaga.
+function ipjSincronizaForm(res, c){ try{ const ad=estado.admin; const f=ad&&ad.form; if(!f||res.kind!=='ct'||f.chave!=='e:'+res.id) return;
+  f.marc[res.key]=true; if(f.origMarc) f.origMarc[res.key]=true;
+  const h=ctAlocDe(c,res.key); if(h>0){ f.aloc[res.key]=h; if(f.origAloc) f.origAloc[res.key]=h; }
+  if(f.campos&&Number(c.horasContratadas)>0&&(c.tipo||'ams')==='horas'){ const t=String(c.horasContratadas); if(f.campos.horas!==t&&String(f.campos.horas)===String((f.orig||{}).horas)){ f.campos.horas=t; if(f.orig) f.orig.horas=t; } }
+}catch(e){} }
+async function ipjConfirma(){ if(!ipjAberto()||_ipj.gravando) return;
+  let V=ipjValida(ipjEstadoDe());
+  if(!V.ok){ ipjErroConfirma(V); return; }
   if(!idApontar()){ const o=Object.assign({}, _ipj.o||{}, { proj:_ipj.proj }); if(_ipj.alvo){ delete o.ct; delete o.pc; o[_ipj.alvo.kind]=_ipj.alvo.id; if(_ipj.fid) o.fid=_ipj.fid; }
     abreIdentidade('incluir um projeto em um contrato', { depois:()=>ipjAbre(o) }); return; }
-  _ipj.gravando=true;
+  _ipj.gravando=true; const meu=_ipj;
+  // 🔀 duas sessões incluindo projetos DIFERENTES no mesmo contrato: a lista de projetos é um valor só na mescla da config — relê a config do servidor
+  // (carregaCfgRemota já mescla as edições locais pendentes) ANTES de aplicar, e confere tudo de novo no contrato vivo. Sem rede, segue como antes.
+  try{ await carregaCfgRemota(); }catch(e){}
+  if(_ipj!==meu||!ipjAberto()) return;
+  const R0=ipjAlvoDe(_ipj.alvo);
+  if(!R0){ _ipj.gravando=false; ipjMostraFb('Esse contrato não existe mais (foi removido noutra sessão) — nada foi salvo. Escolha outro contrato.','ct'); return; }
+  const st=ipjEstadoDe(); V=ipjValida(st);
+  if(!V.ok){ _ipj.gravando=false; ipjErroConfirma(V); return; }
   const res=ipjAplica(st); if(!res){ _ipj.gravando=false; ipjMostraFb('Não consegui incluir: o contrato mudou — feche e abra de novo.'); return; }
   const R=ipjAlvoDe(st.alvo);
   logAcao({ acao:res.kind==='pc'?'parc-incluir-projeto':'contrato-incluir-projeto', t:'', de:res.cod, para:`${res.key} · ${res.resumo}`, ok:true }, false);
   if(res.kind==='pc'&&R) pcLog(R.c,'projeto',`projeto do Jira incluído: ${res.key} · ${res.resumo}`);
+  if(R) ipjSincronizaForm(res, R.c);
   salvaCfg();
   const depois=_ipj.depois; _ipj=null; fechaModal();
   if(res.kind==='pc'){ estado.parcerias.aba={ id:res.id, qual:'proj' }; estado.parcerias.destaque=res.id; }

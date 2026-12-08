@@ -267,11 +267,14 @@ export default async function handler(req, res) {
     if (consDe) return await listarConsultorias(consDe, res);
 
     // ↻ reler (2026-12-08): nocache=1 refaz o catálogo, no máximo 1 vez a cada 20 s por instância.
-    let forca = false;
-    if (String((req.query && req.query.nocache) || '') === '1' && Date.now() - _ultimoNocacheCat >= NOCACHE_CAT_MS) { forca = true; _ultimoNocacheCat = Date.now(); }
+    // O relógio só anda depois de uma leitura que DEU CERTO (leitura que falha não trava a próxima) e `limitado:true` avisa a tela
+    // de que este pedido foi contido pelo limite (a lista veio do cache) — "tente de novo em alguns segundos", não "sem acesso".
+    let forca = false; let limitado = false;
+    if (String((req.query && req.query.nocache) || '') === '1') { if (Date.now() - _ultimoNocacheCat >= NOCACHE_CAT_MS) forca = true; else limitado = true; }
     const projetos = semArquivados(await carregaCatalogoProjetos(forca));
+    if (forca) _ultimoNocacheCat = Date.now();
     const meta = catalogoMeta() || {};
-    return json(res, 200, { projetos, geradoEm: meta.em || '', total: projetos.length, truncado: !!meta.truncado });
+    return json(res, 200, { projetos, geradoEm: meta.em || '', total: projetos.length, truncado: !!meta.truncado, limitado });
   } catch (err) {
     return json(res, 500, { erro: String(err && err.message ? err.message : err) });
   }
