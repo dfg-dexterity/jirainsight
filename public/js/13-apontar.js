@@ -1299,11 +1299,28 @@ function projNome(k){
 function projCod(k){ const key=String(k==null?'':k).trim(); return (key&&projNome(key)!==key)?` (${key})`:''; }
 // Nome + código, para tooltips e listas de apoio.
 function projNomeCod(k){ const key=String(k==null?'':k).trim(); return projNome(key)+projCod(key); }
-function garanteProjetos(){
+let _projetosSeq=0, _projetosAplicada=0;   // nº da última releitura FORÇADA pedida / aplicada: resposta de uma leitura que começou antes de uma forçada já aplicada nunca a sobrescreve
+function garanteProjetos(forca){
+  const seq=forca?++_projetosSeq:_projetosSeq;
+  if(forca){
+    _projetosPromise=null;
+    return fetch('/api/projetos?nocache=1').then(r=>{ if(!r.ok) throw new Error('catálogo '+r.status); return r.json(); }).then(j=>{
+      if(!j||!Array.isArray(j.projetos)) throw new Error('catálogo inválido');
+      if(seq<_projetosAplicada) return _projetosCache||j.projetos;   // uma releitura forçada MAIS NOVA já respondeu: esta, mais velha, nunca sobrescreve
+      _projetosAplicada=seq;
+      const ps=j.projetos; _projetosCache=ps; _projNomeMap=null;
+      if(estado.planejar) estado.planejar.projetos=ps;
+      window._projetosMeta={em:j.geradoEm||'',total:typeof j.total==='number'?j.total:ps.length,truncado:!!j.truncado,limitado:!!j.limitado};
+      return ps;
+    });
+  }
   if(estado.planejar && estado.planejar.projetos){ _projetosCache=estado.planejar.projetos; return Promise.resolve(estado.planejar.projetos); }
   if(!_projetosPromise){
     _projetosPromise=fetch('/api/projetos').then(r=>r.json()).then(j=>{
-      const ps=j.projetos||[]; _projetosCache=ps;
+      const ps=j.projetos||[];
+      if(seq<_projetosAplicada&&Array.isArray(_projetosCache)) return _projetosCache;   // uma releitura forçada mais nova já respondeu
+      _projetosCache=ps;
+      window._projetosMeta={em:j.geradoEm||'',total:typeof j.total==='number'?j.total:ps.length,truncado:!!j.truncado};
       if(estado.planejar && !estado.planejar.projetos) estado.planejar.projetos=ps;
       return ps;
     });

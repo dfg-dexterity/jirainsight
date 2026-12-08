@@ -119,7 +119,7 @@ const estado = { periodo:'7d', vista:'acoes', tempo:null, atividade:null, usuari
     semHoras:null, shCarregando:false },  // concluídos SEM horas apontadas (30d)
   // Administração (cadastro de contratos/clientes/valor-hora).
   // acessos = 🔐 contas do portal do cliente, carregadas sob demanda por contrato
-  admin:{ editId:null, acessos:{}, acessosAbertos:{} },
+  admin:{ editId:null, acessos:{}, acessosAbertos:{}, ftipo:'todos', tipoIni:'', ciclosAbertos:false },
   // Ranking: aba ativa (apontamento clássico | engajamento & uso do Jira).
   ranking:{ aba:'apontamento', faixa:'semana', tempoPer:{}, carregandoPer:'' },
   // 🕵️ Auditoria de Tickets (apontamentos × validações TI-04-014, por pessoa).
@@ -141,6 +141,7 @@ const estado = { periodo:'7d', vista:'acoes', tempo:null, atividade:null, usuari
   // ref = data de referência do ciclo em exibição (vazio = ciclo vigente/hoje); guarda também
   // pessoas/projetos/resumos do intervalo para drill-down por tipo e memória de apontamentos.
   ams:{ dados:null, pessoas:{}, projetos:{}, resumos:{}, range:'', carregando:false, erro:'', ref:'', sel:'' },
+  amp:{ tempo:null, lendo:false, erro:'' },   // 🛡 Painel do AMS (16n): a leitura de consumo sob demanda
   planejamento:{ draft:null, aba:'editor', carregandoEpicos:false, _carregandoProjs:false, real:{ range:'', wl:null, carregando:false, erro:'' } },
   alocacao:{ rows:null, _cp:false, pessNovas:[], gran:'semana', visao:'pessoa', fSkill:'', fProj:'', gz:22, sim:[], find:{ ini:'', fim:'', h:20, skill:'', rot:'Novo projeto' }, real:{ range:'', wl:null, carregando:false, erro:'' }, semAberta:{} },
   // Resumo de atividades por IA (aba Resumo). Cache por período+filtros (chave).
@@ -1069,7 +1070,7 @@ function barlist(obj, fmt, cor, limite, titleFn, labelFn, opts){
 const VCHROME={
   visao:{per:1,exp:1}, acoes:{}, resumo:{per:1,fil:1,exp:1}, timesheet:{per:1,fil:1,exp:1},
   ranking:{per:1,fil:1,exp:1}, tickets:{per:1,fil:1,exp:1}, qualidade:{}, receita:{per:1,exp:1}, controladoria:{},
-  ams:{exp:1}, apontar:{}, rateio:{}, planejar:{}, ondecrio:{}, meustickets:{}, reclassificar:{},
+  ams:{exp:1}, amspainel:{}, apontar:{}, rateio:{}, planejar:{}, ondecrio:{}, meustickets:{}, reclassificar:{},
   reuvinc:{}, gestao:{}, alertas:{}, admin:{}, clficha:{}, parcerias:{}, parctime:{}, config:{}, audit:{}, meudia:{}, analytics:{}, relatorios:{}, metricas:{exp:1}, rentab:{}, meutempo:{}, cronograma:{exp:1}, mencoes:{}, inbox:{}, projetos:{}, agenda:{}, chamadas:{}, minhasemana:{}, prioridades:{}, roadmap:{}, planrel:{}, uso:{}, gp:{}, statusrep:{}, cockpit:{}, bloqueios:{}, portal:{}, hoje:{}, hojetime:{}, dash:{}, dashfin:{}, dashhoras:{}, dashsaude:{}, dashtime:{}, dashdisc:{} };
 function aplicaChrome(){
   const c=VCHROME[estado.vista]||{per:1,fil:1,exp:1};

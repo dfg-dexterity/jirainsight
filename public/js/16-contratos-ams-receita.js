@@ -119,9 +119,12 @@ function amsResumoChamado(k){ return (estado.ams&&estado.ams.resumos&&estado.ams
 function amsInfoChamado(k){ return (estado.ams&&estado.ams.infos&&estado.ams.infos[k])||null; }
 function amsNumCliente(k){ const i=amsInfoChamado(k); return (i&&i.cc)||''; }
 // Contrato AMS em exibição — a aba mostra um cliente por vez (seleção em estado.ams.sel).
+// A lista de contratos AMS da tela 🧮 (a MESMA no desenho e nos handlers de ◀/▶ e "faturado"): um AMS ainda sem projeto também entra (com o convite a incluir o projeto).
+function amsListaTela(){ return (Array.isArray(cfg.contratos)?cfg.contratos:[]).filter(c=>c&&c.tipo==='ams'); }
+// Sem seleção válida, prefere um AMS COM projetos (o link "AMS →" da Início cai num contrato útil); só então o primeiro.
 function amsContratoSel(amsList){
   const id=(estado.ams&&estado.ams.sel)||'';
-  return amsList.find(c=>c.id===id) || amsList[0] || null;
+  return amsList.find(c=>c.id===id) || amsList.find(c=>Array.isArray(c.projetos)&&c.projetos.length) || amsList[0] || null;
 }
 // Chamados do ciclo — os tickets PRINCIPAIS (sub-tarefas somadas), do maior para o menor.
 function amsChamadosCiclo(c, cyc){ return amsIndice(c,cyc).lista; }
@@ -401,8 +404,9 @@ function ctFormEstado(edit){
     const e=edit||null;
     const sel0=(e&&e.clienteId&&clDe(e.clienteId))?e.clienteId:'';
     const campos=ctCamposDe(e);
-    ad.form={ chave, tipo:(e&&e.tipo)||'ams', tipo0:(e&&e.tipo)||'ams', marc, aloc, busca:'', todos:false,
-      campos, orig:Object.assign({},campos),
+    const tipoNovo=(!e&&TIPOS_CONTRATO.some(x=>x[0]===ad.tipoIni))?ad.tipoIni:'ams'; if(!e) ad.tipoIni='';   // 🛡 o painel do AMS abre o formulário novo já em AMS (tipoIni é usado uma vez)
+    ad.form={ chave, tipo:(e&&e.tipo)||tipoNovo, tipo0:(e&&e.tipo)||tipoNovo, marc, aloc, busca:'', todos:false,
+      campos, orig:Object.assign({},campos), origMarc:Object.assign({},marc), origAloc:Object.assign({},aloc),
       ciclo:{ sel:sel0, orfao:!!(e&&e.clienteId&&!sel0), tocado:false, origem:!!sel0, sug:false } };
   } else if(ad.editId&&edit&&ad.form.orig){
     // 🔀 o contrato mudou noutra sessão (mescla da config) com o formulário aberto: o campo que a pessoa NÃO mexeu
@@ -412,6 +416,17 @@ function ctFormEstado(edit){
     // (/^cl[A-Z]/ = clFecha, clFatDia e clInicio, do ciclo novo — não do contrato; o nome do cliente acompanha a versão nova)
     Object.keys(novo).forEach(k=>{ if(/^cl[A-Z]/.test(k)) return; if(String(f.campos[k])===String(f.orig[k])&&String(novo[k])!==String(f.orig[k])){ f.campos[k]=novo[k]; f.orig[k]=novo[k]; } });
     const t=edit.tipo||'ams'; if(f.tipo===f.tipo0&&t!==f.tipo0){ f.tipo=t; f.tipo0=t; }
+    // 🔀 projetos marcados e horas alocadas: o que a pessoa NÃO mexeu acompanha o contrato vivo — um projeto incluído por outra tela
+    // (＋ Incluir projeto) ou por outra sessão não pode ser apagado ao "Salvar alterações" com o formulário que estava aberto.
+    if(f.origMarc&&f.origAloc){
+      const nm={}; (Array.isArray(edit.projetos)?edit.projetos:[]).forEach(k=>{ nm[k]=true; });
+      const na={}; Object.keys(edit.alocacao||{}).forEach(k=>{ const h=ctAlocDe(edit,k); if(h>0) na[k]=h; });
+      new Set([...Object.keys(f.marc),...Object.keys(f.origMarc),...Object.keys(nm)]).forEach(k=>{
+        if(!!f.marc[k]===!!f.origMarc[k]&&!!nm[k]!==!!f.origMarc[k]){ if(nm[k]){ f.marc[k]=true; f.origMarc[k]=true; } else { delete f.marc[k]; delete f.origMarc[k]; } } });
+      new Set([...Object.keys(f.aloc),...Object.keys(f.origAloc),...Object.keys(na)]).forEach(k=>{
+        if((Number(f.aloc[k])||0)===(Number(f.origAloc[k])||0)&&(Number(na[k])||0)!==(Number(f.origAloc[k])||0)){
+          if(na[k]>0){ f.aloc[k]=na[k]; f.origAloc[k]=na[k]; } else { delete f.aloc[k]; delete f.origAloc[k]; } } });
+    }
   }
   return ad.form;
 }
@@ -426,20 +441,27 @@ function ctProjRotulo(tipo){
 function ctProjListaHTML(f){
   if(!_projetosCache) return '<div class="muted small">Carregando projetos do Jira…</div>';
   const cats=CT_CATS[f.tipo]||[]; const busca=ctNorm(f.busca).trim();
-  const lista=(_projetosCache||[]).filter(p=>{ const marc=!!f.marc[p.key]; const sig=ctSiglaProj(p);
-    if(!marc&&sig==='ARQ') return false;                         // arquivado só fica se já estava no contrato
-    if(!marc&&!f.todos&&!cats.includes(sig)) return false;       // fora das categorias do tipo: a um clique ("mostrar todos")
+  // a categoria só ORDENA e sugere: com busca ela não esconde nada (um projeto de outra categoria ou sem categoria também se acha pelo nome/chave)
+  const achados=(_projetosCache||[]).filter(p=>{ const marc=!!f.marc[p.key]; const sig=ctSiglaProj(p);
+    if(!marc&&sig==='ARQ'&&!busca) return false;                 // arquivado só aparece se já estava no contrato ou se foi buscado
     if(busca&&!ctNorm(`${p.key} ${p.nome||''} ${p.categoria||''}`).includes(busca)) return false;
-    return true; }).sort((a,b)=>((f.marc[b.key]?1:0)-(f.marc[a.key]?1:0))||a.key.localeCompare(b.key));
-  if(!lista.length) return `<div class="muted small" id="ad-projs">${busca?`Nenhum projeto com “${esc(f.busca)}”.`
-    :`Nenhum projeto das categorias <b>${esc(cats.join(', '))}</b> no Jira — marque <b>mostrar todos os projetos</b>.`}</div>`;
+    return true; });
+  const fora=(p)=>!f.marc[p.key]&&!cats.includes(ctSiglaProj(p));
+  const todosVis=f.todos||!!busca;
+  const lista=achados.filter(p=>todosVis||!fora(p)).sort((a,b)=>((f.marc[b.key]?1:0)-(f.marc[a.key]?1:0))||a.key.localeCompare(b.key));
+  const nFora=todosVis?0:achados.filter(fora).length;
+  const mais=nFora?`<div class="ad-proj-mais"><button type="button" class="btn rt-step" data-ad-proj-mais>＋ ${nFora} projeto(s) de outras categorias — mostrar</button></div>`:'';
+  const meta=(typeof ipjHoraMeta==='function')?ipjHoraMeta():'';
+  const rodape=`<div class="muted small ad-proj-cat">${meta?esc(meta)+' · ':''}<button type="button" class="btn rt-step" data-ad-proj-reler>↻ reler os projetos do Jira</button></div>`;
+  if(!lista.length) return `<div class="muted small" id="ad-projs">${busca?`Nenhum projeto com “${esc(f.busca)}”. Criou agora no Jira? <button type="button" class="btn rt-step" data-ad-proj-reler>↻ reler os projetos do Jira</button> ${esc(typeof ipjDicaAcesso==='function'?ipjDicaAcesso():'Se o projeto existe e não aparece, a conta de serviço do painel não tem acesso a ele no Jira.')}`
+    :`Nenhum projeto das categorias <b>${esc(cats.join(', '))}</b> no Jira — marque <b>mostrar todos os projetos</b>.`}</div>${mais}${rodape}`;
   const tagBase=(p)=>{ const sig=ctSiglaProj(p); return sig&&!cats.includes(sig)?` <span class="muted small" data-tip="${escA(p.categoria||'sem categoria')}">(${esc(sig)})</span>`:(!sig?' <span class="muted small">(sem categoria)</span>':''); };
   const tag=(p)=>{ const o=ctOutroContrato(p.key, estado.admin.editId||null); return tagBase(p)+(o?` <span class="ad-proj-outro" data-tip="${escA('Este projeto já está no contrato '+ctCodCli(o)+' — a receita do projeto usa só um dos dois')}">já em ${esc(ctCodCli(o))}</span>`:''); };
   if(f.tipo!=='horas') return `<div class="rg-pessoas" id="ad-projs">${lista.map(p=>
-    `<label class="check"><input type="checkbox" data-ad-proj="${escA(p.key)}" ${f.marc[p.key]?'checked':''}> ${esc(p.nome||p.key)} (${esc(p.key)})${tag(p)}</label>`).join('')}</div>`;
+    `<label class="check"><input type="checkbox" data-ad-proj="${escA(p.key)}" ${f.marc[p.key]?'checked':''}> ${esc(p.nome||p.key)} (${esc(p.key)})${tag(p)}</label>`).join('')}</div>${mais}${rodape}`;
   return `<div class="ad-aloc-lista" id="ad-projs">${lista.map(p=>{ const on=!!f.marc[p.key];
     return `<div class="ad-aloc-l${on?' on':''}"><label class="check"><input type="checkbox" data-ad-proj="${escA(p.key)}" ${on?'checked':''}> ${esc(p.nome||p.key)} (${esc(p.key)})${tag(p)}</label>
-      <span class="ad-aloc-h"><input type="number" min="0" step="1" data-ad-aloc="${escA(p.key)}" value="${on&&f.aloc[p.key]?escA(String(f.aloc[p.key])):''}" placeholder="${on?'a alocar':'—'}" ${on?'':'disabled'} aria-label="Horas alocadas em ${escA(p.key)}"> h</span></div>`; }).join('')}</div>`;
+      <span class="ad-aloc-h"><input type="number" min="0" step="1" data-ad-aloc="${escA(p.key)}" value="${on&&f.aloc[p.key]?escA(String(f.aloc[p.key])):''}" placeholder="${on?'a alocar':'—'}" ${on?'':'disabled'} aria-label="Horas alocadas em ${escA(p.key)}"> h</span></div>`; }).join('')}</div>${mais}${rodape}`;
 }
 // Total alocado no formulário × horas contratadas — a mesma conta valida o salvar.
 function ctAlocForm(){
@@ -546,14 +568,14 @@ function ctVerDadosHTML(c, pref, pode){
       <button class="btn" data-ctv-fecha="1">Fechar</button></div>`;
 }
 // Tabela-resumo: `cols(c)` devolve {cod,nome,tipo,sit,vh,horas,proj} já em texto/HTML seguro.
-function ctListaHTML(itens, pref, pode, cols, titulo){
+function ctListaHTML(itens, pref, pode, cols, titulo, extra){
   const linhas=itens.map(c=>{ const id=c.id?escA(c.id):''; const acoes=`<button class="btn rt-step" data-ctv="${pref}|${id}" data-tip="Ver todos os dados deste contrato">👁 ver</button>${pode&&id?`<button class="btn rt-step" data-${pref}-edit="${id}">✏️ editar</button><button class="btn rt-step" data-${pref}-dup="${id}" data-tip="Abre um contrato novo já preenchido com os dados deste">⧉</button><button class="btn rt-step" data-${pref}-del="${id}">🗑 remover</button>`:''}`;
     try{ const x=cols(c);
       return `<tr data-ct-linha="${id}"><td><span class="badge ct-cod">${esc(x.cod)}</span></td><td><b>${esc(x.nome)}</b></td><td>${x.tipo}</td><td>${x.sit}</td><td class="num">${x.vh}</td><td>${x.horas}</td><td>${x.proj}</td><td class="ct-l-acoes">${acoes}</td></tr>`; }
     catch(e){ try{ console.error('[contratos] linha', c&&c.id, e); }catch(_){}
       return `<tr data-ct-linha="${id}" class="ct-l-falha"><td><span class="badge ct-cod">${esc(String(c.cod||'—'))}</span></td><td><b>${esc(String(c.cliente||c.consultoria||'(sem nome)'))}</b></td><td colspan="5"><span class="rp-neg small">⚠ dado inesperado: ${esc(String(e&&e.message||e))}</span></td><td class="ct-l-acoes">${acoes}</td></tr>`; } }).join('');
   return `<div class="card full ct-lista"><h2>${titulo} <span>${itens.length} contrato(s) · 👁 ver todos os dados${pode?' · ✏️ editar · 🗑 remover':''}</span></h2>
-    ${itens.length?`<div class="scroll-x"><table class="mp-tab-mini ct-l-tab"><thead><tr><th>ID</th><th>Nome</th><th>Tipo</th><th>Situação</th><th class="num">Valor-hora</th><th>Horas</th><th>Projetos</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>`:'<div class="estado">Nenhum contrato cadastrado ainda.</div>'}</div>`;
+    ${extra||''}${itens.length?`<div class="scroll-x"><table class="mp-tab-mini ct-l-tab"><thead><tr><th>ID</th><th>Nome</th><th>Tipo</th><th>Situação</th><th class="num">Valor-hora</th><th>Horas</th><th>Projetos</th><th></th></tr></thead><tbody>${linhas}</tbody></table></div>`:'<div class="estado">Nenhum contrato cadastrado ainda.</div>'}</div>`;
 }
 // Cartão simples quando o cartão completo não pôde ser montado: os dados básicos, o motivo e as ações.
 function ctCardFalhaHTML(c, e, pref, pode){
@@ -627,7 +649,7 @@ function ctCicloAtualiza(){
   const ci=f.ciclo; if(ci.sel&&ci.sel!=='__novo'&&!clDe(ci.sel)){ ci.sel=''; ci.orfao=true; }
   const foco=ctFocoGuarda(/^ad-(cl-|cliente-id)/); w.innerHTML=ctCicloCampoHTML(f); ctFocoRestaura(foco); ctCicloPrevia();
 }
-function ctCicloVer(id){ _clSt.cal=id; clRender(); setTimeout(()=>{ const c=document.querySelector('[data-cl-card="'+id+'"]'); if(c) c.scrollIntoView({behavior:'smooth',block:'center'}); },40); }
+function ctCicloVer(id){ _clSt.cal=id; estado.admin.ciclosAbertos=true; const dt=document.getElementById('ad-ciclos-det'); if(dt) dt.open=true; clRender(); setTimeout(()=>{ const c=document.querySelector('[data-cl-card="'+id+'"]'); if(c) c.scrollIntoView({behavior:'smooth',block:'center'}); },40); }
 // Linha "Ciclo de faturamento" do cartão do contrato (os três tipos).
 function ctCicloLinha(c){
   const cl=c.clienteId?clDe(c.clienteId):null; let dd;
@@ -654,6 +676,13 @@ function ctRemoveTxt(c){
   const cl=c.clienteId?clDe(c.clienteId):null; if(cl) L.push(`• o ciclo de faturamento do cliente (${cl.nome}) continua cadastrado`);
   return L.join('\n'); }
 
+// ↻ reler o catálogo de projetos do Jira (projeto criado agora no Jira não está no catálogo da sessão).
+function ctProjReler(btn){ const ad=estado.admin; if(!ad||ad.relendo) return; ad.relendo=true;
+  document.querySelectorAll('[data-ad-proj-reler]').forEach(b=>{ b.disabled=true; b.textContent='lendo…'; });
+  garanteProjetos(true).then(()=>{ ad.relendo=false; if(estado.vista==='admin'&&ad.form) ctProjAtualiza(); })
+    .catch(()=>{ ad.relendo=false; document.querySelectorAll('[data-ad-proj-reler]').forEach(b=>{ b.disabled=false; b.textContent='↻ reler os projetos do Jira'; }); try{ toast('Não consegui reler os projetos do Jira agora — tente de novo.','warn'); }catch(e){} }); }
+// 🗓 o bloco dos ciclos fica recolhido quando já há cliente cadastrado; o toque no resumo só anota (o `toggle` não borbulha: escuta em captura).
+document.addEventListener('toggle',(e)=>{ const d=e.target; if(!d||d.id!=='ad-ciclos-det') return; const ad=estado.admin; if(!ad||!!ad.ciclosAbertos===d.open) return; ad.ciclosAbertos=d.open; },true);
 function ctProjAtualiza(){
   const w=document.getElementById('ad-projs-wrap'); const f=estado.admin.form; if(!w||!f) return;
   w.innerHTML=ctProjListaHTML(f);
@@ -729,6 +758,7 @@ function renderAdmin(){
     const vh=Number(c.valorHora)||0;
     const semProj=!(c.projetos||[]).length;
     const dl=(l,v)=>`<div class="ams-dl"><div class="dt">${l}</div><div class="dd">${v}</div></div>`;
+    const btnProj=`<button type="button" class="btn rt-step ad-mais-proj" data-ipj-abre data-ipj-ct="${escA(c.id)}" data-tip="Inclui um projeto do Jira neste contrato (com busca, sem precisar abrir o formulário)">＋ projeto</button>`;
     const cicloL=ctCicloLinha(c); const vigTxt=c.inicio?`${esc(fmtBR(c.inicio))}${c.fim?` → ${esc(fmtBR(c.fim))}`:''}`:(c.fim?`até ${esc(fmtBR(c.fim))}`:'—');
     let detalhes;
     if(horas){
@@ -745,7 +775,7 @@ function renderAdmin(){
         ${cicloL}
       </div>
       <div class="ad-aloc-bloco"><div class="ad-aloc-cab"><b>📌 Alocação por projeto</b> <span class="muted small">consumo ${esc(ctFonteTxt(csH))}</span>
-        <span class="spacer"></span><button class="btn" data-ad-alocar="${escA(c.id)}">📌 ${aAlocar>0&&!(c.projetos||[]).length?'alocar horas':'ajustar alocação'}</button></div>
+        <span class="spacer"></span>${btnProj}<button class="btn" data-ad-alocar="${escA(c.id)}">📌 ${aAlocar>0&&!(c.projetos||[]).length?'alocar horas':'ajustar alocação'}</button></div>
         ${ctAlocTabelaHTML(c, csH)}</div>`;
     } else if(ams){
       const pool=amsHorasCiclo(c); const ca=amsCiclosAno(c.apuracao||'trimestral'); const parcela=pool*vh;
@@ -773,7 +803,7 @@ function renderAdmin(){
         ${cicloL}
       </div>`;
     }
-    const projetos=horas?'':`<div class="ams-dprojs muted small">Projetos: ${semProj?'<strong style="color:#B45309">nenhum mapeado</strong>':projChipsFicha(c.projetos)}</div>`;
+    const projetos=horas?'':`<div class="ams-dprojs muted small">Projetos: ${semProj?'<strong style="color:#B45309">nenhum mapeado</strong>':projChipsFicha(c.projetos)} ${btnProj}</div>`;
     const obs=c.obs?`<div class="ams-dobs muted small"><strong>Obs.:</strong> ${esc(c.obs)}</div>`:'';
     const url = c.portalToken ? `${portalBase()}/portal.html?c=${encodeURIComponent(c.portalToken)}` : '';
     const portalLine = url
@@ -798,7 +828,7 @@ function renderAdmin(){
     (Array.isArray(c.projetos)?c.projetos:[]).slice(0,40).forEach(k=>{ const o=ctOutroContrato(k,c.id); if(o&&avs.length<8) avs.push(`⚠ <b>${esc(k)}</b> também está em ${esc(ctCodCli(o))} — a receita do projeto usa só um dos contratos.`); });
     const avisosHTML=avs.map(a=>`<div class="ad-cons ad-avisos" style="color:#B45309">${a}</div>`).join('');
     return `<div class="ad-card${over?' over':''}">
-      <div class="ad-top"><span class="badge ct-cod" data-tip="ID do contrato — use para citar e procurar">${esc(ctCodCli(c))}</span> <strong>${esc(c.cliente||'(sem nome)')}</strong> <span class="badge">${esc(rotuloTipo(c.tipo))}</span>
+      <div class="ad-top"><span class="badge ct-cod" data-tip="ID do contrato — use para citar e procurar">${esc(ctCodCli(c))}</span> <strong>${esc(c.cliente||'(sem nome)')}</strong> <span class="badge">${esc(rotuloTipo(c.tipo))}</span>${ams&&typeof renderAmsPainel==='function'?' <button type="button" class="btn rt-step" data-goto="amspainel">🛡 ver no Painel do AMS</button>':''}
         <span class="spacer"></span>
         <button class="btn" data-ad-edit="${escA(c.id)}">editar</button>
         <button class="btn" data-ad-dup="${escA(c.id)}" data-tip="Abre um contrato novo já preenchido com os dados deste (o link do cliente não é copiado)">⧉ duplicar</button>
@@ -814,11 +844,14 @@ function renderAdmin(){
     </div>`;
   }catch(e){ return ctCardFalhaHTML(c, e, 'ad', true); } }).join('');
   // 📋 a tabela-resumo: uma linha por contrato, com 👁 ver / ✏️ editar / ⧉ / 🗑 (os mesmos botões dos cartões).
-  const lista=ctListaHTML(contratos, 'ad', true, (c)=>{ const ams=c.tipo==='ams';
+  const ftipo=ad.ftipo||'todos'; const contratosTab=ftipo==='todos'?contratos:contratos.filter(c=>c.tipo===ftipo);
+  const FT=[['todos','Todos'],['ams','🛡 AMS'],['horas','⏱ Horas abertas'],['projeto','Projeto'],['bolsa','Bolsa']];
+  const chipsTipo=contratos.length?`<div class="ad-ftipo" role="group" aria-label="Filtrar a lista por tipo de contrato">${FT.map(([v,l])=>`<button type="button" class="btn rt-step${ftipo===v?' on':''}" data-ad-ftipo="${v}" aria-pressed="${ftipo===v?'true':'false'}">${l} <span class="muted small">${v==='todos'?contratos.length:contratos.filter(c=>c.tipo===v).length}</span></button>`).join('')}</div>`:'';
+  const lista=ctListaHTML(contratosTab, 'ad', true, (c)=>{ const ams=c.tipo==='ams';
     const contr=ams?amsHorasCiclo(c):(Number(c.horasContratadas)||0); const vh=Number(c.valorHora)||0; const ps=Array.isArray(c.projetos)?c.projetos:[];
     const hoje=hojeSP(); const sit=c.fim&&c.fim<hoje?`<span class="muted">encerrado em ${esc(fmtBR(c.fim))}</span>`:(c.inicio&&c.inicio>hoje?`começa em ${esc(fmtBR(c.inicio))}`:(c.inicio?`vigente desde ${esc(fmtBR(c.inicio))}`:'<span class="muted">sem início</span>'));
     return { cod:ctCodCli(c), nome:c.cliente||'(sem nome)', tipo:esc(rotuloTipo(c.tipo)), sit, vh:vh?fmtBRL(vh):'—',
-      horas:contr?`${esc(fmtHd(contr))}${ams?'/ciclo':''}`:'—', proj:ps.length?`${ps.length} · <span class="muted small">${esc(ps.slice(0,3).join(', '))}${ps.length>3?'…':''}</span>`:'<span class="rp-neg small">nenhum</span>' }; }, '📋 Contratos de clientes');
+      horas:contr?`${esc(fmtHd(contr))}${ams?'/ciclo':''}`:'—', proj:(ps.length?`${ps.length} · <span class="muted small">${esc(ps.slice(0,3).join(', '))}${ps.length>3?'…':''}</span>`:'<span class="rp-neg small">nenhum</span>')+(c.id?` <button type="button" class="btn rt-step ad-mais-proj" data-ipj-abre data-ipj-ct="${escA(c.id)}" data-tip="Inclui um projeto do Jira neste contrato">＋ projeto</button>`:'') }; }, '📋 Contratos de clientes', chipsTipo);
 
   cont.replaceChildren(el(`<div class="vw-admin">
     <div class="card full"><h2>🏢 Contratos — clientes &amp; valores <span>a base do AMS, da bolsa de horas, da Rentabilidade e da Controladoria</span></h2>
@@ -828,12 +861,12 @@ function renderAdmin(){
     </div>
     ${cfgShared && !idApontar() ? `<div class="aviso">⚠ Para <strong>salvar</strong> as configurações no servidor é preciso identificar-se: informe seu e-mail e token do Jira na aba <strong data-goto="apontar" style="cursor:pointer;text-decoration:underline">⏱ Apontar</strong>. Sem isso, as alterações ficam só neste navegador.</div>` : ''}
     ${ctInvalidosHTML(nInval,'ad',true)}
-    ${contratos.length?lista:''}
-    ${clBlocoHTML(pode)}
     ${formAberto?form:''}
+    ${contratos.length?lista:''}
     <div class="card full"><h2>Contratos cadastrados <span>${contratos.length}</span></h2>
       ${contratos.length?`<div class="ad-grid">${cards}</div>`:'<div class="estado">Nenhum contrato cadastrado ainda.</div>'}
     </div>
+    <details class="ad-ciclos-det" id="ad-ciclos-det" ${(ad.ciclosAbertos||!clLista().length||(typeof _clSt!=='undefined'&&_clSt&&_clSt.form))?'open':''}><summary>🗓 Ciclos de faturamento por cliente <span class="muted small">${clLista().length} cliente(s) · dia de fechamento e da nota de cada um</span></summary>${clBlocoHTML(pode)}</details>
   </div>`));
   const tsel=document.getElementById('ad-tipo'); if(tsel) tsel.addEventListener('change', amsToggleForm);
   ['ad-apur','ad-hciclo','ad-valor','ad-inicio'].forEach(id=>{ const e=document.getElementById(id); if(e) e.addEventListener('input', amsResumoForm); });
@@ -978,7 +1011,7 @@ function renderAMS(){
   const contratos=(cfg.contratos||[]);
   const hoje=hojeSP();
   // ---- AMS: apuração por ciclo, UM contrato por vez (selecione o cliente) ----
-  const amsList=contratos.filter(c=>c&&c.tipo==='ams' && (c.projetos||[]).length);
+  const amsList=amsListaTela();
   const cSel=amsContratoSel(amsList);
   if(cSel && (estado.ams.sel||'')!==cSel.id) estado.ams.sel=cSel.id;   // fixa a seleção efetiva
   const refSel=amsRefSel();
@@ -987,7 +1020,8 @@ function renderAMS(){
   const noVigente = cSel ? (cycSel.start===amsCicloVigente(cSel,hoje).start) : true;
   const noPrimeiro = cycSel ? cycSel.n===1 : true;   // 1º ciclo do contrato: não há "anterior"
   let amsProntos=false, amsKey='';
-  if(cSel){
+  const semProjAms=!!(cSel&&!(Array.isArray(cSel.projetos)&&cSel.projetos.length));
+  if(cSel&&!semProjAms){
     const ate = cycSel.end<hoje?cycSel.end:hoje;
     amsKey=`${cSel.id}|${cycSel.start}|${ate}`;   // a busca é só do ciclo do contrato selecionado
     const am=estado.ams;
@@ -1007,6 +1041,7 @@ function renderAMS(){
   const amsSelHtml = amsList.length>1 ? `<label class="ams-sel"><span class="muted small">Cliente</span>
       <select id="ams-sel">${amsList.map(c=>`<option value="${escA(c.id)}" ${cSel&&c.id===cSel.id?'selected':''}>${esc(c.cliente||'(sem nome)')}</option>`).join('')}</select></label>` : '';
   const amsNav = cSel ? `<div class="ams-nav">
+      ${typeof renderAmsPainel==='function'?'<button type="button" class="btn rt-step" data-goto="amspainel">‹ Painel do AMS</button>':''}
       ${amsSelHtml}
       <button class="btn" data-ams-nav="prev" ${noPrimeiro?'disabled':''} aria-label="Ciclo anterior">◀ anterior</button>
       <span class="ams-nav-l">Ciclo <strong>${esc(amsLabelCiclo(cycSel))}</strong> · ${esc(fmtBR(cycSel.start))}–${esc(fmtBR(cycSel.end))}${noVigente?' <span class="ams-nav-cur">vigente</span>':''}</span>
@@ -1094,7 +1129,11 @@ function renderAMS(){
   let amsSection='';
   if(!amsList.length){
     amsSection=`<div class="card full"><h2>🛡 AMS — apuração por ciclo</h2>
-      <div class="estado">Nenhum contrato <strong>AMS</strong> com projetos mapeados. Cadastre o contrato e mapeie os projetos na aba <strong>⚙️ Admin</strong>.</div></div>`;
+      <div class="estado">Nenhum contrato <strong>AMS</strong> cadastrado. Cadastre o contrato em <strong>📑 Contratos › 🏢 Clientes</strong> e inclua os projetos do Jira.</div></div>`;
+  } else if(semProjAms){
+    amsSection=`<div class="card full"><h2>🛡 AMS <span>apuração por ciclo · ${esc(cSel.cliente||'')}</span></h2>
+      ${amsNav}
+      <div class="estado" data-ams-sem-proj>Este AMS ainda não tem <strong>projeto do Jira</strong> — sem ele não há horas para apurar. <button type="button" class="btn primario" data-ipj-abre data-ipj-ct="${escA(cSel.id)}">＋ Incluir projeto</button></div></div>`;
   } else if(!amsProntos){
     amsSection=`<div class="card full"><h2>🛡 AMS <span>apuração por ciclo · ${esc((cSel&&cSel.cliente)||'')}</span></h2>
       ${amsNav}
@@ -1245,7 +1284,7 @@ function renderReceita(){
 document.getElementById('conteudo').addEventListener('click', (e)=>{
   const nav=e.target.closest&&e.target.closest('[data-ams-nav]');
   if(nav){ escondeTip(); const dir=nav.getAttribute('data-ams-nav');
-    const ams=(cfg.contratos||[]).filter(c=>c.tipo==='ams'&&(c.projetos||[]).length);
+    const ams=amsListaTela();
     const rep=amsContratoSel(ams); const cm=amsCicloMeses((rep&&rep.apuracao)||'trimestral'); const ref=amsRefSel();
     if(dir==='prev'){ const nr=amsShiftRef(ref,-1,cm);
       // Não recua antes do 1º ciclo do contrato: trava o ref no início do ciclo atual.
@@ -1269,7 +1308,7 @@ document.getElementById('conteudo').addEventListener('click', (e)=>{
   if(amsEdit){ escondeTip(); estado.admin.editId=amsEdit.getAttribute('data-ams-edit'); estado.admin.dup=null; estado.admin.novo=false; vaiPara('admin'); ctVaiProForm(); return; }
   const fat=e.target.closest&&e.target.closest('[data-ams-fatura]');
   if(fat){ escondeTip();
-    const ams=(cfg.contratos||[]).filter(c=>c.tipo==='ams'&&(c.projetos||[]).length);
+    const ams=amsListaTela();
     const c=amsContratoSel(ams); if(!c) return;
     // O status fica salvo para o time (Supabase); a gravação compartilhada exige login do Jira.
     if(cfgShared && !idApontar()){ abreIdentidade(); return; }
@@ -1328,6 +1367,9 @@ document.getElementById('conteudo').addEventListener('input', (e)=>{
 document.getElementById('conteudo').addEventListener('click', (e)=>{
   const t=e.target.closest&&e.target.closest('button'); if(!t) return;
   if(t.hasAttribute('data-ir-admin')){ vaiPara('admin'); return; }
+  if(t.hasAttribute('data-ad-ftipo')){ estado.admin.ftipo=t.getAttribute('data-ad-ftipo')||'todos'; renderAdmin(); return; }
+  if(t.hasAttribute('data-ad-proj-mais')){ const f=estado.admin.form; if(f){ f.todos=true; const cx=document.getElementById('ad-proj-todos'); if(cx) cx.checked=true; ctProjAtualiza(); } return; }
+  if(t.hasAttribute('data-ad-proj-reler')){ ctProjReler(t); return; }
   if(t.hasAttribute('data-ad-ciclo-ver')){ ctCicloVer(t.getAttribute('data-ad-ciclo-ver')); return; }
   if(t.hasAttribute('data-ad-ciclo-def')){ estado.admin.editId=t.getAttribute('data-ad-ciclo-def'); estado.admin.dup=null; estado.admin.novo=false; renderAdmin(); ctVaiProForm();
     setTimeout(()=>{ const sl=document.getElementById('ad-cliente-id'); if(sl) sl.focus(); },80); return; }
