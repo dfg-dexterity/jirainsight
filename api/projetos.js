@@ -4,7 +4,7 @@
 // GET /api/projetos            -> projetos do Jira com seus tipos de issue e o líder (lead)
 // GET /api/projetos?epicos=KEY -> épicos e histórias ABERTOS do projeto KEY
 import { cacheGet, cacheSetTTL, jiraBase, jiraSearchAll, json } from './_lib/util.js';
-import { agregaProjeto, fetchIssuesProjeto, fichaProjeto, carregaCatalogoProjetos } from './_lib/projetos.js';
+import { agregaProjeto, fetchIssuesProjeto, fichaProjeto, carregaCatalogoProjetos, catalogoMeta } from './_lib/projetos.js';
 
 const RE_PROJ = /^[A-Za-z][A-Za-z0-9_]*$/;
 const RE_HISTORIA = /story|hist[oó]ria/i;
@@ -251,6 +251,9 @@ async function visaoPorProjetos(req, res) {
   return json(res, 200, cacheSetTTL(ck, { geradoEm: new Date().toISOString(), truncado: algumTrunc, projetos, totais, categorias }, 15));
 }
 
+let _ultimoNocacheCat = 0;
+const NOCACHE_CAT_MS = 20000;
+
 export default async function handler(req, res) {
   try {
     if (String((req.query && req.query.visao) || '').trim()) return await visaoPorProjetos(req, res);
@@ -263,8 +266,12 @@ export default async function handler(req, res) {
     const consDe = String((req.query && req.query.consultorias) || '').trim().toUpperCase();
     if (consDe) return await listarConsultorias(consDe, res);
 
-    const projetos = semArquivados(await carregaCatalogoProjetos());
-    return json(res, 200, { projetos });
+    // ↻ reler (2026-12-08): nocache=1 refaz o catálogo, no máximo 1 vez a cada 20 s por instância.
+    let forca = false;
+    if (String((req.query && req.query.nocache) || '') === '1' && Date.now() - _ultimoNocacheCat >= NOCACHE_CAT_MS) { forca = true; _ultimoNocacheCat = Date.now(); }
+    const projetos = semArquivados(await carregaCatalogoProjetos(forca));
+    const meta = catalogoMeta() || {};
+    return json(res, 200, { projetos, geradoEm: meta.em || '', total: projetos.length, truncado: !!meta.truncado });
   } catch (err) {
     return json(res, 500, { erro: String(err && err.message ? err.message : err) });
   }

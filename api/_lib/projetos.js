@@ -11,15 +11,20 @@ import { cacheGet, cacheSetTTL, jiraBase, jiraAuthHeader, jiraSearchAll } from '
 // 📊 relatório semanal (nomes dos projetos da foto) e pelo 🌐 portal do projeto.
 // `lead` = o líder cadastrado no Jira: é só a SUGESTÃO inicial do "🧭 gerente do projeto"
 // na ficha — quem manda é cfg.projGerentes, escolhido pelos gestores no painel.
-export async function carregaCatalogoProjetos() {
+// `nocache` (2026-12-08): pula o cache e o regrava — projeto criado no Jira agora só aparecia depois de até 30 min.
+// O retorno continua sendo o ARRAY; `em` e `truncado` ficam no objeto do cache e saem por catalogoMeta().
+export async function carregaCatalogoProjetos(nocache = false) {
   const ck = 'projetos:tipos';
-  const cached = cacheGet(ck);
-  if (cached) return cached.projetos;
+  if (!nocache) {
+    const cached = cacheGet(ck);
+    if (cached) return cached.projetos;
+  }
 
   const base = jiraBase();
   const headers = { Authorization: jiraAuthHeader(), Accept: 'application/json' };
   const projetos = [];
   let startAt = 0;
+  let truncado = false;
   for (let page = 0; page < 10; page += 1) {
     const r = await fetch(
       `${base}/rest/api/3/project/search?expand=issueTypes,description,lead&maxResults=50&startAt=${startAt}`,
@@ -46,11 +51,19 @@ export async function carregaCatalogoProjetos() {
       });
     }
     if (data.isLast || (data.values || []).length === 0) break;
+    if (page === 9) truncado = true;
     startAt += 50;
   }
   projetos.sort((a, b) => a.key.localeCompare(b.key));
-  cacheSetTTL(ck, { projetos }, 30);
+  cacheSetTTL(ck, { projetos, em: new Date().toISOString(), truncado }, 30);
   return projetos;
+}
+
+// Metadados do catálogo em cache: { em, total, truncado } (null quando não há cache). Só lê.
+export function catalogoMeta() {
+  const c = cacheGet('projetos:tipos');
+  if (!c) return null;
+  return { em: c.em || '', total: (c.projetos || []).length, truncado: !!c.truncado };
 }
 
 // Nome do projeto pelo catálogo — best-effort: sem Jira, a chave serve de nome.

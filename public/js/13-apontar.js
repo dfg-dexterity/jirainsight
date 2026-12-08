@@ -1299,11 +1299,22 @@ function projNome(k){
 function projCod(k){ const key=String(k==null?'':k).trim(); return (key&&projNome(key)!==key)?` (${key})`:''; }
 // Nome + código, para tooltips e listas de apoio.
 function projNomeCod(k){ const key=String(k==null?'':k).trim(); return projNome(key)+projCod(key); }
-function garanteProjetos(){
+function garanteProjetos(forca){
+  if(forca){
+    _projetosPromise=null;
+    return fetch('/api/projetos?nocache=1').then(r=>{ if(!r.ok) throw new Error('catálogo '+r.status); return r.json(); }).then(j=>{
+      if(!j||!Array.isArray(j.projetos)) throw new Error('catálogo inválido');
+      const ps=j.projetos; _projetosCache=ps; _projNomeMap=null;
+      if(estado.planejar) estado.planejar.projetos=ps;
+      window._projetosMeta={em:j.geradoEm||'',total:typeof j.total==='number'?j.total:ps.length,truncado:!!j.truncado};
+      return ps;
+    });
+  }
   if(estado.planejar && estado.planejar.projetos){ _projetosCache=estado.planejar.projetos; return Promise.resolve(estado.planejar.projetos); }
   if(!_projetosPromise){
     _projetosPromise=fetch('/api/projetos').then(r=>r.json()).then(j=>{
       const ps=j.projetos||[]; _projetosCache=ps;
+      window._projetosMeta={em:j.geradoEm||'',total:typeof j.total==='number'?j.total:ps.length,truncado:!!j.truncado};
       if(estado.planejar && !estado.planejar.projetos) estado.planejar.projetos=ps;
       return ps;
     });
