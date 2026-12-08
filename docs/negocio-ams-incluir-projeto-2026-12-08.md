@@ -178,6 +178,23 @@ ciclo · **R341** mover/tirar projeto entre contratos com o histórico · **R342
 e R217.
 
 ## Processos (Notion) e Jira
-Processo novo **TI-14-031 — AMS: contratos, ciclo e apuração** (a ser criado na entrega, com a linha em `AJUDA_FONTES` e as entradas no
+Processo novo **TI-14-031 — AMS: contratos, ciclo e apuração** (criado em 2026-12-08, page id `430c6937-1e17-8121-983b-f82a5add8ff0`, com a linha em `AJUDA_FONTES` e as entradas no
 `AJUDA_MAPA` no mesmo commit); atualizados TI-14-013 (Controladoria, receita e contratos AMS) e TI-14-030 (Parceiros). Jira: Tarefa sob o
 épico JI-305 (Negócio).
+
+## Revisão independente (2026-12-08, 8 achados corrigidos)
+
+Teste `revisao-ipj-test.mjs` (Playwright, 26 asserções — 22 falham no código anterior):
+
+1. **Alto:** com o formulário do 🏢 aberto, "Salvar alterações" apagava o projeto recém-incluído pelo ＋ Incluir projeto (e a alocação de horas abertas). Agora `ipjSincronizaForm` marca o projeto no formulário do mesmo contrato e `ctFormEstado` ressincroniza o que a pessoa não mexeu.
+2. **Médio:** duas sessões incluindo projetos diferentes no mesmo contrato de cliente perdiam uma inclusão (a lista de projetos é de textos e a mescla a trata como um valor só). Agora o ＋ Incluir projeto relê a config antes de aplicar.
+3. **Médio:** a 🧮 Apuração passou a listar AMS sem projeto, mas ◀/▶ e "faturado" usavam a lista antiga. Agora uma lista só (`amsListaTela`), e a seleção padrão prefere um AMS com projeto.
+4. **Baixo:** o 🛡 Painel do AMS criava `equipe`/`regras` vazios ao ler a previsão das frentes de parceiro — leitura só de leitura (`pcEquipeR`/`pcRegrasR`), paridades intactas.
+5. **Baixo:** o limite de 20 s do `?nocache=1` só arma depois de uma leitura bem-sucedida e a resposta diz `limitado`.
+6. **Baixo:** uma leitura do catálogo mais velha não sobrescreve a releitura forçada.
+7. **Baixo:** o fluxo respeita as permissões de edição de cliente e parceria.
+8. **Baixo:** a conta do "aumentar o total" é uma só (validação, aplicação e resumo).
+
+Fica como limite conhecido: o mesmo projeto incluído ao mesmo tempo por duas sessões no mesmo contrato de parceria (a releitura só diminui a janela).
+
+Jira: Tarefa **JI-914** (épico JI-305) · [Manual step] **JI-915** (conta de serviço enxerga o projeto novo) e **JI-916** (incluir o projeto real no contrato ativo).
