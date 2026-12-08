@@ -422,10 +422,10 @@ function projEspinhaVai(id, key) {
   if (id === 'statusrep') { if (typeof srProjSet === 'function') srProjSet(key); vaiPara('statusrep'); return; }
   if (id === 'gp') { if (estado.gp) { estado.gp.proj = key; estado.gp.meus = false; estado.gp.resp = ''; } vaiPara('gp'); return; }
   if (id === 'contrato') {
-    if (!contrato && typeof ipjAbre === 'function') { ipjAbre({ proj: key, origem: 'espinha' }); return; }   // ＋ sem contrato: o fluxo único já com este projeto
+    if (!contrato && typeof ipjAbre === 'function') { ipjAbre({ proj: key, so: 'ct', origem: 'espinha' }); return; }   // ＋ sem contrato: o fluxo único já com este projeto, só contratos de cliente
     estado.admin.editId = contrato ? contrato.id : null; vaiPara('admin'); return; }
   if (id === 'parceria') {
-    if (!parceria && typeof ipjAbre === 'function') { ipjAbre({ proj: key, origem: 'espinha' }); return; }
+    if (!parceria && typeof ipjAbre === 'function') { ipjAbre({ proj: key, so: 'pc', origem: 'espinha' }); return; }   // só contratos de parceria
     const st = estado.parcerias = estado.parcerias || {}; st.novo = false; st.editId = null; st.rasc = null;
     st.destaque = parceria ? parceria.id : ''; if (parceria) st.cal = '';
     if (parceria && frente) st.aba = { id: parceria.id, qual: 'proj' };   // 🗂 já na gaveta dos projetos do contrato

@@ -32,10 +32,11 @@ function ipjAlvoDe(al){ if(!al||!al.id) return null;
 
 // ---------- puras ----------
 function ipjContratos(so){ const hoje=ipjHoje(); const out=[];
-  (Array.isArray(cfg.contratos)?cfg.contratos:[]).forEach(c=>{ if(!ctItemValido(c)||!c.id) return; const tipo=c.tipo||'ams'; if(so==='ams'&&tipo!=='ams') return;
+  // so: 'ams' = só AMS de cliente (+ parcerias) · 'ct' = só contratos de cliente · 'pc' = só contratos de parceria · '' = todos
+  (Array.isArray(cfg.contratos)?cfg.contratos:[]).forEach(c=>{ if(so==='pc'||!ctItemValido(c)||!c.id) return; const tipo=c.tipo||'ams'; if(so==='ams'&&tipo!=='ams') return;
     out.push({ kind:'ct', id:c.id, cod:ctCodCli(c), nome:String(c.cliente||'(sem cliente)'), tipo, tipoRot:IPJ_TIPOS_ROT[tipo]||tipo, vigente:!c.fim||c.fim>=hoje,
       projetos:(Array.isArray(c.projetos)?c.projetos:[]).slice() }); });
-  pcListaR().forEach(c=>{ out.push({ kind:'pc', id:c.id, cod:ipjCodPc(c), nome:String(c.consultoria||'(sem consultoria)'), tipo:'parceria', tipoRot:IPJ_TIPOS_ROT.parceria,
+  if(so!=='ct') pcListaR().forEach(c=>{ out.push({ kind:'pc', id:c.id, cod:ipjCodPc(c), nome:String(c.consultoria||'(sem consultoria)'), tipo:'parceria', tipoRot:IPJ_TIPOS_ROT.parceria,
     vigente:!!c.semFim||!c.fim||c.fim>=hoje, projetos:pcFrentes(c).map(f=>f.proj).filter(Boolean) }); });
   return out; }
 // Todos os contratos (🏢 e 🤝) que já têm o projeto.
@@ -134,7 +135,7 @@ function ipjAbre(o){ o=(o&&typeof o==='object')?o:{};
   if(!idApontar()){ abreIdentidade('incluir um projeto em um contrato', { depois:()=>ipjAbre(o) }); return; }
   let alvo=null; if(o.pc) alvo={ kind:'pc', id:String(o.pc) }; else if(o.ct) alvo={ kind:'ct', id:String(o.ct) };
   if(alvo&&!ipjAlvoDe(alvo)) alvo=null;
-  _ipj={ alvo, ctFixo:!!(alvo&&o.fid), fid:alvo&&o.fid?String(o.fid):'', proj:String(o.proj||''), so:o.so==='ams'?'ams':'', o, tipoIni:(o.tipo==='ams'||o.tipo==='aloc')?o.tipo:(o.so==='ams'?'ams':''),
+  _ipj={ alvo, ctFixo:!!(alvo&&o.fid), fid:alvo&&o.fid?String(o.fid):'', proj:String(o.proj||''), so:['ams','ct','pc'].includes(o.so)?o.so:'', o, tipoIni:(o.tipo==='ams'||o.tipo==='aloc')?o.tipo:(o.so==='ams'?'ams':''),
     q:'', cq:'', mais:false, trocaCt:false, trocaProj:false, campos:ipjCamposIni(), tocado:{ frTipo:false, frNome:false }, relendo:false, erroReler:'', gravando:false, depois:o.depois||null };
   abreModal(ipjHTML()); ipjFundo();
   if(!Array.isArray(_projetosCache)||!_projetosCache.length) garanteProjetos().then(()=>{ if(ipjAberto()){ ipjPinta('proj'); ipjPinta('p3'); } }).catch(()=>{ if(ipjAberto()){ _ipj.erroReler='Não consegui ler os projetos do Jira agora.'; ipjPinta('proj'); } });
@@ -168,7 +169,7 @@ function ipjSecCtHTML(){ const al=_ipj.alvo; const R=al?ipjAlvoDe(al):null;
   return `<div class="ipj-tit">① Contrato</div><input type="search" id="ipj-ct-q" class="ipj-q" placeholder="🔎 buscar contrato (código, cliente, consultoria)" value="${escA(_ipj.cq)}" autocomplete="off" aria-label="Buscar contrato">
     <div id="ipj-ct-lista" class="ipj-lista" role="listbox">${ipjListaCtHTML()}</div>`; }
 function ipjContratosFiltrados(){ const b=ctNorm(_ipj.cq).trim(); return ipjContratos(_ipj.so).filter(x=>!b||ctNorm(`${x.cod} ${x.nome} ${x.tipoRot}`).includes(b)); }
-function ipjListaCtHTML(){ const ls=ipjContratosFiltrados(); if(!ls.length) return `<div class="muted small">Nenhum contrato${_ipj.cq?` com “${esc(_ipj.cq)}”`:''}${_ipj.so==='ams'?' AMS':''}.</div>`;
+function ipjListaCtHTML(){ const ls=ipjContratosFiltrados(); if(!ls.length) return `<div class="muted small">Nenhum contrato${_ipj.cq?` com “${esc(_ipj.cq)}”`:''}${_ipj.so==='ams'?' AMS':_ipj.so==='ct'?' de cliente':_ipj.so==='pc'?' de parceria':''}.</div>`;
   return ls.map(x=>{ const tem=_ipj.proj&&x.projetos.includes(_ipj.proj);
     return `<button type="button" class="ipj-l" data-ipj-c="${escA(x.kind+':'+x.id)}" role="option"><b>${esc(x.cod)}</b> ${esc(x.nome)} <span class="muted small">· ${esc(x.tipoRot)}${x.vigente?'':' · encerrado'} · ${x.projetos.length} projeto(s)</span>${tem?` <span class="ad-proj-outro">já tem ${esc(_ipj.proj)}</span>`:''}</button>`; }).join(''); }
 function ipjSecProjHTML(){ const key=_ipj.proj;
