@@ -220,6 +220,7 @@ async function recarrega(forca){
     }
     return true;
   }catch(e){
+    if(e&&e.obsoleta) return false;   // 🛡 outra leitura (outro período) tomou a vez: ela desenha a tela e os erros
     cont.innerHTML='';
     const msg=String(e.message||e);
     const fonte=/clockwork|tempo/i.test(msg)?'Clockwork (horas)':/jira|atividade/i.test(msg)?'Jira (movimentações)':'API do painel';

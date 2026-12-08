@@ -535,8 +535,9 @@ async function gxApontaConfirma(){
   const dia=((document.getElementById('gx-ap-dia')||{}).value||'').trim()||hojeSP();
   const coment=((document.getElementById('gx-ap-coment')||{}).value||'').trim();
   if(!seg||seg<=0){ if(fb){ fb.hidden=false; fb.className='ap-fb err'; fb.textContent='Tempo inválido — use 1h30, 45m ou 2:15.'; } return; }
-  if(!(await planGate(dia))) return;   // 🚧 dia sem planejamento: avisa ou bloqueia (cfg.planGate — porta única no 04)
-  const bt=document.getElementById('gx-ap-confirmar'); if(bt) bt.disabled=true;
+  const bt=document.getElementById('gx-ap-confirmar');
+  if(bt&&bt.disabled) return; if(bt) bt.disabled=true;   // 🛡 trava ANTES da espera do plano: o 2º clique não grava de novo (2026-12-08)
+  if(!(await planGate(dia))){ if(bt) bt.disabled=false; return; }   // 🚧 dia sem planejamento: avisa ou bloqueia (cfg.planGate — porta única no 04)
   if(fb){ fb.hidden=false; fb.className='ap-fb'; fb.textContent='Registrando o apontamento…'; }
   try{
     const j=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},

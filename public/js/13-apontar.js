@@ -885,8 +885,20 @@ async function validaIdentidade(){
   }catch(e){ fb.classList.add('err'); fb.textContent='Erro de rede: '+(e.message||e); }
 }
 
-// Envia o apontamento de uma linha e dá o feedback inline.
+// 🛡 Um Enter, um apontamento (2026-12-08, revisão de desempenho, medido: Enter duas vezes com o envio no ar gravava DOIS worklogs).
+// A TRAVA é síncrona — antes de qualquer `await` (planGate, POST) — e por TICKET (`estado.apontar.travaK`), não por nó: o redesenho da
+// lista troca a linha e o botão no meio do envio. Enter e clique passam por aqui; o 2º pedido com o 1º no ar é ignorado. Solta em
+// toda saída (validação, trava do planejamento, sucesso, falha, exceção) pelo `finally`. A semântica do envio não mudou.
 async function fazApontamento(btn){
+  const k=btn&&btn.getAttribute('data-ap-key'); if(!k) return;
+  const ap=estado.apontar; const trava=ap.travaK||(ap.travaK=new Set());
+  if(trava.has(k)) return;
+  trava.add(k); ocupado(btn,true);   // o botão já fica "ocupado" ANTES de ler o plano da semana
+  try{ await fazApontamentoEnvia(btn); }
+  finally{ trava.delete(k); ocupado(btn,false); }
+}
+// Envia o apontamento de uma linha e dá o feedback inline.
+async function fazApontamentoEnvia(btn){
   let row=btn.closest('.ap-row'); if(!row) return;
   const k=btn.getAttribute('data-ap-key');
   const id=idApontar(); if(!id){ abreIdentidade(); return; }

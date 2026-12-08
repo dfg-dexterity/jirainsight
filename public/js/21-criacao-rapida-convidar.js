@@ -268,8 +268,9 @@ async function cvEnviar(){
   if(!seg||seg<60||seg>24*3600) return erroFb('Tempo inválido — use por exemplo 1h30, 45m ou 2:15.');
   if(!/^\d{4}-\d{2}-\d{2}$/.test(dia)) return erroFb('Informe o dia do apontamento.');
   if(inclEu) pessoas.push({accountId:id.accountId, nome:id.nome||'', email:String(id.email||'').toLowerCase()});
-  if(inclEu&&!(await planGate(dia))) return;   // 🚧 dia sem planejamento: avisa ou bloqueia (cfg.planGate — porta única no 04)
-  const bt=document.getElementById('cv-enviar'); if(bt) bt.disabled=true;
+  const bt=document.getElementById('cv-enviar');
+  if(bt&&bt.disabled) return; if(bt) bt.disabled=true;   // 🛡 trava ANTES da espera do plano: o 2º clique não envia de novo (2026-12-08)
+  if(inclEu&&!(await planGate(dia))){ if(bt) bt.disabled=false; return; }   // 🚧 dia sem planejamento: avisa ou bloqueia (cfg.planGate — porta única no 04)
   if(fb){ fb.hidden=false; fb.className='alx-fb ap-fb'; fb.textContent='Enviando convites…'; }
   try{
     const r=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},

@@ -782,14 +782,23 @@ let _prefetch=null;   // {periodo, p}: leitura já em voo, iniciada no boot
 function prefetchDados(periodo){ _prefetch={ periodo, em:Date.now(), p: buscaDados(periodo, false) }; }
 // `forca=true` ignora o cache do navegador E o do servidor (nocache=1): os dados
 // voltam direto do Clockwork/Jira — é o "Forçar atualização" do Timesheet.
+// 🛡 Período trocado no meio da leitura (2026-12-08, medido: "Este mês" e depois "7 dias" antes da resposta deixava os dados do mês
+// rotulados "7 dias"). Cada chamada ganha um número; resposta ou erro de chamada VELHA é descartado (nada entra no estado, no cache
+// nem na tela) e quem chamou recebe `obsoleta` — o `recarrega` da chamada nova é quem desenha. Mesma ideia do `recarregaHoras`.
+let _carregaSeq=0;
+function carregaObsoleta(){ const e=new Error('leitura obsoleta'); e.obsoleta=true; return e; }
 async function carrega(periodo, forca){
+  const meu=++_carregaSeq;
   if (!forca && estado.cache[periodo] && !horasDepoisDe(estado.cache[periodo].lidoEm)) { const c=estado.cache[periodo];   // cópia lida antes de um lançamento de horas não serve
     estado.tempo=c.tempo; estado.atividade=c.atividade; estado.usuarios=c.usuarios||{}; estado.usuariosInativos=c.inativos||{}; estado.avisoAtiv=c.avisoAtiv||''; estado.tempoLidoEm=c.lidoEm||0; return; }
   let pend=null;
   let pedidoEm=Date.now();   // ⏱ quando a leitura foi PEDIDA: lançamento posterior pede nova leitura (tempoPrecisaReler)
   if(!forca && _prefetch && _prefetch.periodo===periodo){ pend=_prefetch.p; pedidoEm=_prefetch.em||0; }   // aproveita o que o boot já pediu
   _prefetch=null;
-  let [t,a,u] = await (pend||buscaDados(periodo, forca));
+  let t,a,u;
+  try{ [t,a,u] = await (pend||buscaDados(periodo, forca)); }
+  catch(e){ if(meu!==_carregaSeq) throw carregaObsoleta(); throw e; }
+  if (meu!==_carregaSeq) throw carregaObsoleta();   // outra leitura (outro período) começou: esta resposta não vale
   if (t.erro) throw new Error('Tempo (Clockwork): '+t.erro);   // tempo é essencial
   estado.tempoLidoEm = pedidoEm;
   let aviso='';
