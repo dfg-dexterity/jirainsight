@@ -496,6 +496,7 @@ async function hjGravaWorklog(k, seg, dia, hora, coment, opts){
 }
 async function hjApontaConfirma(){
   const m=_hjAp; if(!m) return; const fb=document.getElementById('hj-ap-fb'); const bt=document.getElementById('hj-ap-ok');
+  if(bt&&bt.disabled) return;   // 🛡 já enviando (o Enter não olhava o botão: Enter duas vezes gravava dois apontamentos — 2026-12-08)
   const seg=parseTempo((document.getElementById('hj-ap-tempo')||{}).value);
   const dia=((document.getElementById('hj-ap-dia')||{}).value||'').trim()||m.d;
   const hora=((document.getElementById('hj-ap-hora')||{}).value||'').trim().slice(0,5);
