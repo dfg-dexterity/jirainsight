@@ -2082,6 +2082,8 @@
   /* 🛡 Painel do AMS (16n): alvos de dedo, uma coluna, sem transbordo */
   .amp-tela .btn,.amp-tela .lnk,.amp-tela .amp-como>summary{min-height:44px;box-sizing:border-box}
   .amp-tela .lnk,.amp-tela .amp-como>summary{display:inline-flex;align-items:center}
+  .amp-tela .lnk-ficha{min-height:44px;display:inline-flex;align-items:center}
+  .amp-tela .amp-k,#ipj .ad-proj-outro{font-size:12px}
   .amp-tela .amp-r-grid{grid-template-columns:minmax(0,1fr)}
   .amp-tela .amp-r-acoes .btn,.amp-tela .amp-acoes .btn{flex:1 1 100%}
   .amp-tela .amp-row{padding:10px 12px}
