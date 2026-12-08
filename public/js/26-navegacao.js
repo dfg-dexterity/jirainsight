@@ -89,6 +89,7 @@ function abreModal(html){
 }
 function fechaModal(){ document.getElementById('modal').hidden=true; if(typeof srAoFecharModal==='function') srAoFecharModal();   // 📝 status report: zera o estado do modal
   if(typeof bqAoFecharModal==='function') bqAoFecharModal();   // 🚧 bloqueios: idem
+  if(typeof ipjAoFecharModal==='function') ipjAoFecharModal();   // ＋ Incluir projeto: idem
   if(estado.vista==='gestao'){ try{ renderGestao(); }catch(e){} } }
 
 // Troca de aba programática (mantém os botões e a URL em sincronia). Usada pelo
@@ -329,6 +330,7 @@ const NAVCAT=[
   ['portal','🌐 Portal do cliente','entrega','portal cliente publicar riscos faq decisoes reunioes sharepoint teams visao externa pendencias time do projeto equipe links pre-visualizar convidar acessos area do cliente progresso epicos marcos'],
   // Dexterity Negócio — comercial, financeiro e controladoria
   ['admin','📑 Contratos › 🏢 Clientes','negocio','valores contratos admin clientes ams bolsa projeto configuracoes cadastro contratos clientes'],
+  ['acao:incluirproj','＋ Incluir projeto em um contrato…','negocio','incluir projeto contrato atribuir vincular novo projeto cliente parceiro parceria ams horas abertas alocar'],
   ['clficha','📑 Contratos › 📇 Ficha do cliente','negocio','ficha do cliente como esta o cliente contratos vigentes saldo de horas projetos semaforo status report planos vendido gasto horas receita ciclo de faturamento proximas notas visao 360'],
   ['parcerias','📑 Contratos › 🤝 Parceiros (consultorias)','negocio','contratos parceria consultoria parceira modalidade horas abertas ams demanda fechada valor hora negociada aviso previo validade faturamento fechamento dia nota conta bancaria calendario configuracoes odoo ordem de venda faturamentos sincronizar horas extras objeto de resultado rateio conta analitica proximas notas'],
   ['parctime','📑 Contratos › 🗓 Alocação e timesheet','negocio','alocacao timesheet parceiros parceria previsto realizado dia horas profissional projeto grade lancar horas ciclo nota apurar consultoria'],
@@ -438,6 +440,7 @@ function navAcao(a){
     case 'bloqueio': comId('registrar um bloqueio no Jira', ()=>abreBuscaTickets('', (k)=>abreBloqueio(k), '⛔ Registrar bloqueio: escolha o ticket')); return;
     case 'transformar': comId('transformar um chamado em atividade', ()=>abreTransformar('')); return;
     case 'meusproj': abreMeusTicketsProjeto(); return;
+    case 'incluirproj': if(typeof ipjAbre==='function') ipjAbre({ origem:'menu' }); return;
     case 'parcminhas': comId('lançar as suas horas em projeto de parceiro', ()=>{ const st=ptgSt(); if(st.edit) ptgFechaEdicao(); st.eu=true; st.ym=''; st.rolouHoje=false; vaiPara('parctime'); }); return;
     case 'projficha': abreEscolheProjeto({ titulo:'🔎 Abrir a ficha de um projeto', sub:'escolha o projeto — abre 📁 Projetos já na ficha dele (a 🦴 espinha leva a Contrato, Parceria, Plano, Cronograma, Execução, Apuração e Resultado)', aoEscolher:(k)=>{ if(typeof projAbreFicha==='function') projAbreFicha(k); } }); return;
     default: return;

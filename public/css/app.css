@@ -4295,3 +4295,20 @@ span.ckp-num{cursor:default}
 .ckp-por:focus-visible{outline:2px solid var(--cerceta);outline-offset:1px}
 .ckp-rodape{margin-top:10px;line-height:1.5}
 .ckp-vazio{padding:28px 12px}
+/* ---- ＋ Incluir projeto em um contrato (16m, prefixo ipj) ---- */
+.ipj{min-width:0;max-width:720px}
+.ipj-sec{margin-top:14px;padding-top:12px;border-top:1px solid var(--linha)}
+.ipj-tit{font-family:var(--titulo);font-size:13.5px;font-weight:700;color:var(--grafite);margin:0 0 8px}
+.ipj-chip{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;border:1px solid var(--linha);border-radius:8px;background:var(--cartao2);font-size:13.5px}
+.ipj-q{width:100%;box-sizing:border-box;font-family:var(--corpo);font-size:13px;padding:7px 10px;border:1px solid var(--linha);border-radius:8px;background:var(--cartao);color:var(--grafite)}
+.ipj-lista{display:flex;flex-direction:column;gap:4px;margin-top:8px;max-height:260px;overflow:auto}
+.ipj-l{display:block;width:100%;text-align:left;box-sizing:border-box;font:inherit;font-size:13px;padding:7px 10px;border:1px solid var(--linha);border-radius:8px;background:var(--cartao);color:var(--grafite);cursor:pointer;overflow-wrap:anywhere}
+.ipj-l:hover,.ipj-l:focus-visible{border-color:var(--cerceta);outline:none}
+.ipj-ja{opacity:.7}
+.ipj-rodape{margin-top:6px}
+.ipj-grid{margin-top:6px}
+.ipj .err,.ipj [aria-invalid=true]{border-color:var(--err)}
+.ipj-avisos{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.ipj-avisos:empty{display:none}
+.ipj-aviso{font-size:12.5px;line-height:1.45}
+.ipj-acoes{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}

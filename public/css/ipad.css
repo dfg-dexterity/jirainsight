@@ -637,6 +637,8 @@
   #conteudo .vw-reuvinc .ap-filtros>.campo:not(:last-child){flex-basis:120px}
   #conteudo .vw-config :is(.lmb-card,.lmb-time) :is(.btn,select){min-height:44px;box-sizing:border-box}
   #conteudo .vw-config .lmb-tog{min-height:44px;box-sizing:border-box}
+  #ipj .btn,#ipj .ipj-l,#ipj .ipj-q,#ipj select,#ipj input[type=text],#ipj input[type=date],#ipj input[type=search]{min-height:44px;box-sizing:border-box}
+  #ipj summary,#ipj .check{min-height:44px;display:flex;align-items:center}
 }
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){

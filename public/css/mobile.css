@@ -2064,6 +2064,19 @@
   .vw-ondecrio .arv-defs>summary{padding:8px 0}
   .vw-admin .lnk-ficha{min-height:32px;padding:3px 10px}
 }
+@media (max-width:600px){
+  /* ＋ Incluir projeto (16m): o modal ocupa a tela, campos 16px e alvos de 44px */
+  #modal .modal:has(#ipj){max-width:100%;min-height:100dvh;border-radius:0;padding:16px;box-sizing:border-box}
+  #ipj{max-width:100%}
+  #ipj .btn,#ipj .ipj-l,#ipj .ipj-q,#ipj select,#ipj input[type=text],#ipj input[type=date],#ipj input[type=search]{min-height:44px;box-sizing:border-box;font-size:16px}
+  #ipj .ipj-chip .btn{flex:0 0 auto}
+  #ipj .ipj-lista{max-height:40dvh}
+  #ipj .ipj-acoes{position:sticky;bottom:0;background:var(--cartao);padding:10px 0 4px}
+  #ipj .ipj-acoes .btn{flex:1 1 100%}
+  #ipj .campo input,#ipj .campo select{max-width:100%!important;width:100%}
+  #ipj summary{min-height:44px;display:flex;align-items:center}
+  #ipj .check{min-height:44px;display:flex;align-items:center;gap:8px}
+}
 /* ---- fim: config ---- */
 
 /* ---- 📱 grupo: global (menu, abas, modais, guias, paletas, busca de tickets, avisos, rodapé) ---- */
