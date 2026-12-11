@@ -40,6 +40,14 @@
 // GET  /api/config?srs=1                 -> 🧭 MEUS PROJETOS (R262, 2026-12-07): as situações de TODOS os projetos numa leitura só (uma consulta `id=like.sr_*`).
 //                                           { ok, em, n, truncado, itens:{ KEY:{saude, resumo (≤ 280), atualizadoEm, por (nome), proximos (nº), riscos (boolean), rev} } }.
 //                                           Identidade obrigatória (planAuth); sem `hist`, sem accountId; sempre no-store; banco fora = 502.
+//                                           + por projeto `reg:{sem, em}|null` (último registro semanal, 2ª consulta `id=like.strepx_*`) e, na raiz, `regOk` (false = não consegui ler os registros; resto igual).
+//
+// GET  /api/config?srreg=KEY[&sem=AAAA-MM-DD] / POST ?srreg=1 {acao:'registrar', …} -> 📌 REGISTRO SEMANAL DO STATUS REPORT (2026-12-11): um registro por projeto e por semana
+//                                           (semáforo, resumo, o que foi feito, riscos, atividades da próxima semana e os números do momento), guardado para consulta
+//                                           depois. Linhas `strep_<KEY>_<segunda>` e o índice `strepx_<KEY>` (nunca na config; o prefixo NÃO casa com `like.sr_*`).
+//                                           Só a semana corrente e a anterior aceitam registro. Registrar também atualiza a situação `sr_<KEY>` (salvo caixa desmarcada).
+//                                           Formato, regras e respostas em api/_lib/statusRegistro.js. Identidade (planAuth) obrigatória inclusive no GET — 401 sem;
+//                                           banco fora = 502; sempre no-store; nenhuma resposta traz accountId, e-mail ou R$. `?srs=1` ganhou por projeto `reg:{sem,em}|null` e `regOk`.
 //
 // GET  /api/config?parc=real&contrato=<id>&de=AAAA-MM-DD&ate=AAAA-MM-DD -> 🤝 REALIZADO DO TIMESHEET DO PARCEIRO (2026-11-29): as células dia × profissional × projeto
 //                                           do contrato (linhas `pcr_<contrato>_<AAAA-MM>`, formato em api/_lib/parcerias.js; nunca na config). Até 124 dias.
@@ -105,6 +113,7 @@ import { parcGrava, parcLe, parcLeTudo, parcOrfas, parcOrfasExecuta, parcMeus, p
 import { entraCfg } from './_lib/entra.js';
 import { acoesAtende } from './_lib/acoes.js';
 import { lembAtende } from './_lib/lembretes.js';
+import { srrAtende, srrUltimos } from './_lib/statusRegistro.js';
 import { sincronizaCustos } from './_lib/custosOdoo.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { pushEnviaPara, pushLe, pushInscreve, pushCancela, pushPrefs, pushConfigurado, pushChavePublica, pushIdDe } from './_lib/push.js';
@@ -705,13 +714,53 @@ function srLimpa(src) {
     riscos: String(s.riscos == null ? '' : s.riscos).slice(0, 1000),
   } };
 }
+const srEmMs = (s) => { const t = Date.parse(String(s || '')); return Number.isFinite(t) ? t : null; };
+const srLeLinha = async (base, headers, id) => (await sbRows(await sbFetch(base, headers, `${TABELA}?id=eq.${encodeURIComponent(id)}&select=id,data,updated_at`)))[0] || null;
+// Grava a situação (`sr_<KEY>`) com a trava otimista pelo updated_at — o miolo do `acao:'salvar'`, extraído para o 📌 registro semanal reusar (api/_lib/statusRegistro.js).
+// `dados` já passou pelo srLimpa; `quem` = {accountId, nome}; `baseRev` = o updated_at em que o cliente se baseou. → { status, corpo } (os MESMOS do salvar). Lança se o banco falha.
+async function srGravaSituacao(base, headers, proj, dados, quem, baseRev) {
+  const acc = String(quem.accountId || '');
+  const id = srId(proj);
+  const agora = new Date().toISOString();
+  const atual = await srLeLinha(base, headers, id);
+  baseRev = String(baseRev || '');
+  const conflito = (row) => ({ status: 200, corpo: {
+    ok: false, conflito: true,
+    erro: 'A situação deste projeto foi alterada por outra pessoa — recarregada para você conferir.',
+    atual: { rev: row ? (row.updated_at || '') : '', dados: row ? (row.data || null) : null },
+  } });
+  if (atual && atual.updated_at && srEmMs(baseRev) !== srEmMs(atual.updated_at)) return conflito(atual);
+  if (!atual && baseRev) return conflito(null);   // o cliente acha que há linha e ela sumiu: não grava às cegas
+  const ant = (atual && atual.data && typeof atual.data === 'object') ? atual.data : {};
+  const histAnt = Array.isArray(ant.hist) ? ant.hist : [];
+  const mudou = !atual || String(ant.saude || '') !== dados.saude || String(ant.resumo || '') !== dados.resumo;
+  const hist = mudou
+    ? [{ em: agora, por: quem.nome || '', saude: dados.saude, resumo: dados.resumo.slice(0, 300) }, ...histAnt].slice(0, 12)
+    : histAnt.slice(0, 12);
+  const data = { ...dados, atualizadoEm: agora, por: { accountId: acc, nome: quem.nome || '' }, hist };
+  if (JSON.stringify(data).length > 32768) return { status: 413, corpo: { ok: false, erro: 'Situação grande demais.' } };
+  let row;
+  if (atual) {
+    const filtro = atual.updated_at ? `&updated_at=eq.${encodeURIComponent(atual.updated_at)}` : '&updated_at=is.null';
+    const rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=eq.${encodeURIComponent(id)}${filtro}`, {
+      method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ data, updated_at: agora }),
+    }));
+    row = rows[0] || null;
+    if (!row) return conflito(await srLeLinha(base, headers, id));   // outra aba gravou entre a leitura e a escrita
+  } else {
+    const rows = await sbRows(await sbFetch(base, headers, `${TABELA}?on_conflict=id`, {
+      method: 'POST', headers: { Prefer: 'return=representation,resolution=ignore-duplicates' }, body: JSON.stringify([{ id, data, updated_at: agora }]),
+    }));
+    row = rows[0] || null;
+    if (!row) return conflito(await srLeLinha(base, headers, id));   // duas abas criando ao mesmo tempo
+  }
+  return { status: 200, corpo: { ok: true, proj, rev: row.updated_at || agora, dados: row.data || data } };
+}
 async function statusReportRow(req, res, base, headers) {
-  const emMs = (s) => { const t = Date.parse(String(s || '')); return Number.isFinite(t) ? t : null; };
-  const leLinha = async (id) => (await sbRows(await sbFetch(base, headers, `${TABELA}?id=eq.${encodeURIComponent(id)}&select=id,data,updated_at`)))[0] || null;
   if (req.method !== 'POST') {
     const proj = String((req.query && req.query.sr) || '').toUpperCase();
     if (!RE_PROJ_P.test(proj)) return json(res, 400, { ok: false, erro: 'Projeto inválido.' });
-    const row = await leLinha(srId(proj));
+    const row = await srLeLinha(base, headers, srId(proj));
     res.setHeader('Cache-Control', 'no-store');
     return json(res, 200, { ok: true, proj, rev: row ? (row.updated_at || '') : '', dados: row ? (row.data || null) : null });
   }
@@ -731,41 +780,35 @@ async function statusReportRow(req, res, base, headers) {
   }
   const lim = srLimpa(b.dados);
   if (!lim.ok) return json(res, 400, { ok: false, erro: lim.erro });
-  const id = srId(proj);
-  const agora = new Date().toISOString();
-  const atual = await leLinha(id);
-  const baseRev = String(b.base || '');
-  const conflito = (row) => json(res, 200, {
-    ok: false, conflito: true,
-    erro: 'A situação deste projeto foi alterada por outra pessoa — recarregada para você conferir.',
-    atual: { rev: row ? (row.updated_at || '') : '', dados: row ? (row.data || null) : null },
-  });
-  if (atual && atual.updated_at && emMs(baseRev) !== emMs(atual.updated_at)) return conflito(atual);
-  if (!atual && baseRev) return conflito(null);   // o cliente acha que há linha e ela sumiu: não grava às cegas
-  const ant = (atual && atual.data && typeof atual.data === 'object') ? atual.data : {};
-  const histAnt = Array.isArray(ant.hist) ? ant.hist : [];
-  const mudou = !atual || String(ant.saude || '') !== lim.dados.saude || String(ant.resumo || '') !== lim.dados.resumo;
-  const hist = mudou
-    ? [{ em: agora, por: quem.nome || '', saude: lim.dados.saude, resumo: lim.dados.resumo.slice(0, 300) }, ...histAnt].slice(0, 12)
-    : histAnt.slice(0, 12);
-  const data = { ...lim.dados, atualizadoEm: agora, por: { accountId: acc, nome: quem.nome || '' }, hist };
-  if (JSON.stringify(data).length > 32768) return json(res, 413, { ok: false, erro: 'Situação grande demais.' });
-  let row;
-  if (atual) {
-    const filtro = atual.updated_at ? `&updated_at=eq.${encodeURIComponent(atual.updated_at)}` : '&updated_at=is.null';
-    const rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=eq.${encodeURIComponent(id)}${filtro}`, {
-      method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ data, updated_at: agora }),
-    }));
-    row = rows[0] || null;
-    if (!row) return conflito(await leLinha(id));   // outra aba gravou entre a leitura e a escrita
-  } else {
-    const rows = await sbRows(await sbFetch(base, headers, `${TABELA}?on_conflict=id`, {
-      method: 'POST', headers: { Prefer: 'return=representation,resolution=ignore-duplicates' }, body: JSON.stringify([{ id, data, updated_at: agora }]),
-    }));
-    row = rows[0] || null;
-    if (!row) return conflito(await leLinha(id));   // duas abas criando ao mesmo tempo
-  }
-  return json(res, 200, { ok: true, proj, rev: row.updated_at || agora, dados: row.data || data });
+  const r = await srGravaSituacao(base, headers, proj, lim.dados, { accountId: acc, nome: quem.nome || '' }, b.base);
+  return json(res, r.status, r.corpo);
+}
+
+// ============================================================================
+// 📌 Registro semanal do status report (GET/POST /api/config?srreg=…, 2026-12-11) — regras, formato e respostas em api/_lib/statusRegistro.js.
+// Identidade obrigatória (inclusive no GET): o repositório é público e o painel abre sem login. A situação `sr_<KEY>` é gravada pela MESMA srGravaSituacao do salvar.
+// ============================================================================
+async function srrRota(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'GET' && req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use GET ou POST' });
+  const quem = await planAuth(req);
+  if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
+  const acc = String(quem.accountId || '');
+  if (!acc) return json(res, 401, { ok: false, erro: 'Sem accountId no Jira.' });
+  const b = req.method === 'POST' ? await lerBody(req) : {};
+  const nome = String(quem.nome || String(quem.email || '').split('@')[0] || acc);
+  const eu = { accountId: acc, nome };
+  try {
+    const r = await srrAtende({
+      metodo: req.method, query: req.query || {}, corpo: b, quem: eu, ctx: { base, headers }, hoje: spHoje(),
+      gravaSituacao: async (proj, dadosBrutos, baseSit) => {
+        const lim = srLimpa(dadosBrutos);
+        if (!lim.ok) return { status: 400, corpo: { ok: false, erro: lim.erro } };
+        return srGravaSituacao(base, headers, proj, lim.dados, eu, baseSit);
+      },
+    });
+    return json(res, r.status, r.corpo);
+  } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui acessar os registros do status report agora.' }); }
 }
 
 // 🧭 Leitura em lote das situações (GET /api/config?srs=1, R262): o cockpit "Meus projetos" lê todas as linhas `sr_<KEY>` de uma vez em vez
@@ -783,6 +826,7 @@ async function statusReportLote(req, res, base, headers) {
     rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=like.sr_*&select=id,data,updated_at&order=id&limit=${SRS_LIMITE}`));
   } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui ler as situações dos projetos agora.' }); }
   const lista = Array.isArray(rows) ? rows : [];
+  const ult = await srrUltimos({ base, headers });   // 📌 último registro semanal de cada projeto; nunca lança (falha = regOk:false)
   const itens = {};
   for (const r of lista) {
     const m = RE_SR_ID.exec(String((r && r.id) || ''));
@@ -799,9 +843,10 @@ async function statusReportLote(req, res, base, headers) {
       proximos: Array.isArray(d.proximos) ? d.proximos.length : 0,
       riscos: !!String(d.riscos || '').trim(),
       rev: String(r.updated_at || ''),
+      reg: ult.regOk && ult.reg[m[1]] ? ult.reg[m[1]] : null,
     };
   }
-  return json(res, 200, { ok: true, em: new Date().toISOString(), n: Object.keys(itens).length, truncado: lista.length >= SRS_LIMITE, itens });
+  return json(res, 200, { ok: true, em: new Date().toISOString(), n: Object.keys(itens).length, truncado: lista.length >= SRS_LIMITE, regOk: ult.regOk, itens });
 }
 
 // ============================================================================
@@ -2102,6 +2147,9 @@ export default async function handler(req, res) {
 
     // ⏰ Lembretes individuais: preferências da pessoa, o que o time liga e o exemplo (GET/POST, identidade obrigatória).
     if (req.query && req.query.lemb) return await lembRota(req, res, base, headers);
+
+    // 📌 Registro semanal do status report (GET/POST, identidade obrigatória) — ANTES de srs/sr.
+    if (req.query && req.query.srreg) return await srrRota(req, res, base, headers);
 
     // 🧭 Meus projetos: as situações de todos os projetos numa leitura só (GET, identidade obrigatória).
     if (req.query && req.query.srs) return await statusReportLote(req, res, base, headers);
