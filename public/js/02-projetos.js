@@ -15,23 +15,26 @@ const corSaude = (s) => (s >= 70 ? 'good' : (s >= 40 ? 'warn' : 'bad'));
 const CORSAUDE = { good: '#2f9e44', warn: '#e8a33d', bad: '#d20a0a' };
 const projJira = (k) => `${jiraBase()}/browse/${encodeURIComponent(k)}`;
 
+// Estado de carga SEPARADO: o consolidado (🗂 Portfólio) tem `consCarr`/`consErro`; cada ficha tem `fichaCarr[KEY]`/`erroFicha[KEY]`.
+// Antes os dois dividiam `carregando`/`erro` e uma leitura travava ou contaminava a outra vista.
 function carregaProjConsolidado(forca) {
-  const p = estado.projetos; p.carregando = true; p.erro = '';
+  const p = estado.projetos; p.consCarr = true; p.consErro = '';
   fetch(`/api/projetos?visao=1${forca ? '&nocache=1' : ''}`).then((r) => r.json()).then((j) => {
-    p.carregando = false;
-    if (j && j.erro) p.erro = j.erro; else p.consolidado = j;
+    p.consCarr = false;
+    if (j && j.erro) p.consErro = j.erro; else p.consolidado = j;
     // Só o 🗂 Portfólio usa o consolidado: a ficha não espera mais por ele (leitura pesada de todos os projetos).
     if (estado.vista === 'portfolio') renderProjetos();
-  }).catch((e) => { p.carregando = false; p.erro = humanizaErro(e); if (estado.vista === 'portfolio') renderProjetos(); });
+  }).catch((e) => { p.consCarr = false; p.consErro = humanizaErro(e); if (estado.vista === 'portfolio') renderProjetos(); });
 }
 function carregaProjFicha(key, forca) {
-  const p = estado.projetos; p.carregando = true; p.erro = '';
+  const p = estado.projetos; p.fichaCarr = p.fichaCarr || {}; p.fichaCarr[key] = true;
   p.erroFicha = p.erroFicha || {}; delete p.erroFicha[key];   // erro guardado POR projeto (ver renderProjFicha)
+  const volta = () => { if (estado.vista === 'projetos' && p.sel === key) renderProjetos(); };
   fetch(`/api/projetos?visao=1&projeto=${encodeURIComponent(key)}${forca ? '&nocache=1' : ''}`).then((r) => r.json()).then((j) => {
-    p.carregando = false;
-    if (j && j.erro) { p.erro = j.erro; p.erroFicha[key] = j.erro; } else p.fichas[key] = j;
-    if (estado.vista === 'projetos' && p.sel === key) renderProjetos();
-  }).catch((e) => { p.carregando = false; p.erro = humanizaErro(e); p.erroFicha[key] = p.erro; if (estado.vista === 'projetos' && p.sel === key) renderProjetos(); });
+    p.fichaCarr[key] = false;
+    if (j && j.erro) p.erroFicha[key] = j.erro; else p.fichas[key] = j;
+    volta();
+  }).catch((e) => { p.fichaCarr[key] = false; p.erroFicha[key] = humanizaErro(e); volta(); });
 }
 
 // A escolha do projeto mora na barra 📁 Projeto em foco (02c); aqui sobra só o ⟳ Atualizar.
@@ -159,13 +162,13 @@ function projSerie30(conc30) {
 function renderProjetos() {
   const cont = document.getElementById('conteudo'); const p = estado.projetos;
   if (estado.vista === 'portfolio') {   // 🗂 Portfólio: o consolidado de hoje, com os mesmos estados de carregando e erro
-    if (!p.consolidado && !p.erro) {
-      if (!p.carregando) carregaProjConsolidado(false);
+    if (!p.consolidado && !p.consErro) {
+      if (!p.consCarr) carregaProjConsolidado(false);
       cont.replaceChildren(el(`<div class="pj-tela"><div class="card full"><h2>🗂 Portfólio <span>todos os projetos num só lugar (direto do Jira)</span></h2>${skeletonPainel()}</div></div>`));
       return;
     }
-    if (p.erro && !p.consolidado) {
-      cont.replaceChildren(el(`<div class="pj-tela"><div class="card full"><h2>🗂 Portfólio</h2><div class="estado">Não consegui carregar: ${esc(p.erro)} <button class="btn" data-proj-refresh style="margin-left:8px">Tentar de novo</button></div></div></div>`));
+    if (p.consErro && !p.consolidado) {
+      cont.replaceChildren(el(`<div class="pj-tela"><div class="card full"><h2>🗂 Portfólio</h2><div class="estado">Não consegui carregar: ${esc(p.consErro)} <button class="btn" data-proj-refresh style="margin-left:8px">Tentar de novo</button></div></div></div>`));
       return;
     }
     return renderProjConsolidado(cont);
@@ -472,7 +475,7 @@ function renderProjFicha(cont, key) {
       cont.replaceChildren(el(`<div class="pj-tela">${projToolbar()}<div class="card full"><h2>📁 ${esc(key)}</h2><div class="estado">Não consegui carregar: ${esc(erroF)} <button class="btn" data-proj-refresh style="margin-left:8px">Tentar de novo</button></div></div></div>`));
       return;
     }
-    if (!p.carregando) carregaProjFicha(key, false);
+    if (!(p.fichaCarr && p.fichaCarr[key])) carregaProjFicha(key, false);
     cont.replaceChildren(el(`<div class="pj-tela">${projToolbar()}<div class="card full"><h2>📁 ${esc(key)}</h2>${skeletonPainel()}</div></div>`));
     return;
   }

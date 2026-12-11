@@ -20,11 +20,13 @@
 // Identidade: a mesma da situação (planAuth em api/config.js); aqui só chega `quem` já conferido. Nenhuma resposta traz accountId, e-mail ou R$.
 //
 // Rotas (api/config.js › srrRota, sem função nova) — todas `Cache-Control: no-store`:
-//   GET  ?srreg=KEY                 → { ok, proj, abertas:[corrente, anterior], itens:[…do índice] }          (sem índice: itens:[])
+//   GET  ?srreg=KEY                 → { ok, proj, abertas:[corrente, anterior], itens:[…do índice] }          (sem índice: itens:[]; registro que o índice não tem — gravação que
+//                                     falhou no índice — é COMPLETADO aqui a partir das linhas `strep_<KEY>_*`, e o índice é regravado)
 //   GET  ?srreg=KEY&sem=AAAA-MM-DD  → { ok, proj, sem, rev, dados }                                           (dados:null se não existe)
 //   POST ?srreg=1 {acao:'registrar', proj, sem, idem, baseReg, baseSit, atualizarSituacao, dados}
 //        → { ok, proj, sem, rev, dados, indice:true|false, situacao:{ok,rev,dados}|{ok:false,conflito:true}|null }
-//        → { ok:true, ja:true, … }                       se o `idem` já é o do registro gravado (reenvio depois de falha de rede)
+//        → { ok:true, ja:true, … }                       se o `idem` já é o do registro gravado E o conteúdo enviado é o mesmo gravado (reenvio depois de falha de rede);
+//          mesmo `idem` com conteúdo DIFERENTE = a pessoa corrigiu o texto antes de reenviar: grava normalmente (sem conferir `baseReg` — o registro lido é o dela mesma)
 //        → { ok:false, conflito:true, onde:'registro'|'situacao', atual:{rev,dados} }   200, NADA gravado
 //        400 semana não é segunda / está fechada / dados inválidos · 413 grande demais · 401 sem identidade · 502 banco fora.
 //   Ordem: valida → registro → índice → situação (sem transação no PostgREST; o pior caso é registro salvo com a situação antiga, dito em `situacao`).
@@ -70,6 +72,20 @@ export function srrSemanasAbertas(hojeSP) {
 }
 
 const erro = (msg) => ({ ok: false, erro: msg });
+
+/** JSON com as chaves em ordem alfabética (o jsonb do Postgres reordena as chaves; a comparação não pode depender da ordem). PURA. */
+const canon = (v) => {
+  if (Array.isArray(v)) return `[${v.map(canon).join(',')}]`;
+  if (v && typeof v === 'object') return `{${Object.keys(v).sort().map((k) => `${JSON.stringify(k)}:${canon(v[k])}`).join(',')}}`;
+  return JSON.stringify(v === undefined ? null : v);
+};
+const CAMPOS_CONTEUDO = ['saude', 'saudeOrigem', 'saudeAuto', 'resumo', 'feito', 'riscos', 'atividades', 'numeros'];
+/** O conteúdo que a pessoa enviou (`lim.dados`, já limpo) é o que está gravado? PURA. */
+export function srrMesmoConteudo(gravado, enviado) {
+  const g = (gravado && typeof gravado === 'object') ? gravado : {};
+  const e = (enviado && typeof enviado === 'object') ? enviado : {};
+  return CAMPOS_CONTEUDO.every((k) => canon(g[k]) === canon(e[k]));
+}
 
 function limpaNumero(v, nome, arred) {
   if (v == null || v === '') return { v: null };
@@ -228,6 +244,26 @@ async function leUm(ctx, proj, sem) {
   return { row, rev: row ? String(row.updated_at || '') : '', dados: row ? srrPublico(row.data) : null };
 }
 
+/**
+ * `ja` com "atualizar a situação" marcado: o primeiro envio pode ter gravado o registro e não ter chegado à situação (ou a resposta se perdeu depois dela).
+ * → situação já igual à do registro: ok sem gravar · ninguém mexeu nela desde a leitura da pessoa: grava agora · mudou: conflito (nada é sobrescrito). Nunca lança.
+ */
+async function situacaoDoJa(ctx, proj, reg, quem, baseSit, gravaSituacao) {
+  try {
+    const sit = await leLinha(ctx, `sr_${proj}`);
+    const alvo = srrSituacaoDe(reg);
+    const d = (sit && sit.data && typeof sit.data === 'object') ? sit.data : null;
+    const igual = !!d && String(d.saude || '') === alvo.saude && String(d.resumo || '') === alvo.resumo.slice(0, 1500) && String(d.riscos || '') === alvo.riscos
+      && canon((Array.isArray(d.proximos) ? d.proximos : []).map((p) => [p.t, p.quando || '', p.quem || ''])) === canon(alvo.proximos.map((p) => [String(p.t || '').slice(0, 200), p.quando || '', p.quem || '']));
+    if (igual) return { ok: true, rev: String(sit.updated_at || ''), dados: sitPublica(d) };
+    const inalterada = sit ? (emMs(baseSit) === emMs(sit.updated_at)) : !baseSit;
+    if (!inalterada || typeof gravaSituacao !== 'function') return { ok: false, conflito: true, erro: 'A situação deste projeto foi alterada por outra pessoa — nada foi gravado nela.' };
+    const r = await gravaSituacao(proj, alvo, baseSit);
+    const c = r && r.corpo ? r.corpo : {};
+    return c.ok ? { ok: true, rev: c.rev, dados: sitPublica(c.dados) } : { ok: false, ...(c.conflito ? { conflito: true } : {}), erro: String(c.erro || 'Não consegui atualizar a situação.') };
+  } catch (e) { return { ok: false, erro: 'Não consegui atualizar a situação.' }; }
+}
+
 async function registrar(ctx, quem, b, hoje, gravaSituacao) {
   const proj = String(b.proj || '').trim().toUpperCase();
   if (!RE_PROJ.test(proj)) return resp(400, erro('Projeto inválido.'));
@@ -243,17 +279,25 @@ async function registrar(ctx, quem, b, hoje, gravaSituacao) {
 
   const atual = await leLinha(ctx, id);
   const ant = (atual && atual.data && typeof atual.data === 'object') ? atual.data : null;
-  if (ant && idem && ant.idem === idem) {
-    return resp(200, { ok: true, ja: true, proj, sem, rev: String(atual.updated_at || ''), dados: srrPublico(ant), indice: true, situacao: null });
+  // Mesmo `idem` = o MESMO pedido reenviado depois de uma resposta perdida. Conteúdo igual → `ja` (nada a gravar); conteúdo diferente → a pessoa corrigiu o
+  // texto antes de reenviar: vale o novo (o registro que está lá é o do primeiro envio dela, então `baseReg` velho não é conflito).
+  const mesmoPedido = !!(ant && idem && ant.idem === idem);
+  if (mesmoPedido && srrMesmoConteudo(ant, lim.dados)) {
+    const situacao = atualizaSit ? await situacaoDoJa(ctx, proj, ant, quem, String(b.baseSit || ''), gravaSituacao) : null;
+    return resp(200, { ok: true, ja: true, proj, sem, rev: String(atual.updated_at || ''), dados: srrPublico(ant), indice: true, situacao });
   }
   const conflitoReg = () => resp(200, { ok: false, conflito: true, onde: 'registro', erro: 'Outra pessoa registrou esta semana ao mesmo tempo — confira o registro dela.', atual: { rev: atual ? String(atual.updated_at || '') : '', dados: ant ? srrPublico(ant) : null } });
   const baseReg = String(b.baseReg || '');
-  if (atual && atual.updated_at && emMs(baseReg) !== emMs(atual.updated_at)) return conflitoReg();
-  if (!atual && baseReg) return conflitoReg();
+  if (!mesmoPedido) {
+    if (atual && atual.updated_at && emMs(baseReg) !== emMs(atual.updated_at)) return conflitoReg();
+    if (!atual && baseReg) return conflitoReg();
+  }
 
+  let baseSit = String(b.baseSit || '');
   if (atualizaSit) {
     const sit = await leLinha(ctx, `sr_${proj}`);
-    const baseSit = String(b.baseSit || '');
+    // A situação gravada pelo PRÓPRIO primeiro envio (depois do registro, pela mesma pessoa) não é "outra pessoa": vale a versão que está lá.
+    if (mesmoPedido && sit && sit.data && sit.data.por && String(sit.data.por.accountId || '') === String(quem.accountId || '') && (emMs(sit.data.atualizadoEm) || 0) >= (emMs(ant.em) || 0)) baseSit = String(sit.updated_at || '');
     const ruim = (sit && sit.updated_at && emMs(baseSit) !== emMs(sit.updated_at)) || (!sit && baseSit);
     if (ruim) return resp(200, { ok: false, conflito: true, onde: 'situacao', erro: 'A situação deste projeto foi alterada por outra pessoa — nada foi gravado.', atual: { rev: sit ? String(sit.updated_at || '') : '', dados: sit ? sitPublica(sit.data) : null } });
   }
@@ -278,12 +322,37 @@ async function registrar(ctx, quem, b, hoje, gravaSituacao) {
   let situacao = null;
   if (atualizaSit && typeof gravaSituacao === 'function') {
     try {
-      const r = await gravaSituacao(proj, srrSituacaoDe(regGravado), String(b.baseSit || ''));
+      const r = await gravaSituacao(proj, srrSituacaoDe(regGravado), baseSit);
       const c = r && r.corpo ? r.corpo : {};
       situacao = c.ok ? { ok: true, rev: c.rev, dados: sitPublica(c.dados) } : { ok: false, ...(c.conflito ? { conflito: true } : {}), erro: String(c.erro || 'Não consegui atualizar a situação.') };
     } catch (e) { situacao = { ok: false, erro: 'Não consegui atualizar a situação.' }; }
   }
   return resp(200, { ok: true, proj, sem, rev: gravado.rev, dados: srrPublico(regGravado), indice, situacao });
+}
+
+/**
+ * Completa o índice do projeto com os registros que ele não conhece (a gravação do índice é a 2ª escrita e pode ter falhado: o `upsert` só toca a semana
+ * gravada, então sozinho o índice nunca se conserta). Lista os ids `strep_<KEY>_*` (o `_` do LIKE é curinga: escapado com barra invertida; o regex confere a chave de
+ * verdade — `ACME` × `ACME_X`), lê só os que faltam e regrava o índice (melhor esforço). Nunca lança → { itens, indice:true|false }.
+ */
+async function completaIndice(ctx, proj, idxRow) {
+  const idx = (idxRow && idxRow.data && typeof idxRow.data === 'object') ? idxRow.data : null;
+  const itens0 = (idx && Array.isArray(idx.itens)) ? idx.itens.filter((x) => x && typeof x === 'object' && RE_DATA.test(String(x.sem || ''))) : [];
+  try {
+    const padrao = `strep\\_${proj}\\_*`;
+    const rows = await rowsDe(await sb(ctx, `${TABELA}?id=like.${encodeURIComponent(padrao)}&select=id&order=id.desc&limit=${SRR_IDX_LIMITE}`), 'ler registros');
+    const tem = new Set(itens0.map((x) => String(x.sem)));
+    const faltam = [];
+    for (const r of rows) { const m = RE_SRR_ID.exec(String((r && r.id) || '')); if (m && m[1] === proj && !tem.has(m[2])) faltam.push(m[2]); }
+    if (!faltam.length) return { itens: itens0 };
+    let novo = idx || { v: 1, proj, itens: [] };
+    for (const sem of faltam.slice(0, 60)) {
+      const linha = await leLinha(ctx, srrId(proj, sem));
+      if (linha && linha.data && typeof linha.data === 'object') novo = srrIndiceAplica(novo, { ...linha.data, proj, sem });
+    }
+    try { await gravaCond(ctx, srrIdxId(proj), idxRow, novo); } catch (e) { /* a leitura já traz o completo; o índice se conserta na próxima */ }
+    return { itens: Array.isArray(novo.itens) ? novo.itens : itens0 };
+  } catch (e) { return { itens: itens0 }; }
 }
 
 /**
@@ -302,8 +371,9 @@ export async function srrAtende({ metodo, query, corpo, quem, ctx, hoje, gravaSi
       const u = await leUm(ctx, proj, sem);
       return resp(200, { ok: true, proj, sem, rev: u.rev, dados: u.dados });
     }
-    const idx = await leLinha(ctx, srrIdxId(proj));
-    const itens = (idx && idx.data && Array.isArray(idx.data.itens)) ? idx.data.itens.filter((x) => x && typeof x === 'object').map((x) => ({ sem: String(x.sem || ''), em: String(x.em || ''), por: String(x.por || ''), saude: String(x.saude || ''), nR: Number(x.nR) || 0, nA: Number(x.nA) || 0, n: Number(x.n) || 1 })) : [];
+    const idxRow = await leLinha(ctx, srrIdxId(proj));
+    const { itens: todos } = await completaIndice(ctx, proj, idxRow);
+    const itens = todos.filter((x) => x && typeof x === 'object').map((x) => ({ sem: String(x.sem || ''), em: String(x.em || ''), por: String(x.por || ''), saude: String(x.saude || ''), nR: Number(x.nR) || 0, nA: Number(x.nA) || 0, n: Number(x.n) || 1 }));
     return resp(200, { ok: true, proj, abertas: srrSemanasAbertas(hoje), itens });
   }
   if (metodo === 'POST') {

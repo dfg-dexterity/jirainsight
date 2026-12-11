@@ -756,6 +756,13 @@ async function srGravaSituacao(base, headers, proj, dados, quem, baseRev) {
   }
   return { status: 200, corpo: { ok: true, proj, rev: row.updated_at || agora, dados: row.data || data } };
 }
+// O gate de quem edita a situação (`SR_SO_GESTORES`) — UM só, usado pelo `salvar` e pelo 📌 registro semanal (que também grava a situação).
+async function srPodeEditarSituacao(base, headers, quem, proj) {
+  if (!SR_SO_GESTORES) return true;
+  let cfg = {};
+  try { cfg = ((await sbRows(await sbFetch(base, headers, `${TABELA}?id=eq.${ID}&select=data`)))[0] || {}).data || {}; } catch (e) { /* sem config → só gestor legado */ }
+  return (await planEhGestor(base, headers, quem)) || meusProjetos(cfg, String(quem.accountId || ''), quem.email).includes(proj);
+}
 async function statusReportRow(req, res, base, headers) {
   if (req.method !== 'POST') {
     const proj = String((req.query && req.query.sr) || '').toUpperCase();
@@ -772,12 +779,7 @@ async function statusReportRow(req, res, base, headers) {
   const proj = String(b.proj || '').trim().toUpperCase();
   if (!RE_PROJ_P.test(proj)) return json(res, 400, { ok: false, erro: 'Projeto inválido.' });
   if (String(b.acao || '') !== 'salvar') return json(res, 400, { ok: false, erro: 'Ação desconhecida.' });
-  if (SR_SO_GESTORES) {
-    let cfg = {};
-    try { cfg = ((await sbRows(await sbFetch(base, headers, `${TABELA}?id=eq.${ID}&select=data`)))[0] || {}).data || {}; } catch (e) { /* sem config → só gestor legado */ }
-    const pode = (await planEhGestor(base, headers, quem)) || meusProjetos(cfg, acc, quem.email).includes(proj);
-    if (!pode) return json(res, 403, { ok: false, erro: 'Só gestores e gerentes do projeto editam a situação.' });
-  }
+  if (!(await srPodeEditarSituacao(base, headers, quem, proj))) return json(res, 403, { ok: false, erro: 'Só gestores e gerentes do projeto editam a situação.' });
   const lim = srLimpa(b.dados);
   if (!lim.ok) return json(res, 400, { ok: false, erro: lim.erro });
   const r = await srGravaSituacao(base, headers, proj, lim.dados, { accountId: acc, nome: quem.nome || '' }, b.base);
@@ -796,12 +798,13 @@ async function srrRota(req, res, base, headers) {
   const acc = String(quem.accountId || '');
   if (!acc) return json(res, 401, { ok: false, erro: 'Sem accountId no Jira.' });
   const b = req.method === 'POST' ? await lerBody(req) : {};
-  const nome = String(quem.nome || String(quem.email || '').split('@')[0] || acc);
+  const nome = String(quem.nome || String(quem.email || '').split('@')[0] || 'alguém');   // nunca o accountId: o nome sai na resposta pública
   const eu = { accountId: acc, nome };
   try {
     const r = await srrAtende({
       metodo: req.method, query: req.query || {}, corpo: b, quem: eu, ctx: { base, headers }, hoje: spHoje(),
       gravaSituacao: async (proj, dadosBrutos, baseSit) => {
+        if (!(await srPodeEditarSituacao(base, headers, quem, proj))) return { status: 403, corpo: { ok: false, erro: 'Só gestores e gerentes do projeto editam a situação.' } };
         const lim = srLimpa(dadosBrutos);
         if (!lim.ok) return { status: 400, corpo: { ok: false, erro: lim.erro } };
         return srGravaSituacao(base, headers, proj, lim.dados, eu, baseSit);
@@ -821,12 +824,13 @@ async function statusReportLote(req, res, base, headers) {
   if (req.method !== 'GET') return json(res, 405, { ok: false, erro: 'Use GET' });
   const quem = await planAuth(req);
   if (!quem.ok) return json(res, 401, { ok: false, erro: quem.erro });
+  const ultP = srrUltimos({ base, headers });   // 📌 último registro semanal de cada projeto; nunca lança (falha = regOk:false) — em PARALELO com a leitura das situações
   let rows;
   try {
     rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=like.sr_*&select=id,data,updated_at&order=id&limit=${SRS_LIMITE}`));
   } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui ler as situações dos projetos agora.' }); }
   const lista = Array.isArray(rows) ? rows : [];
-  const ult = await srrUltimos({ base, headers });   // 📌 último registro semanal de cada projeto; nunca lança (falha = regOk:false)
+  const ult = await ultP;
   const itens = {};
   for (const r of lista) {
     const m = RE_SR_ID.exec(String((r && r.id) || ''));

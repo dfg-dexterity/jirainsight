@@ -609,7 +609,8 @@ function dshDrill(x, indId) {
     return;
   }
   if (ind.grupo === 'saude') {
-    if (D.proj && estado.gp) { pfSet(D.proj, { gp: true }); vaiPara('gp'); }   // 📁 o projeto do ponto vira o foco (02c) else vaiPara('analytics');
+    // 📁 o projeto do ponto vira o foco (02c)
+    if (D.proj && estado.gp) { pfSet(D.proj, { gp: true }); vaiPara('gp'); } else vaiPara('analytics');
     return;
   }
   estado.planrel.aud = 'gestor'; vaiPara('planrel');

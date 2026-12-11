@@ -52,10 +52,10 @@ function pfAplica(v,k,o){
     p.sel=k; }
   else if(v==='cronograma'){ if(estado.cronograma) estado.cronograma.proj=k; }
   else if(v==='statusrep'){ const s=estado.sr; if(!s) return;
-    if(s.proj!==k){ s.erro=''; s.cab=null; s.cabProj=''; s.edit=false; s.rasc=null; s.cabConf=null; s.cabFb=''; s.histAberto=false; }
+    if(s.proj!==k){ s.erro=''; s.cab=null; s.cabProj=''; s.cabErro=''; s.cabRev=''; s.edit=false; s.rasc=null; s.cabConf=null; s.cabFb=''; s.histAberto=false; }
     if(typeof srProjSet==='function') srProjSet(k); else s.proj=k; }
   else if(v==='gp'){ const g=estado.gp; if(!g||o.semGp) return;
-    if(g.proj!==k||g.varios||o.gp){ g.proj=k; g.meus=false; g.varios=false; g.resp=''; } }
+    if(g.proj!==k||g.varios||o.gp){ g.proj=k; g.meus=false; g.varios=false; if(!o.mantemResp) g.resp=''; } }   // o.mantemResp = o filtro de pessoa vem da URL (?resp=), não é do projeto anterior
 }
 // ÚNICO escritor do foco. Devolve true quando gravou. Não navega e não redesenha.
 function pfSet(k,o){

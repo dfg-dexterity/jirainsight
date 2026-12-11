@@ -22,6 +22,7 @@ const SRR_MAX_ATIV=20;
 const SRR_N_FAIXA=12;
 estado.srr=estado.srr||{ idk:'', proj:'', carr:{}, lista:{}, um:{}, rasc:null, rasc0:'', form:false, refaz:false, ver:'', cmp:false, salvando:false, todas:false, fb:'', conf:null, idem:'', prepSeq:0 };
 const srrSt=()=>estado.srr;
+let SRR_FID=0;   // id do formulário aberto (estado.srr.fid): a resposta de um envio só mexe no formulário se ele ainda é o MESMO
 
 // ------------------------------------------------------------------ puras (testáveis em node + vm)
 const srrNorm=(t)=>String(t==null?'':t).normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().replace(/\s+/g,' ').trim();
@@ -151,8 +152,8 @@ const srrIdk=()=>{ const id=(typeof idApontar==='function')?idApontar():null; re
 // Zera o que é de outra identidade ou de outro projeto (o cache por projeto fica).
 function srrGuarda(proj){
   const S=estado.srr; const idk=srrIdk();
-  if(S.idk!==idk){ if(S.idk){ S.carr={}; S.lista={}; S.um={}; S.rasc=null; S.rasc0=''; S.form=false; S.refaz=false; S.ver=''; S.cmp=false; S.fb=''; S.conf=null; S.todas=false; } S.idk=idk; }
-  if(S.proj&&S.proj!==proj){ S.rasc=null; S.rasc0=''; S.form=false; S.refaz=false; S.ver=''; S.cmp=false; S.fb=''; S.conf=null; S.todas=false; S.prepSeq++; }
+  if(S.idk!==idk){ if(S.idk){ S.carr={}; S.lista={}; S.um={}; S.fid=0; S.rasc=null; S.rasc0=''; S.form=false; S.refaz=false; S.ver=''; S.cmp=false; S.fb=''; S.conf=null; S.todas=false; } S.idk=idk; }
+  if(S.proj&&S.proj!==proj){ S.fid=0; S.rasc=null; S.rasc0=''; S.form=false; S.refaz=false; S.ver=''; S.cmp=false; S.fb=''; S.conf=null; S.todas=false; S.prepSeq++; }
   S.proj=proj;
 }
 const srrVivo=(proj)=>estado.vista==='statusrep'&&typeof srProjAtual==='function'&&srProjAtual()===proj;
@@ -234,7 +235,7 @@ function srrNumsHTML(num){
 }
 function srrFormHTML(c,proj){
   const S=estado.srr; const r=S.rasc;
-  if(!r) return '<div class="srr-form srr-carr muted small" role="status" id="srr-form-carr">Lendo os registros anteriores para pré-preencher…</div>';
+  if(!r) return '<div class="srr-form srr-carr muted small" role="status" id="srr-form-carr">Lendo os registros anteriores para pré-preencher… <button type="button" class="btn" id="srr-cancelar">Cancelar</button></div>';
   const ab=srrAbertas(proj); const nomes=srrNomesDo(c);
   const optSem=ab.map((w,i)=>`<option value="${escA(w)}" ${r.sem===w?'selected':''}>${i===0?'Esta semana':'Semana anterior'} — ${esc(srrDm(w))} a ${esc(srrDm(srrAdd(w,6)))}</option>`).join('');
   const retro=r.sem&&r.sem!==ab[0];
@@ -253,6 +254,7 @@ function srrFormHTML(c,proj){
       <button type="button" class="gp-mini" data-srr-ativ-rm="${i}" aria-label="Remover a atividade ${i+1}" data-tip="Remover esta atividade">✕</button></div>`;
   const cf=S.conf?`<div class="sr-conflito srr-conflito" role="status"><b>⚠ ${esc(S.conf.por||'Outra pessoa')} ${S.conf.onde==='situacao'?'alterou a situação do projeto antes de você':'registrou esta semana antes de você'}${S.conf.em?` (${esc(srrQuando(S.conf.em))})`:''}.</b> ${S.conf.onde==='situacao'?'Nada foi gravado e a tela já mostra a versão dela. ':'Veja o registro dela na faixa acima. '}O que você digitou foi mantido — salve de novo para valer o seu${S.conf.onde==='situacao'?' (ou desmarque "também atualizar a situação")':''}.</div>`:'';
   const num=srrNumeros(c,srrHorasDaTela());
+  const sitOk=estado.sr.cabProj===proj&&!estado.sr.cabErro;   // a caixa só vale com a situação LIDA (senão não há versão para conferir)
   return `<div id="srr-form" class="srr-form" role="group" aria-label="Registrar o status report da semana">${cf}
     <datalist id="srr-pessoas">${nomes.map((n)=>`<option value="${escA(n)}"></option>`).join('')}</datalist>
     <div class="srr-cab"><div class="campo"><label for="srr-sem">Semana</label><select id="srr-sem">${optSem}</select></div>
@@ -268,12 +270,15 @@ function srrFormHTML(c,proj){
       <div class="srr-ls srr-ativ-ls">${r.atividades.map(ativ).join('')}</div>
       <button type="button" class="btn" data-srr-ativ-add="1">➕ Adicionar atividade</button> <button type="button" class="btn" data-srr-ativ-sug="1" data-tip="Traz de novo os próximos passos e os itens da próxima semana que ainda não estão na lista — sem apagar o que você digitou">↻ Sugerir de novo</button></div>
     <div class="srr-nums" data-srr-nums="1" aria-label="Números do momento"><b>Números do momento:</b> ${srrNumsHTML(num)}</div>
-    <label class="srr-sit"><input type="checkbox" id="srr-atualiza-sit" ${r.atualizaSit?'checked':''}> também atualizar a situação do projeto <span class="muted small">(semáforo, resumo, riscos e atividades — o que todo mundo vê no topo)</span></label>
+    <label class="srr-sit"><input type="checkbox" id="srr-atualiza-sit" ${(r.atualizaSit&&sitOk)?'checked':''} ${sitOk?'':'disabled'}> também atualizar a situação do projeto <span class="muted small" id="srr-sit-dica">${sitOk?'(semáforo, resumo, riscos e atividades — o que todo mundo vê no topo)':(estado.sr.cabErro&&estado.sr.cabProj===proj?'— não consegui ler a situação agora, então o registro sai sem atualizá-la (use o ↻ do status report e tente de novo)':'— lendo a situação do projeto…')}</span></label>
     <div class="alx-fb ap-fb${S.fb?' erro':''}" id="srr-fb" role="alert" ${S.fb?'':'hidden'}>${esc(S.fb)}</div>
     <div class="srr-acoes"><button type="button" class="btn primario" id="srr-salvar" ${S.salvando?'disabled':''}>📌 Registrar</button><button type="button" class="btn" id="srr-cancelar">Cancelar</button></div></div>`;
 }
 const srrHorasDaTela=()=>{ try{ const hx=(typeof srhContexto==='function')?srhContexto():null;
-  if(hx&&hx.h&&hx.h.aberto&&hx.c&&typeof srhResumo==='function'){ const r=srhResumo(hx.c); return { plan:r.plan, real:r.real }; } }catch(e){} return null; };
+  if(hx&&hx.h&&hx.h.aberto&&hx.c&&typeof srhResumo==='function'){ const r=srhResumo(hx.c);
+    // o srhResumo devolve plan:0 quando os planos não foram lidos ou ninguém tem plano: no REGISTRO isso é "não informado" (null), nunca 0 h planejadas
+    const temPlano=!!(hx.c.temPlanos&&Array.isArray(hx.c.pessoas)&&hx.c.pessoas.some((p)=>p&&p.temPlano));
+    return { plan:temPlano?r.plan:null, real:r.real }; } }catch(e){} return null; };
 const srrDeltaTxt=(d)=>d==null?'—':(d>0?`▲ +${d}`:(d<0?`▼ −${Math.abs(d)}`:'= igual'));
 function srrDifHTML(dif,ant,atu){
   const li=(x,cls,ic)=>`<li class="${cls}"><span aria-hidden="true">${ic}</span> ${esc(x.t)}${(SRR_NIVEIS[x.nivel])?` <span class="muted small">· ${SRR_NIVEIS[x.nivel].ic} ${esc(SRR_NIVEIS[x.nivel].rot)}</span>`:''}</li>`;
@@ -394,7 +399,7 @@ function srrLeForm(){
   r.resumo=v('srr-resumo'); r.feito=v('srr-feito');
   r.riscos=[...f.querySelectorAll('[data-srr-risco-i]')].map((l)=>({ t:l.querySelector('.srr-r-t').value, nivel:l.querySelector('.srr-r-n').value, acao:l.querySelector('.srr-r-a').value, quem:l.querySelector('.srr-r-q').value }));
   r.atividades=[...f.querySelectorAll('[data-srr-ativ-i]')].map((l)=>{ const o={ t:l.querySelector('.srr-a-t').value, quando:l.querySelector('.srr-a-q').value, quem:l.querySelector('.srr-a-w').value }; const k=l.getAttribute('data-k'); if(k) o.k=k; return o; });
-  const ck=document.getElementById('srr-atualiza-sit'); if(ck) r.atualizaSit=!!ck.checked;
+  const ck=document.getElementById('srr-atualiza-sit'); if(ck&&!ck.disabled) r.atualizaSit=!!ck.checked;
   return r;
 }
 const srrSujo=()=>{ const S=estado.srr; return !!(S.rasc&&S.rasc0&&JSON.stringify(srrLeForm())!==S.rasc0); };
@@ -409,8 +414,10 @@ async function srrPreparaForm(proj,sem){
   await Promise.all(ps);
   const t0=Date.now(); const s=estado.sr;
   while(!(s.cabProj===proj||s.cabErro)&&Date.now()-t0<3000){ await new Promise((ok)=>setTimeout(ok,100)); if(tok!==S.prepSeq) return; }
-  if(tok!==S.prepSeq||!S.form||!srrVivo(proj)) return;
-  const c=srCalc(); if(!c) return;
+  if(tok!==S.prepSeq) return;
+  // a pessoa saiu da aba (ou o relatório sumiu) durante o preparo: o formulário NÃO fica preso em "Lendo…" — fecha; ela abre de novo ao voltar
+  if(!S.form||!srrVivo(proj)||!srCalc()){ if(S.form&&!S.rasc){ S.form=false; S.fb=''; if(srrVivo(proj)) srrPintaTudo(); } return; }
+  const c=srCalc();
   const cab=(s.cabProj===proj&&s.cab)?s.cab:null;
   let fb='';
   S.refaz=false;
@@ -430,12 +437,12 @@ async function srrAbreForm(sem){
   const L=S.lista[proj]; if(L&&L.estado==='carr') return;
   const ab=srrAbertas(proj); const alvo=(sem&&ab.indexOf(sem)>=0)?sem:ab[0];
   if(S.form&&S.rasc){ const e=document.getElementById('srr-resumo'); if(e) e.focus(); return; }
-  S.form=true; S.rasc=null; S.rasc0=''; S.fb=''; S.conf=null; S.refaz=false; S.idem=srrNovoIdem();
+  S.form=true; S.rasc=null; S.rasc0=''; S.fb=''; S.conf=null; S.refaz=false; S.idem=srrNovoIdem(); S.fid=++SRR_FID;
   srrPintaTudo();
   await srrPreparaForm(proj,alvo);
 }
 function srrFechaForm(){
-  const S=estado.srr; S.form=false; S.rasc=null; S.rasc0=''; S.fb=''; S.conf=null; S.refaz=false; S.prepSeq++;
+  const S=estado.srr; S.form=false; S.fid=0; S.rasc=null; S.rasc0=''; S.fb=''; S.conf=null; S.refaz=false; S.prepSeq++;
   srrPintaTudo();
 }
 function srrTrocaSem(nova){
@@ -474,49 +481,56 @@ function srrDadosDe(r,c){
     numeros:srrNumeros(c,srrHorasDaTela()) };
 }
 async function srrSalva(){
-  const S=estado.srr; if(S.salvando||!S.form||!S.rasc) return;
+  const S=estado.srr; if(!S.form||!S.rasc) return;
+  if(S.salvando){ if(S.salvandoFid!==S.fid) srrFb('Ainda estou enviando o registro anterior — tente de novo em instantes.'); return; }
   const btn=document.getElementById('srr-salvar'); if(btn&&btn.disabled) return;
   if(!srrIdk()){ abreIdentidade('registrar o status report da semana',{ depois:()=>{ if(estado.vista==='statusrep') srrSalva(); } }); return; }
   const proj=srProjAtual(); const c=srCalc(); if(!proj||!c) return;
   const r=srrLeForm(); if(!r) return;
   if(r.riscos.length>SRR_MAX_RISCOS){ srrFb(`Máximo de ${SRR_MAX_RISCOS} riscos.`); return; }
   if(r.atividades.length>SRR_MAX_ATIV){ srrFb(`Máximo de ${SRR_MAX_ATIV} atividades.`); return; }
-  const sc=estado.sr; const atualiza=!!r.atualizaSit;
-  if(atualiza&&sc.cabProj!==proj&&!sc.cabErro){ srrFb('Ainda estou lendo a situação do projeto — tente de novo em instantes.'); return; }
-  if(atualiza&&sc.cabErro&&sc.cabProj===proj){ srrFb('Não consegui ler a situação do projeto, então não dá para atualizá-la agora. Desmarque "também atualizar a situação" para registrar só a semana, ou use o ↻.'); return; }
-  S.salvando=true; if(btn) ocupado(btn,true); srrFb('');   // o botão fica ocupado ANTES do primeiro await: clique/Enter duplo = 1 pedido
+  const sc=estado.sr;
+  // a situação só é atualizada em cima de uma versão que FOI lida (`baseSit`): ainda lendo = espera; leitura que falhou = o registro sai sem atualizá-la (a caixa já avisa)
+  if(r.atualizaSit&&sc.cabProj!==proj){ srrFb('Ainda estou lendo a situação do projeto — tente de novo em instantes, ou desmarque "também atualizar a situação".'); return; }
+  const atualiza=!!r.atualizaSit&&!sc.cabErro;
+  const fid=S.fid;   // esta resposta só mexe no formulário se ele ainda for ESTE (a pessoa pode trocar de projeto com o envio no ar)
+  S.salvando=true; S.salvandoFid=fid; if(btn) ocupado(btn,true); srrFb('');   // o botão fica ocupado ANTES do primeiro await: clique/Enter duplo = 1 pedido
   const corpo={ acao:'registrar', proj, sem:r.sem, idem:S.idem, baseReg:r.baseReg||'', baseSit:atualiza?String(sc.cabRev||''):'', atualizarSituacao:atualiza, dados:srrDadosDe(r,c) };
   const idk=srrIdk(); let j=null, status=0;
   try{ const resp=await fetch('/api/config?srreg=1',{ method:'POST', headers:mpHeaders(), body:JSON.stringify(corpo) }); status=resp.status; j=await resp.json().catch(()=>null); }
   catch(e){ j={ ok:false, erro:humanizaErro(e), _rede:true }; }
-  if(!j) j={ ok:false, erro:'Não recebi uma resposta válida do servidor.', _rede:true };   // 504/HTML: pode ter gravado — o idem evita o registro em dobro
-  S.salvando=false; const b2=document.getElementById('srr-salvar'); if(b2) ocupado(b2,false);
+  if(!j) j={ ok:false, erro:'Não recebi uma resposta válida do servidor.', _rede:true };   // 504/HTML: pode ter gravado — o mesmo idem evita o registro em dobro (e o servidor aceita o texto corrigido)
+  S.salvando=false; S.salvandoFid=0;
   if(idk!==srrIdk()) return;
+  const mesmo=(S.fid===fid&&S.proj===proj);   // o formulário deste envio ainda é o aberto?
+  const b2=document.getElementById('srr-salvar'); if(b2) ocupado(b2,false);   // inclusive o botão do formulário de OUTRO projeto, que nasceu desligado com este envio no ar (só um envio por vez)
   const definitivo=!!(j&&typeof j==='object'&&!j._rede&&status>0&&status<500);
   const naTela=srrVivo(proj);
   if(j&&j.ok){
-    S.form=false; S.rasc=null; S.rasc0=''; S.fb=''; S.conf=null; S.refaz=false; S.idem=''; S.prepSeq++;
+    if(mesmo){ S.form=false; S.fid=0; S.rasc=null; S.rasc0=''; S.fb=''; S.conf=null; S.refaz=false; S.idem=''; S.prepSeq++; }
     if(j.dados){ srrAplicaLista(proj,j.dados); S.um[`${proj}|${corpo.sem}`]={ estado:'ok', rev:String(j.rev||''), dados:j.dados, em:Date.now() }; }
     const si=j.situacao;
-    if(si&&si.ok){ sc.cab=(si.dados&&typeof si.dados==='object')?si.dados:null; sc.cabRev=String(si.rev||''); sc.cabProj=proj; sc.cabErro=''; }
-    else if(si){ sc.cabProj=''; }   // a situação não mudou: o render seguinte a relê
+    if(si&&si.ok&&sc.proj===proj){ sc.cab=(si.dados&&typeof si.dados==='object')?si.dados:null; sc.cabRev=String(si.rev||''); sc.cabProj=proj; sc.cabErro=''; }
+    else if((si||(j.ja&&atualiza))&&sc.cabProj===proj){ sc.cabProj=''; }   // a situação pode ter mudado (ou não mudou): o render seguinte a relê
     try{ logAcao({ acao:'status-registro', t:proj, motivo:`sem. ${srrDm(corpo.sem)}`, ok:true },false); }catch(e){}
-    toast(j.ja?'✓ Esta semana já estava registrada — nada foi duplicado.':`✓ Status report da semana de ${srrDm(corpo.sem)} registrado${si&&si.ok?' e situação atualizada':''}.`,'ok');
+    toast(j.ja?'✓ Esta semana já estava registrada — nada foi duplicado.':`✓ Status report${mesmo?'':` de ${proj}`} da semana de ${srrDm(corpo.sem)} registrado${si&&si.ok?' e situação atualizada':''}.`,'ok');
     if(si&&!si.ok) toast(si.conflito?'O registro foi salvo, mas a situação do projeto NÃO foi atualizada: outra pessoa a mudou antes de você.':`O registro foi salvo, mas não consegui atualizar a situação${si.erro?` (${si.erro})`:''}.`,'warn');
+    if(j.indice===false){ toast('O registro foi salvo, mas a lista de registros não pôde ser atualizada agora — ele aparece na faixa na próxima leitura.','warn'); srrCarregaLista(proj,true); }
     if(naTela) renderSr();
     return;
   }
   if(j&&j.conflito){
     const at=j.atual||{}; const d=(at.dados&&typeof at.dados==='object')?at.dados:null;
-    if(j.onde==='situacao'){ sc.cab=d; sc.cabRev=String(at.rev||''); sc.cabProj=proj; sc.cabErro=''; S.conf={ onde:'situacao', por:d&&d.por?(d.por.nome||''):'', em:d?d.atualizadoEm:'' }; }
-    else { r.baseReg=String(at.rev||''); if(d){ srrAplicaLista(proj,d); S.um[`${proj}|${corpo.sem}`]={ estado:'ok', rev:String(at.rev||''), dados:d, em:Date.now() }; } S.conf={ onde:'registro', por:d&&d.por?(d.por.nome||''):'', em:d?d.em:'' }; }
-    S.rasc0=''; S.idem=srrNovoIdem(); S.fb='';
-    toast(j.onde==='situacao'?'A situação do projeto foi alterada por outra pessoa — nada foi gravado; o seu texto foi mantido.':'Outra pessoa registrou esta semana antes de você — o seu texto foi mantido.','warn');
-    if(naTela){ if(j.onde==='situacao') renderSr(); else srrPintaTudo(); }
+    if(j.onde==='situacao'){ if(sc.proj===proj){ sc.cab=d; sc.cabRev=String(at.rev||''); sc.cabProj=proj; sc.cabErro=''; } if(mesmo) S.conf={ onde:'situacao', por:d&&d.por?(d.por.nome||''):'', em:d?d.atualizadoEm:'' }; }
+    else { if(mesmo) r.baseReg=String(at.rev||''); if(d){ srrAplicaLista(proj,d); S.um[`${proj}|${corpo.sem}`]={ estado:'ok', rev:String(at.rev||''), dados:d, em:Date.now() }; } if(mesmo) S.conf={ onde:'registro', por:d&&d.por?(d.por.nome||''):'', em:d?d.em:'' }; }
+    if(mesmo){ S.rasc0=''; S.idem=srrNovoIdem(); S.fb=''; }
+    toast(!mesmo?`O registro de ${proj} não foi gravado: outra pessoa mexeu antes de você — abra o status report de ${proj} para conferir.`:(j.onde==='situacao'?'A situação do projeto foi alterada por outra pessoa — nada foi gravado; o seu texto foi mantido.':'Outra pessoa registrou esta semana antes de você — o seu texto foi mantido.'),'warn');
+    if(mesmo&&naTela){ if(j.onde==='situacao') renderSr(); else srrPintaTudo(); }
     return;
   }
-  if(definitivo) S.idem=srrNovoIdem();
   const msg=(j&&j.erro)?String(j.erro):'Não consegui registrar.';
+  if(!mesmo){ toast(`Não consegui registrar o status report de ${proj}: ${msg}`,'warn'); return; }
+  if(definitivo) S.idem=srrNovoIdem();
   S.fb=j&&j._rede?`${msg} Tente de novo — o registro não será duplicado.`:msg;
   if(naTela) srrFb(S.fb);
 }

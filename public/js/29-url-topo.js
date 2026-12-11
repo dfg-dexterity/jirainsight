@@ -107,7 +107,7 @@ function leURL(){
   // `?v=projetos` SEM fp é o link de antes da separação: abria o consolidado, que agora é a vista 🗂 `portfolio`.
   const fpk=(p.get('fp')||'').toUpperCase();
   if(typeof pfSet==='function'&&typeof pfOk==='function'&&pfOk(fpk)){ const fa=p.get('pfa')||'';
-    pfSet(fpk,{ aba:PF_ABAS.includes(fa)?fa:'geral', semGp:!!(ehGp&&estado.gp.varios) }); }
+    pfSet(fpk,{ aba:PF_ABAS.includes(fa)?fa:'geral', semGp:!!(ehGp&&estado.gp.varios), mantemResp:true }); }
   if(vURL==='projetos'&&!pfOkSeguro(fpk)){ estado.vista='portfolio'; }
   _pendentesURL = { pessoa:p.get('u')||'', categoria:p.get('cat')||'', projeto:gpCompat?'':(p.get('proj')||''),
     tipo:p.get('tipo')||'' };
