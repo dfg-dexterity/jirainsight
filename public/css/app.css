@@ -4299,6 +4299,8 @@ span.ckp-num{cursor:default}
 .ckp-sem.nenhum{color:var(--muted);font-weight:600}
 .ckp-sug{display:block;margin-top:3px;font-size:11px;color:var(--muted);cursor:help}
 .ckp-res{margin-top:2px;max-width:260px}
+.ckp-reg{margin-top:2px;font-size:12px;white-space:nowrap}
+.ckp-reg.sem{font-style:italic}
 .ckp-por{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--linha2);background:var(--cartao);border-radius:999px;padding:3px 10px;font:inherit;font-size:12px;font-weight:600;color:var(--grafite);cursor:pointer;text-align:left}
 .ckp-por.crit{border-color:var(--err)} .ckp-por.aten{border-color:var(--amarelo)} .ckp-por.ok{border-color:var(--musgo)}
 .ckp-por:focus-visible{outline:2px solid var(--cerceta);outline-offset:1px}

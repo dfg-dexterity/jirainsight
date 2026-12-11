@@ -718,6 +718,7 @@
 
 /* ---- 🍎 grupo: cockpit (🧭 Meus projetos) ---- */
 @media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #conteudo .ckp-tab td>.ckp-num{min-width:44px}
   #conteudo .ckp-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}
   #conteudo .ckp-num,#conteudo .ckp-por{min-height:44px}
   #conteudo .ckp-filtros .btn,#conteudo .ckp-filtros .chip,#conteudo .ckp-filtros select,#conteudo .ckp-fontes .btn{min-height:44px}
@@ -731,6 +732,7 @@
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){
   #conteudo .ckp-num,#conteudo .ckp-por{min-height:44px}
+  #conteudo .ckp-tab td>.ckp-num{min-width:44px}
   #conteudo .ckp-filtros .btn,#conteudo .ckp-filtros .chip,#conteudo .ckp-filtros select{min-height:44px}
 }}
 /* ---- fim: cockpit ---- */

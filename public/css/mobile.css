@@ -2289,6 +2289,9 @@
   .ckp-tab td.ckp-c-p::before{content:none}
   .ckp-tab td.ckp-c-p>*{max-width:100%;text-align:left;margin-left:0}
   .ckp-tab td .ckp-res{max-width:100%;text-align:right}
+  .ckp-tab td .ckp-reg{max-width:100%;text-align:right;white-space:nowrap;flex:0 0 auto}
+  .ckp-tab td[data-rot="Status report"]{flex-wrap:wrap}
+  .ckp-tab td[data-rot="Status report"] .ckp-res{flex:1 0 100%;max-width:100%;text-align:right}
   .ckp-num,.ckp-por,.ckp-c-p .lnk-ficha{min-height:44px}
   .ckp-por{max-width:100%}
   .ckp-sug{text-align:right}
@@ -2300,7 +2303,7 @@
 }
 @media (pointer:coarse){
   .ckp-num,.ckp-por,.ckp-filtros .btn,.ckp-filtros .chip,.ckp-filtros select,.ckp-fontes .btn{min-height:44px}
-  .ckp-num{min-width:44px;justify-content:flex-end}
+  .ckp-num,.ckp-tab td>.ckp-num{min-width:44px;justify-content:flex-end}
 }
 /* ---- fim: cockpit ---- */
 
