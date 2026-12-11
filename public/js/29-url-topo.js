@@ -1,7 +1,7 @@
 // Jira Insights · 29 · 🔗 ESTADO NA URL (links compartilháveis), PERIODOS/VISTAS, recarrega(), gaveta e menus do topo.
 // ---- Estado na URL (links compartilháveis) ----
 const PERIODOS=['hoje','ontem','estaSemana','semanaPassada','7d','esteMes','mesPassado','30d','esteAno','anoPassado'];
-const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','amspainel','controladoria','admin','parcerias','clficha','parctime','config','uso','semanal','gp','statusrep','cockpit','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
+const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','portfolio','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','amspainel','controladoria','admin','parcerias','clficha','parctime','config','uso','semanal','gp','statusrep','cockpit','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
 // 🔗 Links antigos nunca quebram: slug aposentado → tela que o substitui (+ aviso na tela). Vale para ?v=,
 // favoritos salvos e links do Teams/Notion. Cada fusão futura entra aqui ANTES de a tela antiga sumir.
 const VISTA_ALIAS={
@@ -68,6 +68,7 @@ function leURL(){
     if(['4','8','12'].indexOf(p.get('srhn'))>=0) h.tn=+p.get('srhn');
     if(/^\d{4}-\d{2}-\d{2}$/.test(p.get('srhw')||'')) h.w=semChave(p.get('srhw'));
     if(h.w&&typeof srhJanela==='function'){ const j=srhJanela(hojeSP(),h.w); h.w=j.padrao?'':j.w; } }   // semana futura/antiga demais cai na padrão
+  if(vURL==='statusrep'&&estado.srr&&/^\d{4}-\d{2}-\d{2}$/.test(p.get('srw')||'')) estado.srr.ver=p.get('srw');   // 📌 registro semanal aberto (a segunda da semana)
   if(['exec','gestor','minha','proj'].includes(p.get('paud'))) estado.planrel.aud=p.get('paud');
   if(vURL==='minhasemana'&&/^\d{4}-\d{2}-\d{2}$/.test(p.get('w')||'')&&estado.minhasemana){ const mp=estado.minhasemana; mp.w=semChave(p.get('w')); mp.aba='plano'; }   // 📋 Meu Planejamento: a semana do link (aviso de aprovação/devolução no Teams ou no push)
   if(vURL==='cockpit'&&estado.cockpit){ const ck=estado.cockpit;   // 🧭 Meus projetos: cke=t (👥 Todos) · ckc categoria · ckg gerente · cko ordem — nomes próprios, não disputam cat/proj
@@ -95,15 +96,23 @@ function leURL(){
   const ehGp=vURL==='gp'&&estado.gp; const gpCompat=ehGp&&!p.has('gproj');
   if(ehGp){ const gp=estado.gp; const pj=((gpCompat?p.get('proj'):p.get('gproj'))||'').toUpperCase();
     if(/^[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)*$/.test(pj)){ gp.proj=pj; gp.meus=false; }
+    gp.varios=pj.indexOf(',')>=0||(!gpCompat&&p.has('gproj')&&!pj);   // 📁 várias chaves (ou gproj vazio = meus/todos) = a 🧭 mostra VÁRIOS projetos: o foco não manda nela (02c)
     const rs=p.get('resp')||''; if(/^[\w:-]{5,128}$/.test(rs)||rs==='__sem__') gp.resp=rs;
     const nd=Number(p.get('dias')); if(nd>=1&&nd<=60) gp.dias=nd; }
   // 🌐 Portal do cliente: projeto em foco e seção (pproj/psec — `proj` já é o filtro global de projeto)
   if(/^[A-Z][A-Z0-9_]*$/.test(p.get('pproj')||'')) estado.portal.proj=p.get('pproj');
   if(PT_SECS.includes(p.get('psec')||'')) estado.portal.sec=p.get('psec');
   if(/^ti-14-\d{3}$/.test(p.get('ajp')||'')&&typeof ajdDeURL==='function') ajdDeURL(p.get('ajp'), p.get('ajs')||'');   // ❓ ?ajp=<processo>&ajs=<seção>: abre o painel de ajuda (25c)
+  // 📁 Projeto em foco (02c): `fp` (e `pfa` = aba da ficha) VENCE os parâmetros antigos (cproj/srproj/gproj, que continuam lidos acima — link antigo nunca quebra).
+  // `?v=projetos` SEM fp é o link de antes da separação: abria o consolidado, que agora é a vista 🗂 `portfolio`.
+  const fpk=(p.get('fp')||'').toUpperCase();
+  if(typeof pfSet==='function'&&typeof pfOk==='function'&&pfOk(fpk)){ const fa=p.get('pfa')||'';
+    pfSet(fpk,{ aba:PF_ABAS.includes(fa)?fa:'geral', semGp:!!(ehGp&&estado.gp.varios), mantemResp:true }); }
+  if(vURL==='projetos'&&!pfOkSeguro(fpk)){ estado.vista='portfolio'; }
   _pendentesURL = { pessoa:p.get('u')||'', categoria:p.get('cat')||'', projeto:gpCompat?'':(p.get('proj')||''),
     tipo:p.get('tipo')||'' };
 }
+function pfOkSeguro(k){ return typeof pfOk==='function'&&pfOk(k); }
 function sincronizaControlesURL(){
   const sel=document.getElementById('f-periodo');
   if([...sel.options].some(o=>o.value===estado.periodo)) sel.value=estado.periodo;
@@ -133,13 +142,12 @@ function estadoParaURL(){
   if(estado.vista==='relatorios' && estado.relcat.sigla) p.set('rsig',estado.relcat.sigla);
   if(estado.vista==='metricas'){ const mt=estado.metricas; if(mt.sigla) p.set('rsig',mt.sigla); if(mt.proj) p.set('mproj',mt.proj); }
   if(estado.vista==='rentab' && estado.rentab.sel) p.set('rpid',estado.rentab.sel);
-  if(estado.vista==='cronograma' && estado.cronograma.proj) p.set('cproj',estado.cronograma.proj);
   if(estado.vista==='parctime'&&typeof ptgSt==='function'){ const pt=ptgSt();   // 🗓 grade do parceiro
     if(pt.eu) p.set('pte','1'); else if(pt.cid) p.set('ptc',pt.cid); if(!pt.eu&&pt.fid&&pt.fid!=='todos') p.set('ptf',pt.fid); if(pt.ym&&/^\d{4}-\d{2}$/.test(pt.ym)&&!pt.ymAuto) p.set('ptd',pt.ym); }
-  if(estado.vista==='statusrep' && estado.sr && estado.sr.proj) p.set('srproj',estado.sr.proj);   // 📋 Status report: projeto
   if(estado.vista==='statusrep' && estado.sr && estado.sr.horas && estado.sr.horas.aberto){ p.set('srh','1');   // ⏱ Horas da semana (srhw só quando ≠ semana padrão)
     if(estado.sr.horas.w&&typeof srhJanela==='function'&&estado.sr.horas.w!==srhJanela(hojeSP(),'').w) p.set('srhw',estado.sr.horas.w);
     if(estado.sr.horas.modo==='tend'){ p.set('srhm','t'); if(estado.sr.horas.tn&&estado.sr.horas.tn!==8) p.set('srhn',String(estado.sr.horas.tn)); } }
+  if(estado.vista==='statusrep' && estado.srr && estado.srr.ver) p.set('srw',estado.srr.ver);   // 📌 registro aberto
   if(estado.vista==='semanal' && estado.semanal && estado.semanal.sel) p.set('semana',estado.semanal.sel);
   if(estado.vista==='clficha' && estado.clf){ const cf=estado.clf;   // 📇 Ficha do cliente: só o que foge do padrão
     if(cf.cli){ p.set('cli',cf.cli); if(cf.per!=='ciclo') p.set('clp',cf.per); if(cf.per==='livre'){ if(cf.de) p.set('clde',cf.de); if(cf.ate) p.set('clate',cf.ate); } } }
@@ -151,6 +159,9 @@ function estadoParaURL(){
     if(dh.gran!=='sem') p.set('kgran',dh.gran); if(dh.meses!==12) p.set('kmeses',String(dh.meses));
     if(dh.cat) p.set('kcat',dh.cat); if(dh.proj) p.set('kproj',dh.proj);
     if(estado.vista==='dashdisc'&&dh.disc){ if(dh.disc.gran!=='dia') p.set('kdg',dh.disc.gran); if(dh.disc.per!==(dh.disc.gran==='sem'?26:66)) p.set('kdp',String(dh.disc.per)); } }
+  if(typeof PF_VISTAS!=='undefined'&&PF_VISTAS.includes(estado.vista)&&typeof pfProj==='function'){   // 📁 Projeto em foco (02c): fp em todas as abas do grupo 📁 Projeto; pfa = aba da ficha (só ≠ geral)
+    const fk=pfProj(); if(fk) p.set('fp',fk);
+    if(estado.vista==='projetos'&&estado.projetos.aba&&estado.projetos.aba!=='geral'&&PF_ABAS.includes(estado.projetos.aba)) p.set('pfa',estado.projetos.aba); }
   if(estado.vista==='portal'){ const pt=estado.portal; if(pt.proj) p.set('pproj',pt.proj); if(pt.proj&&pt.sec&&pt.sec!=='projetos') p.set('psec',pt.sec); }   // 🌐 Portal do cliente
   if(estado.vista==='rateio'){ const ks=rtParse(estado.rateio.texto);
     if(ks.length&&ks.length<=30) p.set('rtk',ks.join(','));   // link compartilhável (listas curtas)
@@ -169,8 +180,10 @@ function estadoParaURL(){
   if(f.projeto) p.set('proj',f.projeto);
   if(f.tipo) p.set('tipo',f.tipo);
   if(estado.vista==='gp'&&estado.gp){ const gp=estado.gp;   // 🧭 escopo da tela em ?gproj= (o ?proj= global fica como está)
-    // gproj VAZIO quando há ?proj= global e nenhum escopo: sem ele, o reload leria o proj global como escopo (compatibilidade).
-    if(gp.proj) p.set('gproj',gp.proj); else if(p.has('proj')) p.set('gproj','');
+    // gproj só no modo VÁRIOS (vazio = meus/todos) ou quando há ?proj= global (sem ele, o reload leria o proj global como escopo — compatibilidade);
+    // com UM projeto o escopo viaja em `fp` (o projeto em foco, 02c).
+    const vario=!!gp.varios||String(gp.proj||'').indexOf(',')>=0;
+    if(vario||p.has('proj')) p.set('gproj',gp.proj||'');
     if(gp.resp) p.set('resp',gp.resp); if(gp.dias) p.set('dias',String(gp.dias)); }
   const qs=p.toString();
   history.replaceState(null,'', qs ? ('?'+qs) : location.pathname);

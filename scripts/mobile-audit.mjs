@@ -20,7 +20,7 @@ const BASE = (process.argv[2] || 'http://localhost:3000').replace(/\/$/, '');
 const LARGURAS = (process.argv[3] || '393,360').split(',').map(Number);
 const TODAS = ['acoes','inbox','mencoes','apontar','rateio','meudia','agenda','minhasemana','planrel','prioridades','roadmap',
   'visao','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo',
-  'cronograma','projetos','planejar','ondecrio','reclassificar','reuvinc','gestao','alertas','ams','receita','controladoria',
+  'cronograma','projetos','portfolio','planejar','ondecrio','reclassificar','reuvinc','gestao','alertas','ams','receita','controladoria',
   'admin','parcerias','config','uso'];
 const VISTAS = process.argv[4] && process.argv[4] !== 'todas' ? process.argv[4].split(',') : TODAS;
 const SHOTS = process.argv[5] || '';

@@ -717,7 +717,7 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   if(t.hasAttribute('data-rm-abertos-retry')){ m.abertosErro=''; renderMetricas(); return; }
   if(t.hasAttribute('data-rm-perfis')){ rmAbrePerfis(); return; }
   if(t.hasAttribute('data-rm-csv')){ rmExportaCSV(); return; }
-  if(t.hasAttribute('data-rm-proj-ficha')){ estado.projetos.sel=t.getAttribute('data-rm-proj-ficha'); estado.projetos.aba='epicos'; vaiPara('projetos'); return; }
+  if(t.hasAttribute('data-rm-proj-ficha')){ pfSet(t.getAttribute('data-rm-proj-ficha'),{ aba:'epicos' }); vaiPara('projetos'); return; }
   if(t.hasAttribute('data-rm-gestao-proj')){ estado.gestao.fProj=t.getAttribute('data-rm-gestao-proj'); estado.gestao.soKeys=null; vaiPara('gestao'); return; }
 });
 // Perfis (modal): salva ao alterar; a tela redesenha para refletir níveis/departamentos.

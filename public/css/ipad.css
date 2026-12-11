@@ -421,6 +421,8 @@
   #conteudo select,.filtros select,.filtros input:not([type=checkbox]):not([type=radio]):not([type=hidden]),#conteudo input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]),#conteudo textarea{min-height:44px;font-size:16px;box-sizing:border-box}
   #conteudo details>summary{min-height:44px;box-sizing:border-box;display:flex;align-items:center}
   #conteudo [data-proj-sort]{min-height:44px}
+  .pf-barra .pf-sel,.pf-barra .btn,#conteudo .pf-vazio-l .chip{min-height:44px;box-sizing:border-box}
+  .pf-barra .pf-sel{font-size:16px}
   #conteudo label:has(>input[type=checkbox]),#conteudo label:has(>input[type=radio]){min-height:44px;display:inline-flex;align-items:center;gap:8px}
 }
 @media (pointer:coarse){
@@ -432,6 +434,8 @@
   #conteudo select,.filtros select,.filtros input:not([type=checkbox]):not([type=radio]):not([type=hidden]),#conteudo input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=file]):not([type=hidden]),#conteudo textarea{min-height:44px;font-size:16px;box-sizing:border-box}
   #conteudo details>summary{min-height:44px;box-sizing:border-box;display:flex;align-items:center}
   #conteudo [data-proj-sort]{min-height:44px}
+  .pf-barra .pf-sel,.pf-barra .btn,#conteudo .pf-vazio-l .chip{min-height:44px;box-sizing:border-box}
+  .pf-barra .pf-sel{font-size:16px}
   #conteudo label:has(>input[type=checkbox]),#conteudo label:has(>input[type=radio]){min-height:44px;display:inline-flex;align-items:center;gap:8px}
 }}
 /* ---- fim: projetos ---- */
@@ -714,6 +718,7 @@
 
 /* ---- 🍎 grupo: cockpit (🧭 Meus projetos) ---- */
 @media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #conteudo .ckp-tab td>.ckp-num{min-width:44px}
   #conteudo .ckp-kpis{grid-template-columns:repeat(5,minmax(0,1fr))}
   #conteudo .ckp-num,#conteudo .ckp-por{min-height:44px}
   #conteudo .ckp-filtros .btn,#conteudo .ckp-filtros .chip,#conteudo .ckp-filtros select,#conteudo .ckp-fontes .btn{min-height:44px}
@@ -727,6 +732,7 @@
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){
   #conteudo .ckp-num,#conteudo .ckp-por{min-height:44px}
+  #conteudo .ckp-tab td>.ckp-num{min-width:44px}
   #conteudo .ckp-filtros .btn,#conteudo .ckp-filtros .chip,#conteudo .ckp-filtros select{min-height:44px}
 }}
 /* ---- fim: cockpit ---- */
@@ -810,6 +816,15 @@
     #conteudo .sr-t-tab td::before{content:attr(data-rot);font-size:11px;color:var(--muted)}
   }
 }
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #conteudo .srr-sem,#conteudo .srr-topo-l .btn,#conteudo .srr-ver-acoes .btn,#conteudo .srr-form .btn,#conteudo .srr-form .gp-mini{min-height:44px}
+  #conteudo .srr-n,#conteudo .srr-nums,#conteudo .srr-tab th,#conteudo .srr-meta{font-size:12px}
+  #conteudo .srr-form input[type=text],#conteudo .srr-form input[type=date],#conteudo .srr-form select,#conteudo .srr-form textarea{min-height:44px}
+}
+@media (pointer:coarse){
+@media (min-width:601px) and (max-width:760px){
+  #conteudo .srr-sem,#conteudo .srr-topo-l .btn,#conteudo .srr-ver-acoes .btn,#conteudo .srr-form .btn,#conteudo .srr-form .gp-mini{min-height:44px}
+}}
 /* ---- fim: statusrep ---- */
 
 /* ---- 🍎 grupo: portal (🌐 Portal do cliente) ---- */

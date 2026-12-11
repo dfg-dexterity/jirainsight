@@ -8,7 +8,7 @@
 // (`gproj` tem nome próprio para não disputar o ?proj= do filtro global; `proj` ainda é lido quando `gproj` não vem —
 // links antigos e as DMs do servidor). O estado da tela nasce aqui (e não no literal de `estado` do 01) para a tela
 // entrar sem mexer no núcleo.
-estado.gp={ proj:'', resp:'', dias:null, meus:null, semVenc:true, dados:null, chave:'', carregando:false, erro:'',
+estado.gp={ proj:'', varios:false, resp:'', dias:null, meus:null, semVenc:true, dados:null, chave:'', carregando:false, erro:'',
   cache:{}, foto:null, fotoB:false, fotoOk:null, catB:false };
 const GP_LINK='https://jirainsight.vercel.app/';   // o mesmo endereço que o servidor usa nas DMs do Teams
 const GP_DIAS_KEY='jirainsight_gp_dias_v1';        // "parado há ≥ N dias" lembrado só neste navegador
@@ -243,6 +243,7 @@ function gpAbreGestao(c){
 function gpAbreLink(qs){
   const p=new URLSearchParams(String(qs||'')); const gp=estado.gp;
   const pj=((p.has('gproj')?p.get('gproj'):p.get('proj'))||'').toUpperCase(); gp.proj=/^[A-Z][A-Z0-9_]*(,[A-Z][A-Z0-9_]*)*$/.test(pj)?pj:''; if(gp.proj) gp.meus=false;
+  gp.varios=!gp.proj||gp.proj.indexOf(',')>=0;   // 📁 um projeto só vira o foco (02c, no render); vários (ou nenhum) = a 🧭 mostra VÁRIOS e o foco não manda
   const rs=p.get('resp')||''; gp.resp=(/^[\w:-]{5,128}$/.test(rs)||rs==='__sem__')?rs:'';
   if(!document.getElementById('modal').hidden) fechaModal();
   vaiPara('gp');
@@ -279,7 +280,6 @@ function renderGp(){
     <div class="campo"><label>Parado há ≥ (dias)</label><input type="number" id="gp-dias" min="1" max="60" value="${N}" style="width:80px"></div>
     <div class="campo"><label>&nbsp;</label><label class="muted small" style="display:inline-flex;gap:5px;align-items:center;cursor:pointer;min-height:34px"><input type="checkbox" id="gp-semvenc" ${gp.semVenc?'checked':''}> incluir sem vencimento</label></div>
     <div class="campo"><label>&nbsp;</label><button class="btn" id="gp-refresh" ${buscando?'disabled':''} data-tip="Rebuscar do Jira ignorando o cache">${buscando?'↻ buscando…':'↻ Atualizar'}</button></div>
-    ${keys&&keys.length===1?`<div class="campo"><label>&nbsp;</label><button class="btn" data-proj-ficha="${escA(keys[0])}" data-tip="Voltar à ficha deste projeto em 📁 Projetos (🦴 espinha)">📁 Ficha de ${esc(projNome(keys[0]))}</button></div>`:''}
     ${keys&&keys.length===1?`<div class="campo"><label>&nbsp;</label><button class="btn" data-gp-statusrep="${escA(keys[0])}" data-tip="Abre o 📋 Status report deste projeto (situação, itens da semana e bugs, atualização por modelo)">📋 Status report</button></div>`:''}
     ${gp.proj&&gp.proj.includes(',')?`<div class="campo"><label>&nbsp;</label><button class="chip" data-gp-limpar-proj="1" data-tip="Tirar o filtro de projetos vindo do link">✕ ${esc(gp.proj)}</button></div>`:''}
   </div>`;
@@ -371,9 +371,9 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   if(estado.vista!=='gp') return;
   const cl=(s)=>e.target.closest&&e.target.closest(s); const gp=estado.gp;
   const ir=cl('[data-gp-ir]'); if(ir){ const b=document.getElementById('gp-'+ir.getAttribute('data-gp-ir')); if(b) b.scrollIntoView({behavior:'smooth',block:'start'}); return; }
-  const m=cl('[data-gp-meus]'); if(m){ gp.meus=!gpMeusLigado(); gp.proj=''; renderGp(); return; }   // alterna o estado EXIBIDO
-  const srb=cl('[data-gp-statusrep]'); if(srb){ srProjSet(srb.getAttribute('data-gp-statusrep')); vaiPara('statusrep'); return; }
-  const lp=cl('[data-gp-limpar-proj]'); if(lp){ gp.proj=''; renderGp(); return; }
+  const m=cl('[data-gp-meus]'); if(m){ gp.meus=!gpMeusLigado(); gp.proj=''; gp.varios=true; render(); estadoParaURL(); return; }   // alterna o estado EXIBIDO · 📁 sem projeto = VÁRIOS (a barra do foco avisa)
+  const srb=cl('[data-gp-statusrep]'); if(srb){ pfSet(srb.getAttribute('data-gp-statusrep')); vaiPara('statusrep'); return; }
+  const lp=cl('[data-gp-limpar-proj]'); if(lp){ gp.proj=''; gp.varios=true; render(); estadoParaURL(); return; }
   const msg=cl('[data-gp-msg]'); if(msg){ const c=gpCalc(); if(c) gpCopia(gpMensagem(c,msg.getAttribute('data-gp-msg')),'📋 Mensagem copiada — cole no chat da pessoa.'); return; }
   const com=cl('[data-gp-com]'); if(com){ gpAbreComentar(com.getAttribute('data-gp-com')); return; }
   const ib=cl('[data-gp-inbox]'); if(ib){ gpAvisaInbox([ib.getAttribute('data-gp-inbox')]); return; }
@@ -388,7 +388,7 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
 document.getElementById('conteudo').addEventListener('change',(e)=>{
   if(estado.vista!=='gp') return;
   const t=e.target; const gp=estado.gp; if(!t||!t.id) return;
-  if(t.id==='gp-proj'){ gp.proj=t.value?t.value.toUpperCase():''; renderGp(); }
+  if(t.id==='gp-proj'){ if(t.value){ pfSet(t.value,{ gp:true }); } else { gp.proj=''; gp.varios=true; } render(); estadoParaURL(); }   // 📁 um projeto = o foco (02c) · "todos" = VÁRIOS
   else if(t.id==='gp-resp'){ gp.resp=t.value; renderGp(); }
   // O redesenho sai do evento: no Chrome, tirar o campo focado do DOM dispara `blur` → um segundo `change`
   // no meio do replaceChildren (o mesmo caso do pcAdiaRender, 16c). Adiado, os dois só marcam o valor.

@@ -109,6 +109,7 @@ function ckpLinhas(F, o){
     const gerIds=Array.isArray(pg[k])?pg[k].filter(Boolean):[];
     const l={ k, nome, cat:siglaDe(P.cat,nome)||'', gerIds, gerentes:gerIds.map(a=>String(nomeDe(a)||a)),
       srOk:srsOk, srNunca:srsOk&&!sr, saude:(sr&&CKP_SEM[sr.saude])?sr.saude:'', resumo:sr?String(sr.resumo||''):'', srEm:sr?String(sr.atualizadoEm||''):'', srPor:sr?String(sr.por||''):'',
+      reg:ckpRegDe(F,sr,srsOk),
       srDias:sr?ckpDiasUteisSR(sr.atualizadoEm,hoje):null, proximos:sr?(Number(sr.proximos)||0):null, riscos:sr?!!sr.riscos:null,
       anOk, abertos:null, venc:null, parados:null, rel:null, relVenc:null, dVenc:null, dPar:null,
       bqOk, bqAb:null, bqCrit:null, bqVenc:null, horas:null, consumo:null, fotoSem:false, sug:null };
@@ -154,6 +155,14 @@ function ckpResumo(ls){
     semStatus:ls.length&&!ls.every(l=>l.srOk)?null:ls.filter(l=>l.srNunca||(l.srDias!=null&&l.srDias>=CKP_SR_VELHO_DU)).length,
     vencidos:soma('venc','anOk'), bqVenc:soma('bqVenc','bqOk') };
 }
+// 📌 Último registro semanal do status report (só informação: não entra em ckpUrgencia nem em CKP_PESOS).
+// undefined = não sei (fonte não chegou, regOk não é true ou o projeto não tem situação salva); null = sem registro; {sem,em} = o último.
+function ckpRegDe(F, sr, srsOk){
+  if(!srsOk||!sr||F.srsRegOk!==true) return undefined;
+  const r=sr.reg; if(r&&typeof r==='object'&&/^\d{4}-\d{2}-\d{2}$/.test(String(r.sem||''))) return { sem:String(r.sem), em:String(r.em||'') };
+  return null;
+}
+function ckpRegTxt(r){ return r?`sem. ${String(r.sem).slice(8,10)}/${String(r.sem).slice(5,7)}`:'sem registro'; }
 // 📋 Copiar: uma linha por projeto, sem R$. `rotulo` = o escopo em palavras.
 function ckpTexto(ls, hoje, rotulo){
   const hb=hoje?`${hoje.slice(8,10)}/${hoje.slice(5,7)}/${hoje.slice(0,4)}`:'';
@@ -165,7 +174,7 @@ function ckpTexto(ls, hoje, rotulo){
     const bq=!l.bqOk?'?':`${l.bqAb}${l.bqVenc?` (${l.bqVenc} vencido${l.bqVenc>1?'s':''})`:''}`;
     const hr=!l.horas?'?':(l.horas.pl==null?`${h(l.horas.re)} apontadas, sem plano`:`${h(l.horas.re)} de ${h(l.horas.pl)}`);
     const cls=l.urg.cls==='crit'?'crítico':(l.urg.cls==='aten'?'atenção':'em dia');
-    L.push(`• ${l.k} ${l.nome} — ${cls} · semáforo: ${sem} · status report: ${sr} · vencidos: ${q(l.venc)} · parados: ${q(l.parados)} · bloqueios: ${bq} · horas da semana: ${hr} · consumo: ${l.consumo==null?'—':Math.round(l.consumo)+'%'}${l.urg.motivos.length?` — ${l.urg.motivos[0].txt}`:''}`);
+    L.push(`• ${l.k} ${l.nome} — ${cls} · semáforo: ${sem} · status report: ${sr}${l.reg===undefined?'':` (📌 ${l.reg?'registro da '+ckpRegTxt(l.reg):'sem registro'})`} · vencidos: ${q(l.venc)} · parados: ${q(l.parados)} · bloqueios: ${bq} · horas da semana: ${hr} · consumo: ${l.consumo==null?'—':Math.round(l.consumo)+'%'}${l.urg.motivos.length?` — ${l.urg.motivos[0].txt}`:''}`);
   });
   return L.join('\n');
 }
@@ -203,7 +212,7 @@ function ckpCarregaSrs(forca){
   ckpGet('/api/config?srs=1',{ headers:mpHeaders() }).then(({ st, j })=>{
     s.carr=false; if(ckpAcc()!==idk) return ckpAoChegar();
     if(!j||j.ok!==true||!j.itens||typeof j.itens!=='object'){ s.erro=ckpMsgHttp(st,j); s.erroEm=Date.now(); }
-    else { s.dados={ itens:j.itens, em:j.em||'', n:j.n||0, truncado:!!j.truncado }; s.em=Date.now(); s.erro=''; s.erroEm=0; }
+    else { s.dados={ itens:j.itens, em:j.em||'', n:j.n||0, truncado:!!j.truncado, regOk:j.regOk===true }; s.em=Date.now(); s.erro=''; s.erroEm=0; }
     ckpAoChegar();
   }).catch(e=>{ s.carr=false; s.erro=humanizaErro(e); s.erroEm=Date.now(); ckpAoChegar(); });
 }
@@ -285,7 +294,7 @@ function ckpBqFlat(){
 function ckpFontes(){
   const c=ckpEstado(); const e=ckpEscopoAtual(); const acc=ckpAcc(); const A=c.an.m[ckpAnChave(e)]; const an=A&&A.dados?A.dados:null;
   const F={ cfg, hoje:hojeSP(), N:gpDias(), nFoto:gpDiasPadrao(), projetos:ckpProjetosMapa(),
-    srs:c.srs.dados?c.srs.dados.itens:null, abertos:an?(an.abertos||[]):null, bq:ckpBqFlat(), horas:null,
+    srs:c.srs.dados?c.srs.dados.itens:null, srsRegOk:c.srs.dados?c.srs.dados.regOk===true:false, abertos:an?(an.abertos||[]):null, bq:ckpBqFlat(), horas:null,
     foto:(c.foto.dados&&c.foto.dados.projetos)||null,
     nomeDe:(a)=>nomePessoaDe(a), nomeProj:(k)=>projNome(k), exclSet:(k)=>srExclNorm(k), sigla:(ct,n)=>fatSiglaDe(ct,n) };
   const o={ escopo:e.escopo, eu:acc, cat:c.cat, ger:c.ger, ord:c.ord };
@@ -330,7 +339,9 @@ function ckpLinhaHTML(l, S, N){
   const velho=l.srNunca||(l.srDias!=null&&l.srDias>=CKP_SR_VELHO_DU);
   const srTip=l.srOk&&!l.srNunca?`Última atualização: ${l.srEm?dataBR(ckpDiaSP(l.srEm)):'—'}${l.srPor?` por ${l.srPor}`:''} — dias úteis depois dela, até hoje`:'Quantos dias úteis se passaram desde a última atualização da situação do projeto';
   const resumo1=(l.srOk&&l.resumo)?`<div class="ckp-res muted small">${esc(String(l.resumo).split('\n')[0].slice(0,110))}</div>`:'';
-  const sr=l.srOk?`<button type="button" class="ckp-num ${velho?'ruim':''}" data-ckp-ir="statusrep" data-tip="${escA(srTip)}">${esc(ckpSrDiasTxt(l))}</button>${resumo1}`:nd('srs');
+  const regTip=l.reg?`Último registro semanal: semana de ${dataBR(l.reg.sem)}${l.reg.em?` (registrado em ${dataBR(ckpDiaSP(l.reg.em))})`:''}`:'Nenhum registro semanal deste projeto no 📌 Registros do status report';
+  const reg1=(l.srOk&&l.reg!==undefined)?`<div class="ckp-reg ${l.reg?'':'sem'} muted small" data-ckp-reg="${l.reg?escA(l.reg.sem):'nenhum'}" data-tip="${escA(regTip)}">📌 ${esc(ckpRegTxt(l.reg))}</div>`:'';
+  const sr=l.srOk?`<button type="button" class="ckp-num ${velho?'ruim':''}" data-ckp-ir="statusrep" data-tip="${escA(srTip)}">${esc(ckpSrDiasTxt(l))}</button>${reg1}${resumo1}`:nd('srs');
   const dlt=(d,tip)=>(d==null||d===0)?'':`<span class="ckp-d ${d>0?'ruim':'bom'}" data-tip="${escA(tip)}">${d>0?'▲':'▼'}${Math.abs(d)}</span>`;
   const venc=l.anOk?`<button type="button" class="ckp-num ${l.venc?'ruim':'zero'}" data-ckp-ir="gp" data-tip="Tickets abertos com vencimento anterior a hoje — a mesma conta da 🧭 Pendências">${l.venc}</button>${dlt(l.dVenc,'Diferença para a foto de sexta')}`:nd('an');
   const par=l.anOk?`<button type="button" class="ckp-num ${l.parados?'aten':'zero'}" data-ckp-ir="gp" data-tip="${escA(`Tickets em andamento sem atualização há ${N} dias ou mais (a mesma regra da 🧭 Pendências)`)}">${l.parados}</button>${dlt(l.dPar,'Diferença para a foto de sexta')}`:nd('an');
@@ -440,10 +451,11 @@ function renderCockpit(){
 // ---------------------------------------------------------------- navegação: cada número abre a tela já no projeto
 function ckpIr(k, dest){
   k=String(k||'').toUpperCase(); if(!k) return;
-  if(dest==='gp'){ estado.gp.proj=k; estado.gp.resp=''; vaiPara('gp'); }
+  // 📁 o projeto clicado vira o projeto em foco (02c): ficha, cronograma, status report e pendências o acompanham
+  if(dest==='gp'){ pfSet(k,{ gp:true }); vaiPara('gp'); }
   else if(dest==='bloqueios'){ const b=estado.bq; b.escopo='time'; b.fil={ papel:'', proj:k, nivel:'', venc:false, q:'' }; b.foco=''; vaiPara('bloqueios'); }
-  else if(dest==='horas'){ srProjSet(k); srhEstado().aberto=true; vaiPara('statusrep'); }
-  else { srProjSet(k); vaiPara('statusrep'); }
+  else if(dest==='horas'){ pfSet(k); srhEstado().aberto=true; vaiPara('statusrep'); }
+  else { pfSet(k); vaiPara('statusrep'); }
 }
 function ckpCopia(){
   const { F, o, e }=ckpFontes(); const ls=ckpLinhas(F,Object.assign({},o,{ ger:e.escopo==='todos'?o.ger:'' }));

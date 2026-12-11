@@ -128,18 +128,15 @@ function renderCronograma(){
   // 📚 Vindo da Central (R04): só os projetos dos tipos onde o R04 é O/R; um projeto de fora sai da seleção.
   const rc=relCtxAtivo('cronograma');
   const projs=(_projetosCache||[]).filter(p=>!rc||relProjOk(p.key,p.categoria)).sort((a,b)=>(a.nome||a.key).localeCompare(b.nome||b.key,'pt'));
-  if(!c.proj&&estado.projetos&&estado.projetos.sel) c.proj=estado.projetos.sel;
   if(rc&&c.proj&&_projetosCache&&_projetosCache.length&&!projs.some(p=>p.key===c.proj)) c.proj='';
-  const sel=`<select id="cr-proj"><option value="">— escolha o projeto —</option>${projs.map(p=>`<option value="${escA(p.key)}" ${c.proj===p.key?'selected':''}>${esc(p.nome||p.key)} (${esc(p.key)})</option>`).join('')}</select>`;
   const filtros=`<div class="ap-filtros">
-    <div class="campo"><label>Projeto</label>${sel}</div>
     <div class="campo"><label>Mostrar</label><div class="ap-chips">${[['todos','Todos'],['abertos','Abertos'],['atrasados','🔴 Atrasados'],['risco','🟠 Em risco'],['atencao','Atrasados e em risco'],['marcos30','◆ Marcos em 30 dias'],['concluidos','✅ Concluídos']].map(([v,l])=>`<button class="chip ${c.fil===v?'on':''}" data-cr-fil="${v}">${l}</button>`).join('')}</div></div>
     <div class="campo"><label>Ordem</label><select id="cr-ord"><option value="auto" ${c.ord==='auto'?'selected':''}>cascata (fase e início)</option><option value="inicio" ${c.ord==='inicio'?'selected':''}>início</option><option value="fim" ${c.ord==='fim'?'selected':''}>marco (data limite)</option><option value="status" ${c.ord==='status'?'selected':''}>status</option><option value="nome" ${c.ord==='nome'?'selected':''}>nome</option></select></div>
     <div class="campo"><label>Escala</label><select id="cr-escala"><option value="auto" ${c.escala==='auto'?'selected':''}>automática</option><option value="semanas" ${c.escala==='semanas'?'selected':''}>semanas</option><option value="meses" ${c.escala==='meses'?'selected':''}>meses</option></select></div>
-    <div class="campo"><label>&nbsp;</label><div style="display:flex;gap:6px;flex-wrap:wrap">${c.proj?`<button class="btn primario" data-cr-nova="${escA(c.proj)}" data-tip="Cria um épico (fase) novo no Jira com nome, Data de início, marco e responsável">+ Nova fase</button>`:''}${c.proj?`<button class="btn" data-proj-ficha="${escA(c.proj)}" data-tip="Voltar à ficha do projeto em 📁 Portfólio e ficha (🦴 espinha)">📁 Ficha</button>`:''}${c.proj?'<button class="btn" data-cr-refresh="1" data-tip="Rebusca a ficha do Jira ignorando o cache">⟳ Atualizar</button>':''}${c.proj?'<button class="btn" data-cr-csv="1" data-tip="Baixa o cronograma em CSV">⬇ CSV</button>':''}</div></div></div>`;
+    <div class="campo"><label>&nbsp;</label><div style="display:flex;gap:6px;flex-wrap:wrap">${c.proj?`<button class="btn primario" data-cr-nova="${escA(c.proj)}" data-tip="Cria um épico (fase) novo no Jira com nome, Data de início, marco e responsável">+ Nova fase</button>`:''}${c.proj?'<button class="btn" data-cr-refresh="1" data-tip="Rebusca a ficha do Jira ignorando o cache">⟳ Atualizar</button>':''}${c.proj?'<button class="btn" data-cr-csv="1" data-tip="Baixa o cronograma em CSV">⬇ CSV</button>':''}</div></div></div>`;
   const cab=(sub)=>`<div class="card full"><h2>📅 Marcos e Cronograma <span>${sub}</span></h2>
     <div class="muted small">O relatório <b>R04</b> da Central: os épicos do projeto como fases de um cronograma em cascata — o que foi <b>planejado</b> (Data de início → Data limite do épico no Jira), o que está <b>acontecendo</b> (1º item criado → último concluído, com o % de itens), os <b>marcos</b>, a <b>previsão de término pelo ritmo</b> e as <b>dependências</b>. Clique num épico para ver a evolução e a composição.</div>${filtros}</div>`;
-  if(!c.proj){ cont.replaceChildren(el(`<div class="cro-tela">${cab('escolha um projeto')}<div class="card full"><div class="estado">Escolha o projeto para montar o cronograma dos épicos.${projs.length?'':' <br><span class="muted small">⏳ carregando o catálogo do Jira…</span>'}</div></div></div>`)); return; }
+  if(!c.proj){ cont.replaceChildren(el(`<div class="cro-tela">${cab('escolha um projeto')}<div class="card full"><div class="estado">Escolha o projeto na barra <b>📁 Projeto em foco</b> (acima) para montar o cronograma dos épicos.${projs.length?'':' <br><span class="muted small">⏳ carregando o catálogo do Jira…</span>'}</div></div></div>`)); return; }
   crGaranteFicha(c.proj); const d=crFicha(c.proj);
   if(!d){ cont.replaceChildren(el(`<div class="cro-tela">${cab(esc(projNome(c.proj)))}<div class="card full">${c.fichaErr[c.proj]?`<div class="erro">${esc(c.fichaErr[c.proj])} <button class="btn" data-cr-retry="1">Tentar de novo</button></div>`:skeletonPainel()}</div></div>`)); return; }
   const todas=crLinhas(d); const hoje=hojeSP();
@@ -233,8 +230,7 @@ function crExportaCSV(){
 // ---- listeners delegados desta tela ----
 document.getElementById('conteudo').addEventListener('change',(e)=>{
   if(estado.vista!=='cronograma') return; const c=estado.cronograma; const t=e.target; if(!t) return;
-  if(t.id==='cr-proj'){ c.proj=t.value||''; renderCronograma(); estadoParaURL(); }
-  else if(t.id==='cr-ord'){ c.ord=t.value; renderCronograma(); }
+  if(t.id==='cr-ord'){ c.ord=t.value; renderCronograma(); }
   else if(t.id==='cr-escala'){ c.escala=t.value; renderCronograma(); }
 });
 // KPI acionável: filtro do cronograma (clicar de novo volta a "todos"), itens do projeto ou o épico do último marco.
@@ -276,7 +272,8 @@ document.getElementById('modal-body').addEventListener('click',(e)=>{
 // Atalho vindo de outras telas (ficha do projeto, catálogo): abre o cronograma do projeto.
 document.addEventListener('click',(e)=>{
   const t=e.target.closest&&e.target.closest('[data-cr-abrir]'); if(!t) return;
-  const k=t.getAttribute('data-cr-abrir'); if(k) estado.cronograma.proj=k; if(estado.vista!=='cronograma') vaiPara('cronograma'); else renderCronograma();
+  const k=t.getAttribute('data-cr-abrir'); if(k) pfSet(k);   // 📁 o projeto vira o foco (02c): ficha, status report e pendências o acompanham
+  if(estado.vista!=='cronograma') vaiPara('cronograma'); else { render(); estadoParaURL(); }
 });
 
 // ===========================================================================
