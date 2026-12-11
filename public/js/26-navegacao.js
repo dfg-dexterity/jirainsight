@@ -25,6 +25,7 @@ document.addEventListener('click', (ev)=>{ const b=ev.target.closest&&ev.target.
 function renderVista(){
   _tscReset();   // limpa o registro de gráficos interativos a cada re-render
   try{ usoTela(estado.vista); }catch(e){}   // 📊 conta a abertura da tela (31-uso.js) — nunca atrapalha o desenho
+  try{ if(typeof pfSincroniza==='function') pfSincroniza(estado.vista); }catch(e){}   // 📁 projeto em foco (02c): acerta o campo da tela ANTES de a barra e a tela lerem
   aplicaChrome();   // mostra só os controles do topo que fazem sentido nesta tela
   aplicaLente();    // 🧭 grupos Dexterity Entrega/Negócio/Insights conforme o perfil (lente, não permissão)
   renderAbas();     // 🗂 barra de abas do grupo (Inbox, Apontar, Tickets do time…) quando a vista é uma aba
@@ -45,7 +46,7 @@ function renderVista(){
   if(estado.vista==='cronograma') return renderCronograma();
   if(estado.vista==='mencoes') return renderMencoes();
   if(estado.vista==='inbox') return renderInbox();
-  if(estado.vista==='projetos') return renderProjetos();
+  if(estado.vista==='projetos'||estado.vista==='portfolio') return renderProjetos();   // 📁 a ficha do projeto em foco · 🗂 o portfólio (consolidado) — 02
   if(estado.vista==='agenda'||estado.vista==='agcontrole') return renderAgenda();   // 📅 eventos · 🎫 controle (abas)
   if(estado.vista==='chamadas') return renderChamadas();   // 📞 ligações do Mac (Call tracking — 14c)
   if(estado.vista==='minhasemana') return renderMinhaSemana();
@@ -121,7 +122,9 @@ const ABAS=[
   { id:'gestao',       rot:'🛠 Tickets do time',        abas:[ {v:'gestao',rot:'🛠 Ações em massa'}, {v:'tickets',rot:'📋 Lista do período'}, {v:'qualidade',rot:'🔎 Qualidade (IA)'}, {v:'audit',rot:'✅ Regras TI-04-014'} ] },
   { id:'reclassificar',rot:'🗂 Reuniões',               abas:[ {v:'reclassificar',rot:'↔ Reclassificar'}, {v:'reuvinc',rot:'🔗 Vincular a tickets'} ] },
   // 2026-11-05: o 🧭 Pendências do projeto (R29) mudou do 🛠 Tickets do time para o 📁 Projetos — é a visão do gerente DO PROJETO, ao lado do 📋 Status report.
-  { id:'projetos',     rot:'📁 Projetos',               abas:[ {v:'projetos',rot:'📁 Portfólio e ficha'}, {v:'cockpit',rot:'🧭 Meus projetos'}, {v:'cronograma',rot:'📅 Marcos e Cronograma'}, {v:'statusrep',rot:'📋 Status report'}, {v:'gp',rot:'🧭 Pendências do projeto'} ] },
+  // 2026-12-11 (📁 projeto em foco): dois grupos — 🗂 Carteira (VÁRIOS projetos) e 📁 Projeto (UM por vez, o projeto em foco da barra #pf-barra, 02c).
+  { id:'cockpit',      rot:'🗂 Carteira de projetos',   abas:[ {v:'cockpit',rot:'🧭 Meus projetos'}, {v:'portfolio',rot:'🗂 Portfólio (todos os projetos)'} ] },
+  { id:'projetos',     rot:'📁 Projeto',                abas:[ {v:'projetos',rot:'📁 Ficha'}, {v:'cronograma',rot:'📅 Marcos e Cronograma'}, {v:'statusrep',rot:'📋 Status report'}, {v:'gp',rot:'🧭 Pendências'} ] },
   { id:'timesheet',    rot:'⏱ Horas do time',           abas:[ {v:'timesheet',rot:'⏱ Timesheet'}, {v:'ranking',rot:'🏆 Ranking'} ] },
   { id:'planrel',      rot:'📊 Planejamento do time',   abas:[ {v:'planrel',aud:'gestor',rot:'👥 Por gestor'}, {v:'planrel',aud:'exec',rot:'👔 Visão executiva'}, {v:'planrel',aud:'proj',rot:'📁 Por projetos'} ] },
   // fase 3 — Dexterity Negócio
@@ -166,7 +169,7 @@ function abaN(v){ const c=ABAS_N[v]; if(!c) return ''; let n=null; try{ n=c.n();
   return (typeof n==='number'&&n>0)?`<span class="aba-n" data-tip="${escA(n+' '+c.tip)}">${n>99?'99+':n}</span>`:''; }
 function renderAbas(){
   const box=document.getElementById('abas'); if(!box) return;
-  const g=abaGrupoDe(estado.vista); if(!g){ box.hidden=true; box.innerHTML=''; return; }
+  const g=abaGrupoDe(estado.vista); if(!g){ box.hidden=true; box.innerHTML=''; try{ if(typeof pfBarraRender==='function') pfBarraRender(); }catch(e){} return; }
   const aud=abaAud();
   const ativa=g.abas.find(a=>!!a.v&&a.v===estado.vista&&(!a.aud||a.aud===aud)); if(ativa) abaLembra(g, ativa.v, ativa.aud);
   box.hidden=false; box.innerHTML=`<span class="abas-rot" data-tip="Grupo de abas — o menu lembra a última aba que você abriu aqui">${esc(g.rot)}</span>`+g.abas.map(a=>{ const on=!!a.v&&a.v===estado.vista&&(!a.aud||a.aud===aud);
@@ -176,6 +179,7 @@ function renderAbas(){
   const on=box.querySelector('.aba.on');
   if(on&&box.scrollWidth>box.clientWidth+1){ const b=box.getBoundingClientRect(), r=on.getBoundingClientRect();
     if(r.left<b.left||r.right>b.right) box.scrollLeft+=r.left-b.left-24; }
+  try{ if(typeof pfBarraRender==='function') pfBarraRender(); }catch(e){}   // 📁 barra do projeto em foco (02c) — só nas 4 vistas do grupo 📁 Projeto
 }
 document.addEventListener('click',(e)=>{
   const t=e.target.closest&&e.target.closest('#abas [data-aba-v],#abas [data-aba-acao]'); if(!t) return;
@@ -317,14 +321,15 @@ const NAVCAT=[
   ['tickets','🛠 Tickets do time › 📋 Lista do período','entrega','issues lista periodo analise tickets'],
   ['qualidade','🛠 Tickets do time › 🔎 Qualidade (IA)','entrega','auditoria ia tickets qualidade analise'],
   ['audit','🛠 Tickets do time › ✅ Regras TI-04-014 (Auditoria)','entrega','validacoes ti-04-014 conformidade analise auditoria de tickets'],
-  ['gp','📁 Projetos › 🧭 Pendências do projeto','entrega','gerente parados vencidos por pessoa sem atualizacao cobrar cobranca pendencias do projeto gerente de projeto sem data cadastro incompleto reunioes vencidas mensagem teams inbox r29'],
+  ['gp','📁 Projeto › 🧭 Pendências do projeto','entrega','gerente parados vencidos por pessoa sem atualizacao cobrar cobranca pendencias do projeto gerente de projeto sem data cadastro incompleto reunioes vencidas mensagem teams inbox r29'],
   ['reclassificar','🗂 Reuniões › ↔ Reclassificar','entrega','mover reunioes projeto gestao reuniao'],
   ['reuvinc','🗂 Reuniões › 🔗 Vincular a tickets','entrega','teams tickets ams apoio reuniao vincular gestao chamados todos os projetos transferir meus chamados abertos tarefas avulsas'],
-  ['projetos','📁 Projetos › 📁 Portfólio e ficha','entrega','bi ficha portfolio epicos saude consolidado analise'],
-  ['acao:projficha','🔎 Abrir a ficha de um projeto…','entrega','ficha do projeto abrir projeto escolher projeto seletor espinha contrato plano cronograma apuracao resultado portfolio'],
-  ['cronograma','📁 Projetos › 📅 Marcos e Cronograma','entrega','r04 cronograma gantt cascata waterfall marcos epicos fases datas atraso previsao dependencias evolucao burnup analise'],
-  ['cockpit','📁 Projetos › 🧭 Meus projetos','entrega','cockpit gerente meus projetos semaforo status report atrasado vencidos parados bloqueios urgente'],
-  ['statusrep','📁 Projetos › 📋 Status report do projeto','entrega','status report situacao do projeto semaforo saude vencidos esta semana proxima semana bugs abertos atualizar comentario modelo template proximos passos riscos reuniao de status r01 ata copiar relatorio'],
+  ['projetos','📁 Projeto › 📁 Ficha','entrega','bi ficha do projeto projeto em foco epicos saude analise espinha'],
+  ['portfolio','🗂 Carteira › 🗂 Portfólio (todos os projetos)','entrega','portfolio portfólio consolidado todos os projetos treemap categorias kpis saude r25 dashboard de portfolio diretoria'],
+  ['acao:projficha','🔎 Abrir a ficha de um projeto…','entrega','ficha do projeto abrir projeto escolher projeto seletor projeto em foco espinha contrato plano cronograma apuracao resultado portfolio'],
+  ['cronograma','📁 Projeto › 📅 Marcos e Cronograma','entrega','r04 cronograma gantt cascata waterfall marcos epicos fases datas atraso previsao dependencias evolucao burnup analise'],
+  ['cockpit','🗂 Carteira › 🧭 Meus projetos','entrega','cockpit gerente meus projetos semaforo status report atrasado vencidos parados bloqueios urgente'],
+  ['statusrep','📁 Projeto › 📋 Status report do projeto','entrega','status report situacao do projeto semaforo saude vencidos esta semana proxima semana bugs abertos atualizar comentario modelo template proximos passos riscos reuniao de status r01 ata copiar relatorio'],
   ['timesheet','⏱ Horas do time › ⏱ Timesheet','entrega','horas planilha clockwork pessoa dia lacuna analise timesheet'],
   ['ranking','⏱ Horas do time › 🏆 Ranking','entrega','engajamento cumprimento apontamento analise ranking'],
   ['planrel','📊 Planejamento do time (por gestor · executiva · por projetos)','insights','relatorios planejado realizado audiencia executiva gestor pessoa projeto drill tickets semana planejamento relatorios do planejamento'],
@@ -444,7 +449,7 @@ function navAcao(a){
     case 'meusproj': abreMeusTicketsProjeto(); return;
     case 'incluirproj': if(typeof ipjAbre==='function') ipjAbre({ origem:'menu' }); return;
     case 'parcminhas': comId('lançar as suas horas em projeto de parceiro', ()=>{ const st=ptgSt(); if(st.edit) ptgFechaEdicao(); st.eu=true; st.ym=''; st.rolouHoje=false; vaiPara('parctime'); }); return;
-    case 'projficha': abreEscolheProjeto({ titulo:'🔎 Abrir a ficha de um projeto', sub:'escolha o projeto — abre 📁 Projetos já na ficha dele (a 🦴 espinha leva a Contrato, Parceria, Plano, Cronograma, Execução, Apuração e Resultado)', aoEscolher:(k)=>{ if(typeof projAbreFicha==='function') projAbreFicha(k); } }); return;
+    case 'projficha': abreEscolheProjeto({ titulo:'🔎 Abrir a ficha de um projeto', sub:'escolha o projeto — ele vira o projeto em foco e abre 📁 Projeto já na ficha dele (a 🦴 espinha leva a Contrato, Parceria, Plano, Cronograma, Execução, Apuração e Resultado)', aoEscolher:(k)=>{ if(typeof projAbreFicha==='function') projAbreFicha(k); } }); return;
     default: return;
   }
 }

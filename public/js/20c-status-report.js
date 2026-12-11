@@ -1,8 +1,7 @@
 // Jira Insights · 20c · 📋 STATUS REPORT DO PROJETO (2026-11-05, a pedido do usuário: "pegar os itens abertos, que
 // vencem na próxima semana ou do tipo bug; ter modelos para atualizar o comentário no ticket; tudo intuitivo, fácil
 // de ler as pendências do projeto e fácil de atualizar; todo mundo com a mesma visão de próximas atividades e da
-// situação do projeto"). UM projeto por vez, em ?v=statusrep&srproj=KEY (`srproj` tem nome próprio para não disputar
-// o ?proj= do filtro global — mesma regra de gproj/cproj/pproj).
+// situação do projeto"). UM projeto por vez, o projeto em foco (barra do 02c; ?v=statusrep&fp=KEY — o antigo `srproj` continua LIDO).
 // Dados: (1) os itens vêm de GET /api/vencimentos?statusrep=KEY (conta de serviço; só o que entra no relatório —
 // abertos vencidos/da semana/da próxima semana + bugs abertos — já com o ÚLTIMO comentário `ult` e o último comentário
 // com o MARCADOR "📋 Status report · …" `sr`); (2) a "situação do projeto" (semáforo, resumo, próximos passos, riscos)
@@ -337,16 +336,10 @@ function srKpisHTML(c){
     ${kpi('','🔇 sem status report',k.mudos,k.mudos?'warn':'good',`data-sr-so-sem="1" data-tip="${escA(`Itens sem status report ou com o último há ${N} dias ou mais (limite: o 'parado há' da config). Clique para filtrar.`)}"`)}</div>`;
 }
 function srFiltrosHTML(c){
-  const s=estado.sr; const proj=srProjAtual(); const id=idApontar();
-  const meus=(id&&id.accountId)?meusProjetos(id.accountId):[];
-  const cat=(typeof _projetosCache!=='undefined'&&_projetosCache)||[];
-  const todos=[...new Set([...cat.map(p=>p.key),...meus,proj].filter(Boolean))];
-  const resto=todos.filter(k=>!meus.includes(k)).sort((a,b)=>projNome(a).localeCompare(projNome(b),'pt'));
-  const opt=(k)=>`<option value="${escA(k)}" ${proj===k?'selected':''}>${esc(projNomeCod(k))}</option>`;
+  const s=estado.sr; const proj=srProjAtual();   // o projeto vem da barra 📁 Projeto em foco (02c): este cabeçalho não escolhe mais
   const resps=c?[...new Map(c.todos.filter(t=>t.respId).map(t=>[t.respId,t.resp])).entries()].sort((x,y)=>x[1].localeCompare(y[1],'pt')):[];
   const buscando=!!s.carregando;
   return `<div class="ap-filtros sr-filtros">
-    <div class="campo"><label>Projeto</label><select id="sr-proj">${proj?'':'<option value="" selected>— escolha —</option>'}${meus.length?`<optgroup label="Meus projetos">${meus.map(opt).join('')}</optgroup><optgroup label="Todos">${resto.map(opt).join('')}</optgroup>`:resto.map(opt).join('')}</select></div>
     ${c?`<div class="campo"><label>Pessoa</label><select id="sr-resp"><option value="">todas</option><option value="__sem__" ${s.resp==='__sem__'?'selected':''}>— sem responsável —</option>${resps.map(([a,n])=>`<option value="${escA(a)}" ${s.resp===a?'selected':''}>${esc(n)}</option>`).join('')}</select></div>
     <div class="campo"><label>&nbsp;</label><label class="muted small sr-so-sem"><input type="checkbox" id="sr-so-sem" ${s.soSem?'checked':''}> só sem status report recente</label></div>`:''}
     <div class="campo"><label>&nbsp;</label><button class="btn" id="sr-refresh" ${buscando?'disabled':''} data-tip="Rebuscar do Jira ignorando o cache">${buscando?'↻ buscando…':'↻ Atualizar'}</button></div>
@@ -358,7 +351,6 @@ function srAcoesHTML(proj){
     <button class="btn" data-sr-copiar="1" data-tip="Copia o relatório em texto simples — para colar na ata, no Teams ou no e-mail">📋 Copiar relatório</button>
     <button class="btn" data-sr-link="1" data-tip="Copia o link desta tela já neste projeto — todo mundo abre a mesma visão">🔗 Copiar link</button>
     <button class="btn" data-sr-gp="1" data-tip="Abre a 🧭 Pendências deste projeto: quem precisa atualizar o quê, com a cobrança pronta">🧭 Pendências por pessoa</button>
-    <button class="btn" data-proj-ficha="${escA(proj)}" data-tip="Voltar à ficha deste projeto em 📁 Projetos (🦴 espinha)">📁 Ficha</button>
     <button class="btn" data-sr-tipos="1" data-tip="Escolha os tipos de item que não entram no relatório (ex.: épicos, histórias, reuniões) — na lista padrão de todos os projetos ou numa lista só deste; vale para todo o time">🧩 Tipos no relatório</button>
     ${srPodeEditarTpl()?'<button class="btn" data-sr-tpls="1" data-tip="Só gestores: edite os modelos de comentário do 📝 Atualizar (rótulo, texto, campos)">⚙️ Modelos</button>':''}</div>`;
 }
@@ -605,7 +597,7 @@ function renderSr(){
   const proj=srProjAtual();
   if(proj&&!s.proj) s.proj=proj;
   if(!proj){
-    cont.replaceChildren(el(`<div>${srCabHTML('escolha um projeto',null)}<div class="estado">Escolha um projeto acima para ver os itens da semana, os bugs abertos e a situação.</div></div>`));
+    cont.replaceChildren(el(`<div>${srCabHTML('escolha um projeto',null)}<div class="estado">Escolha o projeto na barra <b>📁 Projeto em foco</b> (acima) para ver os itens da semana, os bugs abertos e a situação.</div></div>`));
     estadoParaURL(); return;
   }
   srCarrega(false); srCarregaCab();
@@ -699,7 +691,7 @@ async function srAchar(q,jaReleu){
   srAcharMostra({ q:k, k, tom:'warn', html });
 }
 // ---- 📋 Copiar relatório (texto simples para ata/Teams/e-mail) ----
-function srLinkTela(proj){ return `${location.origin}/?v=statusrep&srproj=${encodeURIComponent(proj)}`; }
+function srLinkTela(proj){ return `${location.origin}/?v=statusrep&fp=${encodeURIComponent(proj)}`; }
 function srTextoRelatorio(c){
   const s=estado.sr; const cab=s.cab; const proj=srProjAtual();
   const manual=cab&&cab.saude&&SR_SEMAFORO[cab.saude]?cab.saude:'';
@@ -1378,7 +1370,7 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   if(cl('[data-sr-achar]')){ const i=document.getElementById('sr-achar'); srAchar(i?i.value:''); return; }
   if(cl('[data-sr-achar-fecha]')){ s.achar=null; s.acharRele=''; renderSr(); return; }
   const al=cl('[data-sr-achar-limpa]'); if(al){ if(al.getAttribute('data-sr-achar-limpa')==='resp') s.resp=''; else s.soSem=false; const q=s.achar&&s.achar.k; renderSr(); if(q) srAchar(q); return; }
-  const ap=cl('[data-sr-achar-proj]'); if(ap){ const q=s.achar&&s.achar.k; srProjSet(ap.getAttribute('data-sr-achar-proj')); s.cab=null; s.cabProj=''; s.edit=false; s.rasc=null; s.cabConf=null; s.histAberto=false; if(q){ const pj=srProjAtual(); s.achar={ q, k:q, tom:'info', html:`🔎 Abrindo o status report de ${esc(projNomeCod(pj))} para procurar <b>${esc(q)}</b>…` };   // srProjSet zerou a busca: ela volta, para a continuação reconhecê-la
+  const ap=cl('[data-sr-achar-proj]'); if(ap){ const q=s.achar&&s.achar.k; pfSet(ap.getAttribute('data-sr-achar-proj')); s.cab=null; s.cabProj=''; s.edit=false; s.rasc=null; s.cabConf=null; s.histAberto=false; if(q){ const pj=srProjAtual(); s.achar={ q, k:q, tom:'info', html:`🔎 Abrindo o status report de ${esc(projNomeCod(pj))} para procurar <b>${esc(q)}</b>…` };   // srProjSet zerou a busca: ela volta, para a continuação reconhecê-la
       srCarrega(false);   // com o projeto no cache da tela, a lista volta AGORA (sem fetch, sem continuação): procura já
       if(s.dados&&s.chave===pj){ renderSr(); srAchar(q); } else { s.acharRele=q; renderSr(); } } else renderSr(); return; }
   const at=cl('[data-sr-at]'); if(at){ srAbreAtualizar(at.getAttribute('data-sr-at')); return; }
@@ -1404,7 +1396,7 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   const hl=cl('tr[data-sr-h-p]'); if(hl&&!e.target.closest('[data-gx-det]')){ srhAbrePessoa(hl.getAttribute('data-sr-h-p')); return; }
   const cp=cl('[data-sr-copiar]'); if(cp){ const c=srCalc(); if(c) gpCopia(srTextoRelatorio(c),'📋 Relatório copiado — cole na ata, no Teams ou no e-mail.'); return; }
   const lk=cl('[data-sr-link]'); if(lk){ const p=srProjAtual(); if(p) gpCopia(srLinkTela(p),'🔗 Link copiado — todo mundo abre a mesma visão.'); return; }
-  const gp=cl('[data-sr-gp]'); if(gp){ const p=srProjAtual(); if(p&&estado.gp){ estado.gp.proj=p; estado.gp.meus=false; estado.gp.resp=''; } vaiPara('gp'); return; }
+  const gp=cl('[data-sr-gp]'); if(gp){ const p=srProjAtual(); if(p) pfSet(p,{ gp:true }); vaiPara('gp'); return; }
   const b=e.target.closest&&e.target.closest('button'); if(!b) return;
   if(b.id==='sr-cab-salva'){ if(!b.disabled) srCabSalva(); }
   else if(b.id==='sr-cab-cancela'){ srCabFecha(); }
@@ -1435,8 +1427,7 @@ document.getElementById('conteudo').addEventListener('keydown',(e)=>{
 document.getElementById('conteudo').addEventListener('change',(e)=>{
   if(estado.vista!=='statusrep') return;
   const t=e.target; const s=estado.sr; if(!t||!t.id) return;
-  if(t.id==='sr-proj'){ srProjSet(t.value); s.erro=''; s.cab=null; s.cabProj=''; s.edit=false; s.rasc=null; s.cabConf=null; s.cabFb=''; s.histAberto=false; renderSr(); }
-  else if(t.id==='sr-resp'){ s.resp=t.value; renderSr(); }
+  if(t.id==='sr-resp'){ s.resp=t.value; renderSr(); }
   else if(t.id==='sr-so-sem'){ s.soSem=!!t.checked; renderSr(); }
 });
 

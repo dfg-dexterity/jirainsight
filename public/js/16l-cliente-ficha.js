@@ -500,7 +500,7 @@ document.addEventListener('click',(ev)=>{ if(estado.vista!=='clficha') return; c
     if(L&&L.lerChave){ if(L.lerChave.real){ if(estado.ctReal&&estado.ctReal.erro) delete estado.ctReal.erro[ctRealChave(c)]; ctGaranteReal(c,C.forca); } else { delete C.tempoErro[clfChaveT(L.lerChave.de,L.lerChave.ate)]; clfTempoPede(L.lerChave.de,L.lerChave.ate); } } clfRender(); return; }
   if((b=t.closest('[data-clf-contrato]'))){ estado.admin.editId=b.getAttribute('data-clf-contrato'); vaiPara('admin'); return; }
   if((b=t.closest('[data-clf-apur]'))){ const c=clfContratoPorId(b.getAttribute('data-clf-apur')); if(!c) return; if((c.tipo||'ams')!=='ams') return; estado.ams.sel=c.id; estado.ams.ref=''; vaiPara('ams'); return; }
-  if((b=t.closest('[data-clf-sr]'))){ srProjSet(b.getAttribute('data-clf-sr')); vaiPara('statusrep'); return; }
+  if((b=t.closest('[data-clf-sr]'))){ pfSet(b.getAttribute('data-clf-sr')); vaiPara('statusrep'); return; }   // 📁 vira o projeto em foco (02c)
   if((b=t.closest('[data-clf-plano-real]'))){ const p=clfItens(cfg.rentab&&cfg.rentab.planos).find(x=>x&&x.id===b.getAttribute('data-clf-plano-real')); if(!p) return; const k=rpRealChave(p); if(k&&estado.rentab&&estado.rentab.tempoErro) delete estado.rentab.tempoErro[k]; rpGaranteReal(p); clfRender(); return; }
   if((b=t.closest('[data-clf-plano]'))){ const rr=estado.rentab; rr.sel=b.getAttribute('data-clf-plano'); rr.edit=false; rr.novo=false; vaiPara('rentab'); return; }
   if((b=t.closest('[data-clf-parceria]'))){ const st=estado.parcerias=estado.parcerias||{}; st.novo=false; st.editId=null; st.rasc=null; st.destaque=b.getAttribute('data-clf-parceria'); st.cal=''; vaiPara('parcerias'); return; } });

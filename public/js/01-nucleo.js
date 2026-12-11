@@ -81,6 +81,9 @@ const estado = { periodo:'7d', vista:'acoes', tempo:null, atividade:null, usuari
   cockpit:{},
   // 📁 Visão por Projetos: consolidado (todos) + ficha por projeto (direto do Jira).
   projetos:{ sel:'', aba:'geral', consolidado:null, fichas:{}, carregando:false, erro:'', ord:'total', dir:-1, incAberta:{} },
+  // 📁 Projeto em foco (02c): UM projeto compartilhado pelas quatro telas "de um projeto" (ficha, cronograma, status report, pendências).
+  // `vis[v]` = o que o pfSet gravou no campo de cada tela (a rede de segurança pfSincroniza compara com isto para achar quem escreveu direto).
+  pfoco:{ proj:'', vis:{} },
   // 📅 Marcos e Cronograma (R04): projeto, filtro/ordem/escala do Gantt, épico aberto no
   // modal e o cache das horas (12 meses) para a evolução por épico.
   cronograma:{ proj:'', fil:'todos', ord:'auto', escala:'auto', sel:'', fichaB:{}, fichaErr:{}, tempo:{}, tempoB:{}, tempoErro:{}, tempoChave:'' },
@@ -1080,7 +1083,7 @@ const VCHROME={
   visao:{per:1,exp:1}, acoes:{}, resumo:{per:1,fil:1,exp:1}, timesheet:{per:1,fil:1,exp:1},
   ranking:{per:1,fil:1,exp:1}, tickets:{per:1,fil:1,exp:1}, qualidade:{}, receita:{per:1,exp:1}, controladoria:{},
   ams:{exp:1}, amspainel:{}, apontar:{}, rateio:{}, planejar:{}, ondecrio:{}, meustickets:{}, reclassificar:{},
-  reuvinc:{}, gestao:{}, alertas:{}, admin:{}, clficha:{}, parcerias:{}, parctime:{}, config:{}, audit:{}, meudia:{}, analytics:{}, relatorios:{}, metricas:{exp:1}, rentab:{}, meutempo:{}, cronograma:{exp:1}, mencoes:{}, inbox:{}, projetos:{}, agenda:{}, chamadas:{}, minhasemana:{}, prioridades:{}, roadmap:{}, planrel:{}, uso:{}, gp:{}, statusrep:{}, cockpit:{}, bloqueios:{}, portal:{}, hoje:{}, hojetime:{}, dash:{}, dashfin:{}, dashhoras:{}, dashsaude:{}, dashtime:{}, dashdisc:{} };
+  reuvinc:{}, gestao:{}, alertas:{}, admin:{}, clficha:{}, parcerias:{}, parctime:{}, config:{}, audit:{}, meudia:{}, analytics:{}, relatorios:{}, metricas:{exp:1}, rentab:{}, meutempo:{}, cronograma:{exp:1}, mencoes:{}, inbox:{}, projetos:{}, portfolio:{}, agenda:{}, chamadas:{}, minhasemana:{}, prioridades:{}, roadmap:{}, planrel:{}, uso:{}, gp:{}, statusrep:{}, cockpit:{}, bloqueios:{}, portal:{}, hoje:{}, hojetime:{}, dash:{}, dashfin:{}, dashhoras:{}, dashsaude:{}, dashtime:{}, dashdisc:{} };
 function aplicaChrome(){
   const c=VCHROME[estado.vista]||{per:1,fil:1,exp:1};
   const mostra=(sel,on)=>{ const e=document.querySelector(sel); if(e) e.style.display=on?'':'none'; };

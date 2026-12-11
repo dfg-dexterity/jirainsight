@@ -209,7 +209,7 @@ function pshNavega(url){
   const al=(typeof VISTA_ALIAS==='object'&&VISTA_ALIAS)?VISTA_ALIAS[v]:null; if(al) v=al.v;
   if(!VISTAS.includes(v)) v='acoes';
   try{ const m=document.getElementById('modal'); if(m&&!m.hidden) fechaModal(); }catch(e){}
-  if(v==='gp'){ const k=x.searchParams.get('gproj'); if(k&&/^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(k)&&estado.gp) estado.gp.proj=k.toUpperCase(); }
+  if(v==='gp'){ const k=x.searchParams.get('gproj'); if(k&&/^[A-Za-z][A-Za-z0-9_]{0,19}$/.test(k)&&estado.gp) pfSet(k.toUpperCase(),{ gp:true }); }   // 📁 vira o projeto em foco (02c)
   if(v==='minhasemana'){ const w=x.searchParams.get('w'); if(/^\d{4}-\d{2}-\d{2}$/.test(w||'')&&estado.minhasemana){ estado.minhasemana.w=semChave(w); estado.minhasemana.aba='plano'; } }
   vaiPara(v); return true;
 }

@@ -52,7 +52,7 @@ const ID = process.env.IDENT ? JSON.parse(process.env.IDENT) : { nome: 'Ana Lima
 const CONC = Math.max(1, Number(process.env.CONC) || 4);
 const ESPERA = Number(process.env.ESPERA) || 1200;
 // telas que pedem um parâmetro próprio para abrir com dados
-const EXTRA = { statusrep: '&srproj=ACME', gp: '&gproj=ACME', portal: '&pproj=ACME' };
+const EXTRA = { projetos: '&fp=ACME', cronograma: '&fp=ACME', statusrep: '&fp=ACME', gp: '&fp=ACME', portal: '&pproj=ACME' };   // 📁 projeto em foco (02c): fp; `?v=projetos` sem fp abre o 🗂 portfolio
 const UA_IPAD = 'Mozilla/5.0 (iPad; CPU OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1';
 
 // Roda DENTRO da página: devolve as medidas.

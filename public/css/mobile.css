@@ -884,6 +884,14 @@
   .pri-tela .pr-vivo .mp-lnk,.pri-tela .mp-step,.pri-tela .mp-tab{min-height:36px}
   .pj-tela .proj-tabs .chip,.cro-tela .ap-chips .chip{min-height:36px}
   .res-tela .folga-chip{min-height:32px}
+  /* 📁 barra do projeto em foco (02c): uma coluna, o select ocupa a linha e o botão ‹ Carteira desce */
+  .pf-barra{padding:8px 10px;gap:8px}
+  .pf-barra .pf-rot{width:100%}
+  .pf-barra .pf-sel{flex:1 1 100%;max-width:none;font-size:16px;min-height:44px}
+  .pf-barra .pf-trocar,.pf-barra .pf-carteira{min-height:44px;min-width:44px}
+  .pf-barra .pf-carteira{margin-left:0}
+  .pf-barra .pf-cat{flex:1 1 auto}
+  .pf-vazio-l .chip{min-height:40px}
 }
 /* ---- fim: projetos ---- */
 

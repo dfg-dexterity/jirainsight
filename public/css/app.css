@@ -698,6 +698,15 @@
   button.rc-cod{cursor:pointer} button.rc-cod:hover{border-color:var(--cerceta);color:var(--cerceta)}
   .rm-bloco.rm-foco{box-shadow:inset 3px 0 0 var(--cerceta);padding-left:10px;border-radius:6px}
   @media (max-width:760px){ .abas-tela{gap:0;padding:0} .abas-tela .abas-rot{width:100%;padding:4px 8px 2px} .abas-tela .aba{font-size:13px;padding:9px 10px} }
+  /* 📁 Projeto em foco (02c, 2026-12-11): a barra comum às quatro abas "de um projeto" (ficha, cronograma, status report, pendências) */
+  .pf-barra{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:8px 0 0;padding:8px 12px;background:var(--cartao);border:1px solid var(--linha);border-left:4px solid var(--cerceta);border-radius:10px}
+  .pf-barra[hidden]{display:none}
+  .pf-barra .pf-rot{font-size:11px;font-weight:700;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);white-space:nowrap}
+  .pf-barra .pf-sel{flex:1 1 260px;min-width:0;max-width:520px}
+  .pf-barra .pf-cat{white-space:nowrap}
+  .pf-barra .pf-varios{font-size:12.5px;font-weight:600;color:var(--cerceta)}
+  .pf-barra .pf-carteira{margin-left:auto;white-space:nowrap}
+  .pf-vazio-l{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:10px}
   .brand small .brand-antes{opacity:.7;cursor:help}
   /* Telas médias: o menu encolhe (padding, fonte e ícones) para caber numa faixa
      só, em vez de quebrar linha — os grupos continuam todos visíveis. */

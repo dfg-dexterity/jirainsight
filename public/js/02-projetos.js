@@ -1,4 +1,7 @@
 // Jira Insights · 02 · 📁 VISÃO POR PROJETOS — consolidado + ficha por projeto (/api/projetos?visao=1).
+// 2026-12-11 (📁 projeto em foco): este módulo desenha DUAS vistas — `portfolio` (o consolidado de todos os projetos, 🗂 Carteira)
+// e `projetos` (SÓ a ficha do projeto em foco, 📁 Projeto). O projeto em foco é do 02c (pfProj/pfSet): quem abre a ficha de um
+// projeto passa por `pfSet`/`projAbreFicha`, nunca escreve `estado.projetos.sel` à mão.
 // ===========================================================================
 // 📁 Visão por Projetos — consolidado (todos os projetos) + ficha detalhada por
 // projeto, direto do Jira (/api/projetos?visao=1). Espelha o relatório por
@@ -17,10 +20,9 @@ function carregaProjConsolidado(forca) {
   fetch(`/api/projetos?visao=1${forca ? '&nocache=1' : ''}`).then((r) => r.json()).then((j) => {
     p.carregando = false;
     if (j && j.erro) p.erro = j.erro; else p.consolidado = j;
-    // Redesenha mesmo com um projeto já escolhido (chegada direta na ficha, ex.: pelo
-    // 📅 Cronograma ou pelo catálogo): sem isso a tela ficava no esqueleto.
-    if (estado.vista === 'projetos') renderProjetos();
-  }).catch((e) => { p.carregando = false; p.erro = humanizaErro(e); if (estado.vista === 'projetos') renderProjetos(); });
+    // Só o 🗂 Portfólio usa o consolidado: a ficha não espera mais por ele (leitura pesada de todos os projetos).
+    if (estado.vista === 'portfolio') renderProjetos();
+  }).catch((e) => { p.carregando = false; p.erro = humanizaErro(e); if (estado.vista === 'portfolio') renderProjetos(); });
 }
 function carregaProjFicha(key, forca) {
   const p = estado.projetos; p.carregando = true; p.erro = '';
@@ -32,17 +34,9 @@ function carregaProjFicha(key, forca) {
   }).catch((e) => { p.carregando = false; p.erro = humanizaErro(e); p.erroFicha[key] = p.erro; if (estado.vista === 'projetos' && p.sel === key) renderProjetos(); });
 }
 
-function projSelectorHTML() {
-  const p = estado.projetos; const cons = p.consolidado;
-  const opts = ['<option value="">Todos os projetos (consolidado)</option>']
-    .concat(((cons && cons.projetos) || []).map((x) => `<option value="${escA(x.key)}"${p.sel === x.key ? ' selected' : ''}>${esc(x.nome||x.key)} (${esc(x.key)})</option>`)).join('');
-  return `<label class="hdr-sel" style="min-width:min(320px,80vw)"><span>Projeto</span><select data-proj-sel>${opts}</select></label>`;
-}
+// A escolha do projeto mora na barra 📁 Projeto em foco (02c); aqui sobra só o ⟳ Atualizar.
 function projToolbar() {
-  const p = estado.projetos;
   return `<div class="ts-fonte" style="align-items:flex-end;gap:14px;flex-wrap:wrap">
-    ${p.sel ? '<button class="btn" data-proj-back title="Voltar ao consolidado">‹ Todos</button>' : ''}
-    ${projSelectorHTML()}
     <span class="spacer"></span>
     <button class="btn" data-proj-refresh title="Rebuscar do Jira ignorando o cache">⟳ Atualizar</button></div>`;
 }
@@ -164,19 +158,23 @@ function projSerie30(conc30) {
 
 function renderProjetos() {
   const cont = document.getElementById('conteudo'); const p = estado.projetos;
-  if (!p.consolidado && !p.erro) {
-    if (!p.carregando) carregaProjConsolidado(false);
-    cont.replaceChildren(el(`<div class="pj-tela"><div class="card full"><h2>📁 Projetos <span>visão consolidada + ficha por projeto (direto do Jira)</span></h2>${skeletonPainel()}</div></div>`));
-    return;
+  if (estado.vista === 'portfolio') {   // 🗂 Portfólio: o consolidado de hoje, com os mesmos estados de carregando e erro
+    if (!p.consolidado && !p.erro) {
+      if (!p.carregando) carregaProjConsolidado(false);
+      cont.replaceChildren(el(`<div class="pj-tela"><div class="card full"><h2>🗂 Portfólio <span>todos os projetos num só lugar (direto do Jira)</span></h2>${skeletonPainel()}</div></div>`));
+      return;
+    }
+    if (p.erro && !p.consolidado) {
+      cont.replaceChildren(el(`<div class="pj-tela"><div class="card full"><h2>🗂 Portfólio</h2><div class="estado">Não consegui carregar: ${esc(p.erro)} <button class="btn" data-proj-refresh style="margin-left:8px">Tentar de novo</button></div></div></div>`));
+      return;
+    }
+    return renderProjConsolidado(cont);
   }
-  if (p.erro && !p.consolidado) {
-    cont.replaceChildren(el(`<div class="pj-tela"><div class="card full"><h2>📁 Projetos</h2><div class="estado">Não consegui carregar: ${esc(p.erro)} <button class="btn" data-proj-refresh style="margin-left:8px">Tentar de novo</button></div></div></div>`));
-    return;
-  }
-  // 📚 Vindo da Central (R01/R07/R25…): um projeto de fora dos tipos O/R do relatório sai da seleção.
-  if (relCtxAtivo('projetos') && p.sel && _projetosCache && _projetosCache.length && !relProjOk(p.sel)) p.sel = '';
-  if (!p.sel) return renderProjConsolidado(cont);
-  return renderProjFicha(cont, p.sel);
+  // 📁 Ficha: só a do projeto em foco (barra 02c). Sem foco: estado vazio com a escolha. NÃO lê o consolidado.
+  const key = (typeof pfProj === 'function') ? pfProj() : p.sel;
+  if (!key) return cont.replaceChildren(el(pfVazioHTML()));
+  if (p.sel !== key) { p.sel = key; p.aba = 'geral'; }
+  return renderProjFicha(cont, key);
 }
 
 // Totais do consolidado recalculados no front (quando a lista é restrita pelo relatório).
@@ -192,7 +190,7 @@ function projTotais(rows) {
 function renderProjConsolidado(cont) {
   const p = estado.projetos; const c = p.consolidado;
   // 📚 Com um relatório da Central aberto, só os projetos (e categorias) dos tipos onde ele é O/R.
-  const rc = relCtxAtivo('projetos');
+  const rc = relCtxAtivo('portfolio');
   const projetosC = (c.projetos || []).filter((x) => !rc || relProjOk(x.key, x.categoria));
   const t = rc ? projTotais(projetosC) : (c.totais || {});
   // KPIs clicáveis: abrem a composição por projeto (drill).
@@ -280,7 +278,7 @@ function renderProjConsolidado(cont) {
 
   cont.replaceChildren(el(`<div class="pj-tela">
     ${projToolbar()}
-    <div class="card full"><h2>📁 Projetos — Consolidado <span>${nBR(projetosC.length)} projetos${rc ? ` dos tipos do ${esc(rc.id)}` : ''} · clique nos cards, categorias e linhas para detalhar</span></h2>
+    <div class="card full"><h2>🗂 Portfólio — Consolidado <span>${nBR(projetosC.length)} projetos${rc ? ` dos tipos do ${esc(rc.id)}` : ''} · clique nos cards, categorias e linhas para detalhar</span></h2>
       <div class="vg-hero">${kpis}</div>
       <div class="scroll-x" style="margin-top:14px"><table><thead><tr>${th}</tr></thead><tbody>${rows}</tbody></table></div>
       ${trunc}
@@ -323,9 +321,10 @@ function projMarcos(d) {
 // [data-proj-ficha="KEY"] (opcional data-proj-aba="epicos"), tratado no documento inteiro (vale dentro de modais). ----
 function projAbreFicha(key, aba) {
   if (!key) return;
-  const p = estado.projetos; p.sel = key; p.aba = aba || 'geral';
+  if (typeof pfSet === 'function') pfSet(key, { aba: aba || 'geral' });
+  else { const p = estado.projetos; p.sel = key; p.aba = aba || 'geral'; }
   if (typeof fechaModal === 'function' && !document.getElementById('modal').hidden) fechaModal();
-  if (estado.vista === 'projetos') { renderProjetos(); window.scrollTo({ top: 0, behavior: 'smooth' }); } else vaiPara('projetos');
+  if (estado.vista === 'projetos') { render(); estadoParaURL(); window.scrollTo({ top: 0, behavior: 'smooth' }); } else vaiPara('projetos');
 }
 // Chips "📁 KEY" para listas de projetos (Contratos, AMS, Bolsa de horas, Parcerias…): cada um abre a ficha.
 function projChipsFicha(keys) {
@@ -419,8 +418,8 @@ function projEspinhaVai(id, key) {
     if (x) { clfAbre(x.cl.id); return; }
     toast('Este projeto ainda não está ligado a um cliente — ligue no contrato ou no plano.'); estado.clf.cli = ''; vaiPara('clficha'); return;
   }
-  if (id === 'statusrep') { if (typeof srProjSet === 'function') srProjSet(key); vaiPara('statusrep'); return; }
-  if (id === 'gp') { if (estado.gp) { estado.gp.proj = key; estado.gp.meus = false; estado.gp.resp = ''; } vaiPara('gp'); return; }
+  if (id === 'statusrep') { pfSet(key); vaiPara('statusrep'); return; }
+  if (id === 'gp') { pfSet(key, { gp: true }); vaiPara('gp'); return; }
   if (id === 'contrato') {
     if (!contrato && typeof ipjAbre === 'function') { ipjAbre({ proj: key, so: 'ct', origem: 'espinha' }); return; }   // ＋ sem contrato: o fluxo único já com este projeto, só contratos de cliente
     estado.admin.editId = contrato ? contrato.id : null; vaiPara('admin'); return; }
@@ -432,7 +431,7 @@ function projEspinhaVai(id, key) {
     if (!parceria) toast(plano ? 'O plano deste projeto ainda não está ligado a um contrato de parceria — vincule em 💹 Rentabilidade › ✏️ Dados do projeto.' : 'Este projeto não tem plano nem contrato de parceria — aqui ficam as consultorias que contratam a Dexterity.');
     vaiPara('parcerias'); return;
   }
-  if (id === 'cronograma') { estado.cronograma.proj = key; vaiPara('cronograma'); return; }
+  if (id === 'cronograma') { pfSet(key); vaiPara('cronograma'); return; }
   if (id === 'portal') {   // 🌐 abre a configuração do portal neste projeto (sem contrato, a lista explica o que falta)
     const pt = estado.portal;
     if (typeof ptTrocaProjetoOk === 'function' && !ptTrocaProjetoOk(key)) return;   // rascunho sujo de OUTRO projeto: pergunta antes de descartar
@@ -609,7 +608,7 @@ function renderProjFicha(cont, key) {
 function projetosClick(e) {
   const t = e.target; const cl = (s) => t.closest && t.closest(s);
   const open = cl('[data-proj-open]');
-  if (open) { const p = estado.projetos; p.sel = open.getAttribute('data-proj-open'); p.aba = 'geral'; renderProjetos(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (open) { pfSet(open.getAttribute('data-proj-open'), { aba: 'geral' }); vaiPara('projetos'); return; }   // linha/categoria do 🗂 Portfólio → a ficha do projeto em foco
   const esp = cl('[data-proj-esp]');   // 🦴 espinha do projeto → tela da outra área já neste projeto
   if (esp) { projEspinhaVai(esp.getAttribute('data-proj-esp'), estado.projetos.sel); return; }
   const ga = cl('[data-proj-ger-add]');   // 🧭 gerente(s) do projeto
@@ -617,22 +616,19 @@ function projetosClick(e) {
   const gd = cl('[data-proj-ger-del]');
   if (gd) { projGerenteMuda(estado.projetos.sel, gd.getAttribute('data-proj-ger-del'), false); return; }
   const aba = cl('[data-proj-aba]');
-  if (aba) { estado.projetos.aba = aba.getAttribute('data-proj-aba'); renderProjetos(); return; }
-  const back = cl('[data-proj-back]');
-  if (back) { estado.projetos.sel = ''; renderProjetos(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (aba) { estado.projetos.aba = aba.getAttribute('data-proj-aba'); renderProjetos(); estadoParaURL(); return; }   // pfa na URL (02c)
   const sort = cl('[data-proj-sort]');
   if (sort) { const col = sort.getAttribute('data-proj-sort'); const p = estado.projetos; if (p.ord === col) p.dir = (p.dir === 1 ? -1 : 1); else { p.ord = col; p.dir = (col === 'key' ? 1 : -1); } renderProjetos(); return; }
   const inc = cl('[data-proj-inc]');
   if (inc) { const k = inc.getAttribute('data-proj-inc'); const p = estado.projetos; p.incAberta = p.incAberta || {}; p.incAberta[k] = !p.incAberta[k]; renderProjetos(); return; }
   const refr = cl('[data-proj-refresh]');
-  if (refr) { const p = estado.projetos; if (p.sel) { delete p.fichas[p.sel]; carregaProjFicha(p.sel, true); } else { p.consolidado = null; carregaProjConsolidado(true); } renderProjetos(); return; }
+  if (refr) { const p = estado.projetos; const k = (typeof pfProj === 'function') ? pfProj() : p.sel;
+    if (estado.vista === 'portfolio') { p.consolidado = null; carregaProjConsolidado(true); } else if (k) { delete p.fichas[k]; carregaProjFicha(k, true); }
+    renderProjetos(); return; }
 }
 function projetosChange(e) {
   const gs = e.target.closest && e.target.closest('[data-proj-ger-sel]');   // 🧭 + adicionar gerente
   if (gs) { if (gs.value) projGerenteMuda(estado.projetos.sel, gs.value, true); return; }
-  const sel = e.target.closest && e.target.closest('[data-proj-sel]');
-  if (!sel) return;
-  const p = estado.projetos; p.sel = sel.value; p.aba = 'geral'; renderProjetos(); window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 document.getElementById('conteudo').addEventListener('click', projetosClick);
 document.getElementById('conteudo').addEventListener('change', projetosChange);
@@ -645,7 +641,7 @@ document.addEventListener('click', (e) => {
 
   // Dentro de um modal, clicar num projeto fecha o modal e abre a ficha.
   const open = cl('#modal [data-proj-open]');
-  if (open) { fechaModal(); p.sel = open.getAttribute('data-proj-open'); p.aba = 'geral'; renderProjetos(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+  if (open) { fechaModal(); pfSet(open.getAttribute('data-proj-open'), { aba: 'geral' }); vaiPara('projetos'); return; }
 
   // Consolidado: KPI → composição por projeto.
   const kc = cl('[data-pdrill-cons]');
@@ -680,7 +676,7 @@ document.addEventListener('click', (e) => {
   const tm = cl('[data-ptm]');
   if (tm) {
     const tipoTm = tm.getAttribute('data-ptm'), kTm = tm.getAttribute('data-ptm-key');
-    if (tipoTm === 'proj') { p.sel = kTm; p.aba = 'geral'; renderProjetos(); window.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    if (tipoTm === 'proj') { pfSet(kTm, { aba: 'geral' }); vaiPara('projetos'); return; }
     if (tipoTm === 'epico' && d) {
       const filhosTm = (d.itens || []).filter((i) => i.e === kTm);
       const epTm = (d.epicos || []).find((x) => x.k === kTm);

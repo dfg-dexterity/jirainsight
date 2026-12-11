@@ -440,10 +440,11 @@ function renderCockpit(){
 // ---------------------------------------------------------------- navegação: cada número abre a tela já no projeto
 function ckpIr(k, dest){
   k=String(k||'').toUpperCase(); if(!k) return;
-  if(dest==='gp'){ estado.gp.proj=k; estado.gp.resp=''; vaiPara('gp'); }
+  // 📁 o projeto clicado vira o projeto em foco (02c): ficha, cronograma, status report e pendências o acompanham
+  if(dest==='gp'){ pfSet(k,{ gp:true }); vaiPara('gp'); }
   else if(dest==='bloqueios'){ const b=estado.bq; b.escopo='time'; b.fil={ papel:'', proj:k, nivel:'', venc:false, q:'' }; b.foco=''; vaiPara('bloqueios'); }
-  else if(dest==='horas'){ srProjSet(k); srhEstado().aberto=true; vaiPara('statusrep'); }
-  else { srProjSet(k); vaiPara('statusrep'); }
+  else if(dest==='horas'){ pfSet(k); srhEstado().aberto=true; vaiPara('statusrep'); }
+  else { pfSet(k); vaiPara('statusrep'); }
 }
 function ckpCopia(){
   const { F, o, e }=ckpFontes(); const ls=ckpLinhas(F,Object.assign({},o,{ ger:e.escopo==='todos'?o.ger:'' }));
