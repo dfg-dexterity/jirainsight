@@ -624,7 +624,9 @@ function renderSr(){
     srBlocoHTML('sem','📅 Esta semana',`vence até ${esc(srDm(c.fimSemana))}`,c.g.semana,c),
     srBlocoHTML('prox','📅 Próxima semana',`vence de ${esc(srDm(somaDias(c.fimSemana,1)))} a ${esc(srDm(c.ate))}`,c.g.proxima,c),
     srBlocoHTML('bug','🐞 Bugs abertos sem data no horizonte','sem data, ou com data depois do horizonte',c.g.bugs,c)].join(''):'';
-  cont.replaceChildren(el(`<div>${srCabHTML(sub,c)}${aviso.length?`<div class="card full sr-aviso">${aviso.map(esc).join('<br>')}</div>`:''}${srSituacaoHTML(c)}${c.todos.length?srKpisHTML(c):''}${srhSecaoHTML()}${vazio}${blocos}${rodape}</div>`));
+  const srrFoco=(typeof srrFocoGuarda==='function')?srrFocoGuarda():null;   // 📌 20g: o formulário do registro devolve foco e cursor depois do redesenho
+  cont.replaceChildren(el(`<div>${srCabHTML(sub,c)}${aviso.length?`<div class="card full sr-aviso">${aviso.map(esc).join('<br>')}</div>`:''}${srSituacaoHTML(c)}${typeof srrSecaoHTML==='function'?srrSecaoHTML(c):''}${c.todos.length?srKpisHTML(c):''}${srhSecaoHTML()}${vazio}${blocos}${rodape}</div>`));
+  if(srrFoco) srrFocoRestaura(srrFoco);
   srhLeSemana(false);
   estadoParaURL();
 }
@@ -701,6 +703,7 @@ function srTextoRelatorio(c){
   const prox=cab&&Array.isArray(cab.proximos)?cab.proximos.filter(p=>p&&p.t):[];
   if(prox.length){ L.push('🎯 Próximos passos:'); prox.forEach(p=>L.push(`• ${p.t}${p.quando?` — ${srDm(p.quando)}`:''}${p.quem?` — ${p.quem}`:''}`)); }
   if(cab&&cab.riscos) L.push(`⚠ Riscos: ${cab.riscos}`);
+  const ultReg=(typeof srrLinhaUltimo==='function')?srrLinhaUltimo():''; if(ultReg) L.push(ultReg);   // 📌 20g
   L.push(`⏰ ${c.kpis.vencidos} vencido(s) · 📅 ${c.kpis.semana} esta semana · 📅 ${c.kpis.proxima} próxima semana · 🐞 ${c.kpis.bugs} bug(s) aberto(s)`);
   const bloco=(tit,lista)=>{ if(!lista.length) return;
     L.push('',`${tit} (${lista.length})`);

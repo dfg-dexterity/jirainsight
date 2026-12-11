@@ -68,6 +68,7 @@ function leURL(){
     if(['4','8','12'].indexOf(p.get('srhn'))>=0) h.tn=+p.get('srhn');
     if(/^\d{4}-\d{2}-\d{2}$/.test(p.get('srhw')||'')) h.w=semChave(p.get('srhw'));
     if(h.w&&typeof srhJanela==='function'){ const j=srhJanela(hojeSP(),h.w); h.w=j.padrao?'':j.w; } }   // semana futura/antiga demais cai na padrão
+  if(vURL==='statusrep'&&estado.srr&&/^\d{4}-\d{2}-\d{2}$/.test(p.get('srw')||'')) estado.srr.ver=p.get('srw');   // 📌 registro semanal aberto (a segunda da semana)
   if(['exec','gestor','minha','proj'].includes(p.get('paud'))) estado.planrel.aud=p.get('paud');
   if(vURL==='minhasemana'&&/^\d{4}-\d{2}-\d{2}$/.test(p.get('w')||'')&&estado.minhasemana){ const mp=estado.minhasemana; mp.w=semChave(p.get('w')); mp.aba='plano'; }   // 📋 Meu Planejamento: a semana do link (aviso de aprovação/devolução no Teams ou no push)
   if(vURL==='cockpit'&&estado.cockpit){ const ck=estado.cockpit;   // 🧭 Meus projetos: cke=t (👥 Todos) · ckc categoria · ckg gerente · cko ordem — nomes próprios, não disputam cat/proj
@@ -146,6 +147,7 @@ function estadoParaURL(){
   if(estado.vista==='statusrep' && estado.sr && estado.sr.horas && estado.sr.horas.aberto){ p.set('srh','1');   // ⏱ Horas da semana (srhw só quando ≠ semana padrão)
     if(estado.sr.horas.w&&typeof srhJanela==='function'&&estado.sr.horas.w!==srhJanela(hojeSP(),'').w) p.set('srhw',estado.sr.horas.w);
     if(estado.sr.horas.modo==='tend'){ p.set('srhm','t'); if(estado.sr.horas.tn&&estado.sr.horas.tn!==8) p.set('srhn',String(estado.sr.horas.tn)); } }
+  if(estado.vista==='statusrep' && estado.srr && estado.srr.ver) p.set('srw',estado.srr.ver);   // 📌 registro aberto
   if(estado.vista==='semanal' && estado.semanal && estado.semanal.sel) p.set('semana',estado.semanal.sel);
   if(estado.vista==='clficha' && estado.clf){ const cf=estado.clf;   // 📇 Ficha do cliente: só o que foge do padrão
     if(cf.cli){ p.set('cli',cf.cli); if(cf.per!=='ciclo') p.set('clp',cf.per); if(cf.per==='livre'){ if(cf.de) p.set('clde',cf.de); if(cf.ate) p.set('clate',cf.ate); } } }

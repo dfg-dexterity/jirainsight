@@ -2396,6 +2396,25 @@
   .sr-t-tab td::before{content:attr(data-rot);font-size:11px;color:var(--muted)}
   .sr-t-tab td{flex-direction:column;min-height:44px}
 }
+/* 📌 registro semanal (20g): riscos e atividades do formulário viram cartão; a tabela do registro aberto também */
+@media (max-width:760px){
+  .srr-r,.srr-a{grid-template-columns:minmax(0,1fr) 44px;gap:6px;padding:8px;border:1px solid var(--linha);border-radius:8px}
+  .srr-r>.srr-r-t,.srr-r>.srr-r-a,.srr-r>.srr-r-q,.srr-a>.srr-a-t,.srr-a>.srr-a-q,.srr-a>.srr-a-w,.srr-r>.srr-r-n{grid-column:1}
+  .srr-r>[data-srr-risco-rm],.srr-a>[data-srr-ativ-rm]{grid-column:2;grid-row:1}
+  .srr-form input[type=text],.srr-form input[type=date],.srr-form select,.srr-form textarea{font-size:16px;min-height:44px}
+  .srr-form .btn,.srr-ver-acoes .btn,.srr-topo-l .btn{min-height:44px}
+  .srr-form .gp-mini{min-height:44px;min-width:44px}
+  .srr-sem{min-height:44px;padding:8px 14px}
+  .srr-topo-l .btn.primario{width:100%}
+  .srr-tab:not(.srr-tab-num) thead{display:none}
+  .srr-tab:not(.srr-tab-num),.srr-tab:not(.srr-tab-num) tbody,.srr-tab:not(.srr-tab-num) tr,.srr-tab:not(.srr-tab-num) td{display:block;width:100%;box-sizing:border-box}
+  .srr-tab:not(.srr-tab-num) tr{border:1px solid var(--linha);border-radius:8px;margin-bottom:8px;padding:4px 0}
+  .srr-tab:not(.srr-tab-num) td{border-bottom:0;padding:3px 10px}
+  .srr-tab td[data-l]::before{content:attr(data-l) ": ";font-weight:600;color:var(--muted)}
+}
+@media (pointer:coarse){
+  .srr-ver-acoes .btn,.srr-sem,.srr-topo-l .btn{min-height:44px}
+}
 /* ---- fim: statusrep ---- */
 
 /* ---- 📱 grupo: portal (🌐 Portal do cliente: seções, formulário, tabelas editáveis, prévia) ---- */
