@@ -39,6 +39,14 @@ Reportado por **Jéssica Cavalheiro**. O bloqueio do CCDV-2 não aparecia na �
 
 **Testes:** `bloq-servidor-test` 36 asserções (28 falham na `main`); `bloq-tela-test` 40 (10 falham na `main` e 4 blocos abortam).
 
+## Revisão independente (mesmo dia, 8 achados corrigidos)
+- **📆 Hoje — identidade:** `hjRitualAplica`, `hjSalvarCom` e `hjLevaPara` guardam a pessoa do início (`acc0`) e, depois de CADA `await`, conferem `hjIdMudou(acc0)` (lê `estado.hoje.a`, nunca `hjSt()`, que zeraria e adotaria a outra pessoa); mudou = para com "A identidade mudou — nada foi gravado no dia de outra pessoa." e nunca repete a gravação; o laço de apontamentos do 🌙 interrompe antes do próximo POST e `hjSalvar` recusa pedido de outra pessoa (`o.acc`).
+- **📆 Hoje — falha de rede sem conflito:** escolhida a **restauração**. `hjSalvarCom` guarda uma cópia do dia antes da mutação e, se não gravou e ninguém trocou o objeto, volta a ela — o selo 🌅/🌙 e o "salvo" só existem se gravou, e a mensagem "confira e feche de novo" passa a ser verdadeira. Não se escolheu marcar `sujo` porque a memória diria "fechado" sobre algo não gravado. Para não duplicar o que já foi para amanhã, `hjLevaPara` ficou idempotente (item já no destino — mesma chave, ou sem chave mesmo texto e projeto vindo de "ontem" — não entra de novo).
+- **📆 Hoje — levar para amanhã:** `hjLevaPara` grava o destino por `hjSalvarCom` (confere os itens pela cópia que o servidor devolveu, reaplica uma vez no conflito); só então a origem marca `movido`. `hjZera` cancela os timers de `_salvaT`.
+- **🚧 conferir:** sem evento legível não mexe no `bloq_idx` (o ticket só do índice não some) e a resposta segue `ilegivel:'sem-evento'`; ticket só do índice (sem etiqueta) vem como ilegível também com o flag; a ficha 🔍 recebe `bloqFlag`/`bloqIdx` e oferece o 🔄 como faz para a etiqueta. A tela não remove o item quando o 🔄 não leu nada e não limpou, diz o que o Jira recusou (etiqueta/sinalizador, sem permissão) em vez de "não consegui ler", não promete "lista corrigida" para bloqueio em nota interna, e o aviso do topo conta **tickets** ("N ticket(s) concluído(s) com bloqueio aberto").
+- **Testes:** `revisao-is-test` 21 asserções (16 falham no commit anterior) e `revisao-is-servidor-test` 3 (todos falham antes).
+- **Limite conhecido (não corrigido):** o 🔄 que lê só um bloqueio antigo já resolvido e não enxerga um novo em nota interna ainda pode limpar a etiqueta/sinalizador.
+
 ## Não verificado
 - O Edge real (o #261 só foi reproduzido na fixture) — pedir a Julian e Jéssica que confirmem nos issues depois do deploy.
 - Se a conta de serviço do Jira lê nota interna do JSM (decide o R360).

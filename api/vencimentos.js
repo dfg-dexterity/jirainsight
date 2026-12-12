@@ -12,7 +12,7 @@ import {
 } from './_lib/util.js';
 import { medeResposta, cacheLe, cacheGrava } from './_lib/marcas.js';
 
-import { bqLista, bqEstado, bqComentarios } from './_lib/bloqueios.js';
+import { bqLista, bqEstado, bqComentarios, bqCampoFlag, bqNoIdx, bqFlagLigado } from './_lib/bloqueios.js';
 
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -389,6 +389,8 @@ async function detalheTicket(q, res, ctx) {
     'created', 'updated', 'duedate', 'resolutiondate', 'resolution', 'labels', 'parent', 'project',
     'timespent', 'timeoriginalestimate', 'attachment', 'comment'];
   if (inicioId) fields.push(inicioId);
+  let cfBq = ''; try { cfBq = await bqCampoFlag(); } catch (e) { cfBq = ''; }
+  if (cfBq) fields.push(cfBq);
   const r = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(k)}?fields=${fields.join(',')}`, { headers });
   if (r.status === 404) return json(res, 404, { erro: `Ticket ${k} não encontrado.` });
   if (!r.ok) { const t = await r.text(); return json(res, 500, { erro: `Jira ${r.status}: ${t.slice(0, 200)}` }); }
@@ -453,6 +455,8 @@ async function detalheTicket(q, res, ctx) {
     if (totC > comAll.length) { const c = await bqComentarios(d.key); payload.bloqueios = bqEstado(c.lista).bloqueios; if (c.truncado) payload.bloqTruncado = true; }
     else payload.bloqueios = bqEstado(comAll).bloqueios;
   } catch (e) { payload.bloqueios = []; payload.bloqErro = true; }
+  // sinais de que há bloqueio que a lista não leu: sinalizador de impedimento ligado e/ou ticket no índice de reserva (a ficha 🔍 oferece o 🔄 como faz para a etiqueta)
+  try { if (cfBq && bqFlagLigado(f[cfBq])) payload.bloqFlag = true; if (!(payload.bloqueios || []).some((b) => b.st === 'aberto') && await bqNoIdx(d.key)) payload.bloqIdx = true; } catch (e) { /* sinal extra: sem ele a ficha só olha a etiqueta */ }
   return json(res, 200, await cacheGrava(ctx, ck, payload, 3));
 }
 

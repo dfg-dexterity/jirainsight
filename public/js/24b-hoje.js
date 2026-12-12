@@ -33,7 +33,8 @@ const HJ_FOCO=3;                // os N primeiros itens são o 🎯 foco
 const HJ_EXP_INI=8*60, HJ_EXP_FIM=18*60;   // expediente para procurar lacunas (minutos)
 
 // ---------------- estado, identidade e leitura ----------------
-function hjZera(){ const h=estado.hoje; h.a=''; h.dias={}; h.diasB={}; h.erro=''; h.erroEm=0; h.ritual=null; h.sug={}; h.time={}; h.timeB={}; h.timeErro=''; h.sv={}; h.sujo={}; h.salvando=0; h._salvaT={}; h._logsP=''; h._hierP=false; h.ger={}; h.retEm={}; }
+function hjZera(){ const h=estado.hoje; try{ Object.keys(h._salvaT||{}).forEach(x=>clearTimeout(h._salvaT[x])); }catch(e){}
+  h.a=''; h.dias={}; h.diasB={}; h.erro=''; h.erroEm=0; h.ritual=null; h.sug={}; h.time={}; h.timeB={}; h.timeErro=''; h.sv={}; h.sujo={}; h.salvando=0; h._salvaT={}; h._logsP=''; h._hierP=false; h.ger={}; h.retEm={}; }
 function hjSt(){ const h=estado.hoje; const id=idApontar(); const acc=(id&&id.accountId)||'';
   // outra PESSOA (accountId diferente e não vazio): nada da anterior vale. Identidade que SOME por instantes (sessão vencida, localStorage
   // ilegível, "Sair" em outra aba) NÃO apaga o dia em memória — as telas já não mostram nada sem identidade, e quem volta não perde o que não gravou;
@@ -42,6 +43,10 @@ function hjSt(){ const h=estado.hoje; const id=idApontar(); const acc=(id&&id.ac
   if(!h.sv) h.sv={}; if(!h.sujo||typeof h.sujo!=='object') h.sujo={}; if(!h._salvaT||typeof h._salvaT!=='object') h._salvaT={}; if(!h.ger) h.ger={}; if(!h.retEm) h.retEm={};
   return h; }
 function hjAcc(){ const id=idApontar(); return (id&&id.accountId)||''; }
+// A pessoa de quando a operação começou (`acc0`) ainda é a da tela? Lê `estado.hoje.a` direto (hjSt() ZERARIA a memória e adotaria a outra pessoa).
+// Depois de CADA await de uma operação que grava o dia: mudou → parar, nunca gravar no dia de outra pessoa.
+const HJ_MSG_ID='A identidade mudou — nada foi gravado no dia de outra pessoa.';
+function hjIdMudou(acc0){ return !acc0||hjAcc()!==acc0||estado.hoje.a!==acc0; }
 // O dia aberto. Virou o dia (aba aberta de madrugada): volta para hoje — senão o 🌅 planejaria ontem.
 function hjD(){ const h=hjSt(); const hoje=hojeSP(); if(!h.d||!/^\d{4}-\d{2}-\d{2}$/.test(h.d)||(h.dRef&&h.dRef!==hoje)){ h.d=hoje; } h.dRef=hoje; return h.d; }
 function hjVaiDia(d){ const h=hjSt(); h.d=d; h.dRef=hojeSP(); }
@@ -94,6 +99,7 @@ function hjAgendaSalvar(d){ const h=hjSt(); d=d||hjD(); h.sujo[d]=true; hjToca(d
 // Devolve true só quando o servidor confirmou ESTA gravação (false = conflito, recusa ou falha de rede).
 // `o.semAvisoConflito`: o ritual reaplica sobre a versão do servidor (D3) e só avisa se a 2ª tentativa também não gravar.
 function hjSalvar(d, o){
+  if(o&&o.acc&&o.acc!==hjAcc()) return Promise.resolve(false);   // o pedido é de outra pessoa que não a da tela agora: não grava
   const h=hjSt(); d=d||hjD(); const dia=h.dias[d]; if(!dia||!hjAcc()) return Promise.resolve(false);
   clearTimeout(h._salvaT[d]); delete h._salvaT[d];
   const q=h.sv[d]||(h.sv[d]={});
@@ -119,15 +125,19 @@ function hjSalvar(d, o){
 // `muta(dia)` tem de ser IDEMPOTENTE (roda de novo sobre a versão do servidor); `confere(dia)` prova que o resultado é o pedido.
 // D3(a): o servidor devolveu conflito (outra aba/aparelho gravou) → reaplica sobre a versão mais nova, UMA vez; só então desiste.
 async function hjSalvarCom(d, muta, confere){
-  const h=hjSt(); let conflito=false;
+  const h=hjSt(); const acc0=hjAcc(); let conflito=false;
   for(let t=0;t<2;t++){
     for(let g=0;g<20&&h.sv[d]&&(h.sv[d].p||h.sv[d].prox);g++){ try{ await (h.sv[d].prox||h.sv[d].p); }catch(e){} }
-    if(!hjAcc()) return { ok:false, conflito };
-    const dia=hjGaranteObj(d); muta(dia);
-    const ok=await hjSalvar(d,{ semAvisoConflito:t===0 });
+    if(hjIdMudou(acc0)) return { ok:false, conflito, idMudou:true };
+    const dia=hjGaranteObj(d);
+    const snap=JSON.parse(JSON.stringify(dia));   // cópia de ANTES da mutação: falha de rede (sem conflito) a restaura — a tela nunca fica "fechado/salvo" sem ter gravado
+    muta(dia);
+    const ok=await hjSalvar(d,{ semAvisoConflito:t===0, acc:acc0 });
+    if(hjIdMudou(acc0)) return { ok:false, conflito, idMudou:true };
     const atual=h.dias[d];
     if(ok&&confere(atual)) return { ok:true, conflito };
     if(atual!==dia&&t===0){ conflito=true; continue; }   // a versão do servidor assumiu o lugar: reaplica (1 tentativa)
+    if(!ok&&atual===dia) h.dias[d]=snap;   // não gravou e ninguém trocou o objeto: volta ao que era (o selo só aparece se gravou)
     return { ok:false, conflito:conflito||atual!==dia };
   }
   return { ok:false, conflito:true };
@@ -308,15 +318,19 @@ function hjMovePara(d, id, pos){ const dia=hjGaranteObj(d); const i=dia.itens.fi
 // confirmando é que a origem marca `movido`. Conflito/falha no destino → os itens voltam a ser só da origem (nada some).
 // Devolve { ok, prox, n } — quem chama grava a origem.
 async function hjLevaPara(d, itens, prox){
-  prox=prox||hjProxUtil(d); const h=hjSt();
+  prox=prox||hjProxUtil(d); const h=hjSt(); const acc0=hjAcc();
   if(!itens.length) return { ok:true, prox, n:0 };
   const lido=await hjGarante(prox);
+  if(hjIdMudou(acc0)){ toast(HJ_MSG_ID,'err'); return { ok:false, prox, n:0, idMudou:true }; }
   if(lido===undefined){ toast(`Não consegui ler o dia ${fmtBR(prox)} — nada foi movido. Tente de novo.`,'err'); return { ok:false, prox, n:0 }; }
-  const novos=[];
-  itens.forEach(i=>{ const n=hjAdiciona(prox,{ k:i.k, t:i.t, p:i.p, est:i.est, orig:'ontem', ev:'' },{ quieto:true, semSalvar:true }); if(n) novos.push(n); });
-  const ok=await hjSalvar(prox);
-  if(!ok){ const dp=h.dias[prox]; if(dp&&Array.isArray(dp.itens)){ const ids=new Set(novos.map(n=>n.id)); dp.itens=dp.itens.filter(x=>!ids.has(x.id)); }
-    toast(`O dia ${fmtBR(prox)} não gravou — nada foi movido.`,'err'); return { ok:false, prox, n:0 }; }
+  // idempotente: o item que já está no destino (mesma chave; sem chave, mesmo texto e projeto vindo de "ontem") não entra de novo — repetir depois de falha não duplica
+  const jaTem=(dia,i)=>(dia.itens||[]).some(x=>!x.movido&&(i.k?x.k===i.k:(!x.k&&x.orig==='ontem'&&x.p===String(i.p||'').toUpperCase()&&String(x.t||'').trim()===String(i.t||'').trim().slice(0,200))));
+  // O destino só confirma se TODOS os itens estão na cópia que o servidor devolveu (a fila depois de conflito pode devolver `true` sem os novos): hjSalvarCom confere e reaplica uma vez
+  const sd=await hjSalvarCom(prox, dia=>{
+    itens.forEach(i=>{ if(!jaTem(dia,i)) hjAdiciona(prox,{ k:i.k, t:i.t, p:i.p, est:i.est, orig:'ontem', ev:'' },{ quieto:true, semSalvar:true }); });
+  }, x=>!!x&&itens.every(i=>jaTem(x,i)));
+  if(sd.idMudou){ toast(HJ_MSG_ID,'err'); return { ok:false, prox, n:0, idMudou:true }; }
+  if(!sd.ok){ toast(`O dia ${fmtBR(prox)} não gravou — nada foi movido.`,'err'); return { ok:false, prox, n:0 }; }
   // NÃO marca `movido` aqui: os itens podem ser de um objeto que já foi trocado — quem chama marca por id no dia ATUAL (hjMarcaMovidos)
   return { ok:true, prox, n:itens.length, ids:itens.map(i=>i.id).filter(Boolean) };
 }
@@ -325,7 +339,7 @@ function hjMarcaMovidos(d, ids, prox){ const set=new Set(ids||[]); hjItens(d).fo
 // Mover para o próximo dia útil: o item nasce lá (orig 'ontem', sem bloco) e aqui fica marcado `movido`.
 async function hjParaAmanha(d, id){
   const it=hjItem(d,id); if(!it||it.movido) return;
-  const r=await hjLevaPara(d,[it]); if(!r.ok){ hjRedesenha(); return; }
+  const r=await hjLevaPara(d,[it]); if(!r.ok||r.idMudou){ hjRedesenha(); return; }
   hjMarcaMovidos(d, r.ids, r.prox);
   hjAgendaSalvar(d);
   toast(`↪ ${it.k||it.t} foi para ${fmtBR(r.prox)}.`,'ok'); hjRedesenha();
@@ -752,6 +766,8 @@ function hjRitualFbHTML(r){ return `<div class="ap-fb ${r.fb?escA(r.fb.cls):''}"
 // toast de sucesso só sai com o resultado CONFERIDO (st planejado/fechado na cópia confirmada) — nunca "deu certo" sem ter gravado.
 async function hjRitualAplica(){
   const h=hjSt(); const r=h.ritual; if(!r||r.executando) return; hjRitualLeCampos();
+  const acc0=hjAcc();   // a pessoa do ritual: depois de cada await, outra identidade = parar (nunca gravar no dia dela)
+  const idParou=(ja)=>{ if(!ja&&!hjIdMudou(acc0)) return false; hjRitualFb(HJ_MSG_ID,'err'); toast(HJ_MSG_ID,'err'); return true; };
   const d=r.d; hjGaranteObj(d);
   const bt=document.querySelector('#modal-body [data-hj-rit-ok]');
   const aindaAberto=()=>h.ritual===r&&hjRitualAberto();
@@ -767,7 +783,7 @@ async function hjRitualAplica(){
     hjRitualFb(adiados.length?`Gravando ${fmtBR(hjProxUtil(d))}…`:'Gravando o seu dia…');
     // 1) amanhã primeiro
     let prox='';
-    if(adiados.length){ const lv=await hjLevaPara(d, adiados.map(c=>({ k:c.k, t:c.t, p:c.p, est:hjEstClamp(r.est[c.cid]) }))); if(!lv.ok){ hjRitualFb(`O dia ${fmtBR(lv.prox)} não gravou — o plano não foi aplicado. Tente de novo.`,'err'); return; } prox=lv.prox; }
+    if(adiados.length){ const lv=await hjLevaPara(d, adiados.map(c=>({ k:c.k, t:c.t, p:c.p, est:hjEstClamp(r.est[c.cid]) }))); if(lv.idMudou){ hjRitualFb(HJ_MSG_ID,'err'); return; } if(!lv.ok){ hjRitualFb(`O dia ${fmtBR(lv.prox)} não gravou — o plano não foi aplicado. Tente de novo.`,'err'); return; } prox=lv.prox; }
     // 2) hoje — a mutação roda sobre o objeto ATUAL do dia e é idempotente (item já presente, por chave/reunião/texto, não duplica)
     const quando=new Date().toISOString();
     const jaTem=(dia,c)=>dia.itens.some(i=>!i.movido&&(c.k?i.k===c.k:c.ev?i.ev===c.ev:(!i.k&&!i.ev&&i.p===String(c.p||'').toUpperCase()&&String(i.t||'').trim().toLowerCase()===String(c.t||'').trim().toLowerCase().slice(0,200))));
@@ -775,12 +791,14 @@ async function hjRitualAplica(){
       hoje.forEach(c=>{ if(!jaTem(dia,c)) hjAdiciona(d,{ ...c, est:hjEstClamp(r.est[c.cid]) },{ quieto:true, semSalvar:true, semAviso:true }); });
       dia.st='planejado'; dia.planejadoEm=quando;
     }, x=>!!x&&x.st==='planejado');
+    if(sd.idMudou){ idParou(true); return; }
     if(!sd.ok){ hjRitualFb(sd.conflito?'O seu dia foi alterado em outra aba/aparelho e não consegui gravar o plano por cima — confira a lista e planeje de novo.':'O seu dia não gravou (falha) — confira a lista e planeje de novo.','err'); if(!aindaAberto()) hjRedesenha(); return; }
     // 3) o que ficou de antes e entrou hoje: a origem fica marcada como movida (não aparece de novo)
     const ult=hjUltimoPlanejado(d); let okU=true;
     const casa=(i)=>!i.feito&&!i.movido&&hoje.some(c=>c.orig==='ontem'&&((c.k&&c.k===i.k)||(!c.k&&c.t===i.t&&c.p===i.p)));
     if(ult&&h.dias[ult]&&(h.dias[ult].itens||[]).some(casa)){
       const su=await hjSalvarCom(ult, dia=>{ dia.itens.forEach(i=>{ if(casa(i)) i.movido=d; }); }, x=>!!x&&!(x.itens||[]).some(casa));
+      if(su.idMudou){ idParou(true); return; }
       okU=su.ok; }
     h.ritual=null; fechaModal();
     toast(`🌅 Dia planejado: ${hoje.length} item(ns)${adiados.length?` · ${adiados.length} para ${fmtBR(prox)}`:''}.`,'ok');
@@ -793,17 +811,19 @@ async function hjRitualAplica(){
   const ruim=lote.find(x=>!(x.seg>=60&&x.seg<=24*3600));
   if(ruim){ hjRitualFb(`Tempo inválido em ${ruim.it.k} — use 1h30, 45m ou 2:15 (até 24 h).`,'err'); return; }
   if(lote.length&&!(await planGate(d))) return;
+  if(idParou()) return;
   if(!aindaAberto()) return;
   hjRitualFb(lote.length?`Apontando ${lote.length} item(ns)…`:'Fechando…');
   let okN=0; const falhas=[];
-  for(const x of lote){ const res=await hjGravaWorklog(x.it.k, x.seg, d, x.it.ini||'', '', { semGate:true, semSalvar:true }); if(res.ok){ okN++; r.apontar[x.it.id]=false; } else falhas.push(`${x.it.k}: ${res.erro}`); }
-  if(okN){ try{ salvaCfg(); }catch(e){} }   // UMA gravação da config para o lote (logAcao foi com false)
+  for(const x of lote){ if(hjIdMudou(acc0)) break; const res=await hjGravaWorklog(x.it.k, x.seg, d, x.it.ini||'', '', { semGate:true, semSalvar:true }); if(res.ok){ okN++; r.apontar[x.it.id]=false; } else falhas.push(`${x.it.k}: ${res.erro}`); }
+  if(okN&&!hjIdMudou(acc0)){ try{ salvaCfg(); }catch(e){} }   // UMA gravação da config para o lote (logAcao foi com false)
+  if(idParou()) return;
   if(falhas.length){ hjRitualFb(`⚠ ${falhas.length} apontamento(s) falharam: ${falhas.slice(0,2).join(' · ')}. ${okN?`${okN} gravado(s) (desmarcados). `:''}Corrija ou desmarque e confirme de novo.`,'err'); hjRitualPinta(); return; }
   const diaAgora=hjGaranteObj(d);   // relido DEPOIS dos awaits (o objeto do dia pode ter sido trocado enquanto apontava)
   const paraAmanha=diaAgora.itens.filter(i=>!i.movido&&!i.feito&&r.naoFeitos[i.id]==='amanha');
   const descartar=new Set(diaAgora.itens.filter(i=>!i.movido&&!i.feito&&r.naoFeitos[i.id]==='descartar').map(i=>i.id));
   let prox=''; let idsMov=[];
-  if(paraAmanha.length){ hjRitualFb(`Gravando ${fmtBR(hjProxUtil(d))}…`); const lv=await hjLevaPara(d, paraAmanha); if(!lv.ok){ hjRitualFb(`O dia ${fmtBR(lv.prox)} não gravou — o fechamento não foi aplicado. Tente de novo.`,'err'); return; } prox=lv.prox; idsMov=lv.ids; }
+  if(paraAmanha.length){ hjRitualFb(`Gravando ${fmtBR(hjProxUtil(d))}…`); const lv=await hjLevaPara(d, paraAmanha); if(lv.idMudou){ hjRitualFb(HJ_MSG_ID,'err'); return; } if(!lv.ok){ hjRitualFb(`O dia ${fmtBR(lv.prox)} não gravou — o fechamento não foi aplicado. Tente de novo.`,'err'); return; } prox=lv.prox; idsMov=lv.ids; }
   hjRitualFb('Fechando…');
   const quando=new Date().toISOString(); const movSet=new Set(idsMov);
   const sd=await hjSalvarCom(d, dia=>{
@@ -811,6 +831,7 @@ async function hjRitualAplica(){
     dia.itens=dia.itens.filter(i=>!descartar.has(i.id));
     dia.nota=String(r.nota||'').slice(0,1000); dia.st='fechado'; dia.fechadoEm=quando;
   }, x=>!!x&&x.st==='fechado');
+  if(sd.idMudou){ idParou(true); return; }
   if(!sd.ok){ hjRitualFb(sd.conflito?'O seu dia foi alterado em outra aba/aparelho e não consegui gravar o fechamento por cima — confira a lista e feche de novo.':'O seu dia não gravou (falha) — confira a lista e feche de novo.','err'); if(!aindaAberto()) hjRedesenha(); return; }
   h.ritual=null; fechaModal();
   toast(`🌙 Dia fechado${okN?` · ${okN} apontamento(s)`:''}${paraAmanha.length?` · ${paraAmanha.length} item(ns) para ${fmtBR(prox)}`:''}.`,'ok'); hjRedesenha();

@@ -507,6 +507,9 @@ async function mutaLinha(id, fn) {
 async function bqIdxLe() {
   try { const l = await leLinha('bloq_idx'); return (l && l.data && l.data.chaves) || {}; } catch (e) { return {}; }
 }
+/** O ticket está no índice de reserva (etiqueta que não pôde ser gravada)? Nunca lança. */
+export async function bqNoIdx(k) { const idx = await bqIdxLe(); return !!idx[k]; }
+export const bqFlagLigado = (v) => (Array.isArray(v) ? v.length > 0 : !!v);
 /** Adiciona/remove chaves do índice de reserva. Nunca lança. */
 async function bqIdxMuda({ add = [], remove = [] }) {
   try {
@@ -549,6 +552,7 @@ export async function bqLista({ resolvidos = false } = {}) {
   meta.truncado.itens = cortou;
   // Índice de reserva: tickets cuja label não pôde ser gravada
   const tem = new Set(issues.map((i) => i.key));
+  const doIdx = new Set();   // tickets que só entraram pelo índice de reserva (sem etiqueta na busca)
   if (!resolvidos) {
     const idx = await bqIdxLe();
     const faltam = Object.keys(idx).filter((k) => !tem.has(k)).slice(0, 30);
@@ -561,7 +565,7 @@ export async function bqLista({ resolvidos = false } = {}) {
           if (r.status === 404) { sai.push(k); return; }
           if (!r.ok) return;
           const it = await r.json();
-          issues.push(it);   // concluído também entra (#244): o índice de reserva guarda ticket cuja etiqueta não pôde ser gravada
+          issues.push(it); doIdx.add(it.key);   // concluído também entra (#244): o índice de reserva guarda ticket cuja etiqueta não pôde ser gravada
 
         } catch (e) { /* o índice é reserva: falha não derruba a lista */ }
       }));
@@ -586,7 +590,7 @@ export async function bqLista({ resolvidos = false } = {}) {
       }
       if (abertos.length) itens.push({ ...bqItem(it, est, cf), ...(erroComent ? { erroComent: true } : {}) });
       else if (erroComent) itens.push({ ...bqItem(it, est, cf, { ilegivel: 'erro' }), erroComent: true });
-      else if (flag) itens.push(bqItem(it, { bloqueios: [], orfaos: est.orfaos }, cf, { semRegistro: true, ...(labelDe(it) ? { ilegivel: 'sem-evento' } : {}) }));
+      else if (flag) itens.push(bqItem(it, { bloqueios: [], orfaos: est.orfaos }, cf, { semRegistro: true, ...(labelDe(it) || doIdx.has(it.key) ? { ilegivel: 'sem-evento' } : {}) }));
       else { meta.orfasLabel += 1; itens.push(bqItem(it, { bloqueios: [], orfaos: est.orfaos }, cf, { ilegivel: 'sem-evento' })); }
     }));
   }
@@ -745,7 +749,9 @@ export async function bqEscreve({ issue, acao, dados, headers, base, ehInterno, 
   // histórico truncado (> BQ_MAX_COMENT): pode haver bloqueio aberto que não foi lido — nunca tira a label nem o impedimento
   if (rc.x.truncado) { if (labels.includes(BQ_LABEL_ABERTO)) des.labelAberto = true; if (flagAtual) des.flag = true; }
   // conferir sem NENHUM evento legível: nem com o acesso da pessoa dá para saber (nota interna fora do alcance, comentário apagado) — não tira nada
-  if (conferir && !est.bloqueios.length) { des.labelAberto = labels.includes(BQ_LABEL_ABERTO); des.flag = flagAtual; }
+  const semEvento = conferir && !est.bloqueios.length;
+  let noIdx = false;
+  if (semEvento) { des.labelAberto = labels.includes(BQ_LABEL_ABERTO); des.flag = flagAtual; noIdx = await bqNoIdx(issue); }
   const passos = { comentario: passoComent, label: { ok: true }, flag: { ok: true } };
   const ops = [];
   if (!labels.includes(BQ_LABEL_HIST) && !(conferir && !est.bloqueios.length)) ops.push({ add: BQ_LABEL_HIST });
@@ -759,8 +765,8 @@ export async function bqEscreve({ issue, acao, dados, headers, base, ehInterno, 
       else { labelOk = false; const t = await r.text().catch(() => ''); passos.label = { ok: false, erro: `Jira ${r.status}: ${t.slice(0, 160)}` }; }
     } catch (e) { labelOk = false; passos.label = { ok: false, erro: String(e && e.message ? e.message : e).slice(0, 160) }; }
   } else labelFinal = des.labelAberto ? labels.includes(BQ_LABEL_ABERTO) : false;
-  if (labelOk || !des.labelAberto) await bqIdxMuda({ remove: [issue] });
-  else await bqIdxMuda({ add: [issue] });
+  // conferir sem evento legível NÃO mexe no índice de reserva: o ticket que só está lá não pode sumir da lista por uma leitura que não leu nada
+  if (!semEvento) { if (labelOk || !des.labelAberto) await bqIdxMuda({ remove: [issue] }); else await bqIdxMuda({ add: [issue] }); }
   let flagFinal = flagAtual;
   if (!cf) passos.flag = { ok: false, motivo: 'sem-campo' };
   else if (flagAtual !== des.flag) {
@@ -792,7 +798,7 @@ export async function bqEscreve({ issue, acao, dados, headers, base, ehInterno, 
     } catch (e) { passos.aviso = { teams: 0, push: 0, erro: true }; } finally { clearTimeout(timer); }
   }
   const concluido = ((f.status && f.status.statusCategory && f.status.statusCategory.key) || '') === 'done';
-  const semLeitura = conferir && labelFinal && !bqAbertos(estNovo).length;   // etiqueta de pé e nada aberto legível: segue "ilegível" para a tela
+  const semLeitura = conferir && (labelFinal || (semEvento && noIdx)) && !bqAbertos(estNovo).length;   // etiqueta de pé e nada aberto legível: segue "ilegível" para a tela
   const item = bqItem(it, estNovo, cf, { flag: flagFinal, label: labelFinal, ...(semLeitura ? { ilegivel: 'sem-evento', semRegistro: flagFinal } : {}) });
   const limpou = conferir ? ((labels.includes(BQ_LABEL_ABERTO) && !labelFinal) || (flagAtual && !flagFinal)) : undefined;
   return { ok: true, issue, ...(conferir ? {} : { id: d.id }), acao, interno, ...(ja && !conferir ? { ja: true } : {}), ...(conferir ? { limpou } : {}), concluido, passos, item };

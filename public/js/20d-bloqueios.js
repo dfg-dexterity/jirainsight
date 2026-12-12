@@ -214,7 +214,7 @@ function bqIlegBlocoHTML(k,motivo){   // 🏷 linha "não consegui ler" + 🔄 (
 function bqFichaHTML(d){
   if(!d||!d.k) return '';
   const l=Array.isArray(d.bloqueios)?d.bloqueios:[];
-  const etiq=(d.labels||[]).includes('bloqueio-aberto'); const ab=l.filter(b=>b.st==='aberto').length;
+  const etiq=(d.labels||[]).includes('bloqueio-aberto')||!!d.bloqIdx||!!d.bloqFlag; const ab=l.filter(b=>b.st==='aberto').length;
   if(!l.length&&!etiq) return '';
   const s=estado.bq; s.fichaItem[d.k]={ k:d.k, resumo:d.resumo||'', p:d.p||'', pNome:d.pNome||'', status:d.status||'', resp:d.resp||'', statCat:d.statCat||'' };
   l.forEach(b=>{ s.ficha[`${d.k}#${b.id}`]=b; });
@@ -364,7 +364,7 @@ function renderBloqueios(){
     m.flag&&m.flag.campo===false?'🚩 O campo <b>Flagged</b> não foi achado no Jira — os bloqueios funcionam, mas não aparecem sinalizados nos quadros.':'',
     m.flag&&m.flag.erro?'🚩 A busca pelo flag falhou — a lista usa só a etiqueta <b>bloqueio-aberto</b>.':'',
     m.idx>0?`🏷 ${m.idx} ticket(s) sem a etiqueta — peça ao admin do Jira para pôr <i>Labels</i> na tela do projeto (eles entram pela lista de reserva do painel).`:'',
-    nConcl?`<span data-bq-aviso="concl">✔ ${nConcl} bloqueio${nConcl===1?'':'s'} em ticket concluído — desbloqueie ou reabra o ticket.</span>`:'',
+    nConcl?`<span data-bq-aviso="concl">✔ ${nConcl} ticket${nConcl===1?'':'s'} concluído${nConcl===1?'':'s'} com bloqueio aberto — desbloqueie ou reabra o ticket.</span>`:'',
     nIleg?`<span data-bq-aviso="ileg">🏷 ${nIleg} registro${nIleg===1?'':'s'} de bloqueio que não consegui ler — use o 🔄 Conferir com o meu acesso em cada um.</span>`:'',
     m.truncado&&m.truncado.itens?'⚠ Lista cortada no teto de tickets — pode haver bloqueios a mais.':'',
     m.truncado&&m.truncado.comentarios?'⚠ Não consegui ler os comentários de alguns tickets — a lista pode estar incompleta.':'',
@@ -606,13 +606,22 @@ async function bqEnvia(){
 }
 
 // ---------------------------------------------------------------- 🔄 Conferir com o meu acesso (bloqueio que a conta de serviço não leu)
+// O que o 🔄 NÃO conseguiu fazer no Jira (PUT da etiqueta/sinalizador recusado) — dito como é, nunca como "não consegui ler".
+function bqConfFalhaTxt(k,j){
+  const p=(j&&j.passos)||{}; const f=[];
+  if(p.label&&p.label.ok===false) f.push('a etiqueta bloqueio-aberto');
+  if(p.flag&&p.flag.ok===false&&p.flag.motivo!=='sem-campo') f.push('o sinalizador de impedimento');
+  if(!f.length) return '';
+  const sem=[p.label,p.flag].some(x=>x&&x.ok===false&&(x.motivo==='sem-permissao'||/Jira 40[13]/.test(x.erro||'')));
+  return `O Jira recusou ajustar ${f.join(' e ')} de ${k}${sem?' (sem permissão para editar o ticket)':''} — ${k} segue marcado como bloqueado até alguém com permissão tirar.`;
+}
 function bqConferirFichaPinta(k,j){   // a ficha 🔍 aberta: troca o bloco "não consegui ler" pelo resultado, sem fechar nada
   const mb=document.getElementById('modal-body'); const w=mb&&mb.querySelector(`[id="bq-ileg-${k}"]`); if(!w) return;
   const hoje=hojeSP(); const it=j.item||{}; const ab=bqAbertosDe(it); const box=w.closest('.bq-ficha-ileg')||w;
   ab.forEach(b=>{ estado.bq.ficha[`${k}#${b.id}`]=b; });
   if(ab.length) box.outerHTML=ab.map(b=>bqFichaItemHTML(k,b,hoje)).join('');
   else if(j.limpou) box.outerHTML=`<div class="bq-ficha-ileg muted small" data-bq-res="limpou">✔ Conferido: não há bloqueio aberto em ${esc(k)}. A etiqueta e o sinalizador antigos foram tirados.</div>`;
-  else box.outerHTML=`<div class="bq-ficha-ileg aviso" data-bq-res="ileg">Nem com o seu acesso consegui ler o bloqueio de ${esc(k)} — abra o ticket no Jira para conferir.</div>`;
+  else { const fal=bqConfFalhaTxt(k,j); box.outerHTML=`<div class="bq-ficha-ileg aviso" data-bq-res="ileg">${esc(fal||`Nem com o seu acesso consegui ler o bloqueio de ${k} — abra o ticket no Jira para conferir.`)}</div>`; }
 }
 async function bqConferir(k, btn){
   k=String(k||'').toUpperCase().trim(); const s=estado.bq; if(!k||s.conf[k]) return;
@@ -628,13 +637,15 @@ async function bqConferir(k, btn){
   }catch(e){ j={ ok:false, erro:humanizaErro(e) }; }
   delete s.conf[k];
   if(!j||!j.ok){ toast(`Não consegui conferir ${k}: ${(j&&j.erro)||'erro ao ler o Jira'}.`,'warn'); document.querySelectorAll('[data-bq-conferir]').forEach(x=>{ if(String(x.getAttribute('data-bq-conferir')).toUpperCase()===k) ocupado(x,false); }); return; }
-  if(j.item) bqAplicaItem(k,j.item);
-  s.sujo=true; s.sujoK[k]=true; s.resolv=null;
   const ab=bqAbertosDe(j.item||{}).length;
-  const t=ab?`Conferido: ${k} tem ${ab} bloqueio${ab===1?'':'s'} aberto${ab===1?'':'s'} — a lista foi corrigida.`
+  // a leitura não achou nada e nada foi limpo: o ticket segue na lista como "não consegui ler" (nunca some por causa do 🔄)
+  if(j.item) bqAplicaItem(k,(!ab&&!j.limpou&&!j.item.ilegivel)?Object.assign({},j.item,{ ilegivel:'sem-evento' }):j.item);
+  s.sujo=true; s.sujoK[k]=true; s.resolv=null;
+  const interno=bqAbertosDe(j.item||{}).some(b=>b.interno); const fal=bqConfFalhaTxt(k,j);
+  const t=ab?`Conferido: ${k} tem ${ab} bloqueio${ab===1?'':'s'} aberto${ab===1?'':'s'}${interno?' em nota interna — a lista do painel (conta de serviço) pode continuar sem ler; aqui, com o seu acesso, ele aparece (use o 🔄 para ver).':' — a lista foi corrigida.'}${fal?` ${fal}`:''}`
     :(j.limpou?`Conferido: ${k} não tem bloqueio aberto — tirei a etiqueta e o sinalizador antigos.`
-    :`Nem com o seu acesso consegui ler o bloqueio de ${k} — abra o ticket no Jira para conferir.`);
-  toast(t,(ab||j.limpou)?'ok':'warn');
+    :(fal||`Nem com o seu acesso consegui ler o bloqueio de ${k} — abra o ticket no Jira para conferir.`));
+  toast(t,((ab&&!fal)||j.limpou)?'ok':'warn');
   bqConferirFichaPinta(k,j);
   if(estado.vista==='bloqueios') renderBloqueios(); else if(BQ_VISTAS_SELO.includes(estado.vista)){ try{ render(); }catch(e){} }
   if(typeof renderAbas==='function'){ try{ renderAbas(); }catch(e){} }
