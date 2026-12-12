@@ -4188,6 +4188,12 @@
   .campo label.bq-nv,.campo .bq-quemtipo label,.bq-venc-l{text-transform:none;letter-spacing:0;font-size:13px;font-weight:400;color:var(--grafite)}
   .bq-nv-t .muted{font-size:12px;text-transform:none;letter-spacing:0}
   .bq-lista{margin-top:14px}
+  .bq-concl{display:inline-flex;align-items:center;gap:3px;border:1px solid currentColor;border-radius:999px;padding:1px 9px;font-size:11.5px;font-weight:700;line-height:1.35;color:var(--musgo);white-space:nowrap}
+  .bq-concl-dica{margin-top:4px;color:var(--musgo)}
+  .bq-item.bq-ileg{border-left-color:var(--amarelo)}
+  .bq-ileg-b{margin-top:6px}
+  .bq-ficha-ileg{border:1px dashed var(--linha);border-left:5px solid var(--amarelo);border-radius:8px;padding:8px 10px;margin:8px 0}
+  .bq-aviso-concl{margin:8px 0}
   .bq-quemtipo{display:flex;flex-wrap:wrap;gap:6px 16px;margin-bottom:6px} .bq-quemtipo label{display:inline-flex;gap:5px;align-items:center;cursor:pointer;min-height:30px}
   .bq-chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 6px}
   .bq-x{border:0;background:none;color:inherit;cursor:pointer;font-size:12px;padding:0 2px;min-width:22px;min-height:22px}

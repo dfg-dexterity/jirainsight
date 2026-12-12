@@ -24,8 +24,23 @@
 // PARSER TOLERANTE (`bqParseComentario`): lê o ADF, pula linhas vazias e uma 1ª linha só de menções ("@A @B —" do `comentar` genérico), decide o tipo
 // pela PALAVRA (não pelo emoji) e NÃO confunde o marcador do status report ("📋 Status report · ⛔ Bloqueado…") com um evento.
 // ESTADO (`bqEstado`): a sequência de eventos vira {bloqueios:[{id, st, nivel, quem, prazo, texto, abertoEm…, hist}], orfaos}.
-// LEITURA: JQL `labels = "bloqueio-aberto" OR cf[flag] is not EMPTY` (conta de serviço) + índice de reserva `bloq_idx` (tickets em que a label não
-// pôde ser gravada). ESCRITA: comentário → label → flag → avisos (Teams DM + Web Push). ESCALONAMENTO: fase `bloqueios` do cron do api/teams.js.
+// LEITURA: JQL `labels = "bloqueio-aberto" OR (cf[flag] is not EMPTY AND statusCategory != Done)` (conta de serviço) + índice de reserva `bloq_idx`
+// (tickets em que a label não pôde ser gravada). ESCRITA: comentário → label → flag → avisos (Teams DM + Web Push). ESCALONAMENTO: fase `bloqueios` do
+// cron do api/teams.js.
+// ---------------------------------------------------------------------------------------
+// LISTA v2 (GitHub #244, 2026-12-12) — só ACRESCENTA campos ao contrato de antes (meta.v segue 1; `meta.formato` = 2):
+//   • a etiqueta `bloqueio-aberto` vale em QUALQUER status: ticket CONCLUÍDO com bloqueio aberto entra na lista (o CCDV-2 ficou em "Feito" 13 dias com o
+//     bloqueio registrado e sumiu). Só o flag SEM etiqueta ("sem registro") segue restrito a ticket aberto. Lembrete e escalonamento valem igual.
+//   • item.concluido = statusCategory 'done' (todo item, inclusive o `item` devolvido pela escrita); meta.concluidos = tickets concluídos com bloqueio aberto.
+//   • NUNCA SOME: ticket com a etiqueta (ou no índice de reserva) e nenhum bloqueio aberto lido vira item com `ilegivel` — 'sem-evento' (os comentários
+//     que a conta de serviço enxerga não têm bloqueio: nota interna que ela não lê, comentário apagado, etiqueta órfã) ou 'erro' (leitura dos comentários
+//     falhou, junto de `erroComent`). `bloqueios` vem vazio; ilegível nunca gera lembrete nem escalonamento (não há bloqueio lido). meta.ilegiveis conta.
+//     Um ticket com etiqueta + flag e sem evento lido continua `semRegistro:true` e ganha também `ilegivel:'sem-evento'` (a tela oferece o Conferir).
+//   • AÇÃO `conferir` (POST /api/transicao {bloqueio:{acao:'conferir'}, issue}, token da PESSOA, sem id nem texto, nunca comenta nem avisa): relê o ticket
+//     e os comentários com o acesso de quem clica, reconcilia etiqueta e flag (mesma regra dos outros passos) e devolve {ok, acao:'conferir', issue,
+//     limpou, concluido, passos, item}. Só TIRA etiqueta/flag quando leu ao menos um bloqueio e todos estão resolvidos; sem nenhum evento legível (ou histórico
+//     truncado) não remove nada — `item.ilegivel` continua e `limpou:false`. Idempotente.
+//   • toda escrita devolve `concluido` (o ticket está concluído): a tela avisa ANTES de registrar e diz depois que o bloqueio aparece com o selo ✔.
 // Linhas no Supabase (jirainsight_config, nunca na cfg): `bloq_idx` {v:1, chaves:{K:{em,motivo}}} e `bloq_estado` {v:1, esc:{'K#id':{prazo,em,n}}, lemb:{'K#id':{prazo,em}}, em}.
 import { jiraBase, jiraAuthHeader, jiraSearchAll, jiraUsuariosAtivos, configCompartilhada, cacheGet, cacheSetTTL } from './util.js';
 import { addDias } from './rentab.js';
@@ -435,6 +450,7 @@ export async function bqComentarios(key, headers, base) {
   }
   return { lista: lista.slice(0, BQ_MAX_COMENT), truncado: total > BQ_MAX_COMENT };
 }
+const labelDe = (it) => (Array.isArray(((it || {}).fields || {}).labels) ? it.fields.labels : []).includes(BQ_LABEL_ABERTO);
 const flagLigado = (v) => (Array.isArray(v) ? v.length > 0 : !!v);
 function bqItem(it, est, cf, forca = {}) {
   const f = it.fields || {};
@@ -446,6 +462,8 @@ function bqItem(it, est, cf, forca = {}) {
     venc: f.duedate || '', respId: (f.assignee && f.assignee.accountId) || '', resp: (f.assignee && f.assignee.displayName) || '', prio: (f.priority && f.priority.name) || '',
     flag: forca.flag !== undefined ? forca.flag : !!(cf && flagLigado(f[cf])), label: forca.label !== undefined ? forca.label : labels.includes(BQ_LABEL_ABERTO),
     bloqueios: est.bloqueios, orfaos: est.orfaos || 0, semRegistro: !!forca.semRegistro,
+    concluido: ((f.status && f.status.statusCategory && f.status.statusCategory.key) || '') === 'done',
+    ...(forca.ilegivel ? { ilegivel: forca.ilegivel } : {}),
   };
 }
 const CAMPOS_BASE = ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'priority', 'labels', 'updated'];
@@ -489,6 +507,9 @@ async function mutaLinha(id, fn) {
 async function bqIdxLe() {
   try { const l = await leLinha('bloq_idx'); return (l && l.data && l.data.chaves) || {}; } catch (e) { return {}; }
 }
+/** O ticket está no índice de reserva (etiqueta que não pôde ser gravada)? Nunca lança. */
+export async function bqNoIdx(k) { const idx = await bqIdxLe(); return !!idx[k]; }
+export const bqFlagLigado = (v) => (Array.isArray(v) ? v.length > 0 : !!v);
 /** Adiciona/remove chaves do índice de reserva. Nunca lança. */
 async function bqIdxMuda({ add = [], remove = [] }) {
   try {
@@ -510,13 +531,14 @@ export async function bqLista({ resolvidos = false } = {}) {
   const cf = await bqCampoFlag();
   const campos = cf ? [...CAMPOS_BASE, cf] : CAMPOS_BASE;
   const num = cf ? String(cf).replace(/\D/g, '') : '';
-  const meta = { v: 1, hoje, geradoEm: agoraD().toISOString(), total: 0, abertos: 0, vencidos: 0, truncado: { itens: false, comentarios: false }, flag: { campo: !!cf }, orfasLabel: 0, idx: 0 };
+  const meta = { v: 1, hoje, geradoEm: agoraD().toISOString(), total: 0, abertos: 0, vencidos: 0, truncado: { itens: false, comentarios: false }, flag: { campo: !!cf }, orfasLabel: 0, idx: 0, formato: 2, concluidos: 0, ilegiveis: 0 };
   let issues = []; let cortou = false;
   if (resolvidos) {
     const r = await jiraSearchAll({ jql: `labels = "${BQ_LABEL_HIST}" AND updated >= -30d ORDER BY updated DESC`, fields: campos, pageSize: 60, maxPages: 1 });
     issues = r.issues; cortou = r.truncado;
   } else {
-    const jql = (comFlag) => `(labels = "${BQ_LABEL_ABERTO}"${comFlag ? ` OR cf[${num}] is not EMPTY` : ''}) AND statusCategory != Done ORDER BY updated DESC`;
+    // a etiqueta do Hub vale em qualquer status (ticket concluído com bloqueio aberto NÃO some — #244); o flag sozinho só em ticket aberto
+    const jql = (comFlag) => `(labels = "${BQ_LABEL_ABERTO}"${comFlag ? ` OR (cf[${num}] is not EMPTY AND statusCategory != Done)` : ''}) ORDER BY updated DESC`;
     let r;
     try { r = await jiraSearchAll({ jql: jql(!!cf), fields: campos, pageSize: 100, maxPages: 2 }); }
     catch (e) {
@@ -530,6 +552,7 @@ export async function bqLista({ resolvidos = false } = {}) {
   meta.truncado.itens = cortou;
   // Índice de reserva: tickets cuja label não pôde ser gravada
   const tem = new Set(issues.map((i) => i.key));
+  const doIdx = new Set();   // tickets que só entraram pelo índice de reserva (sem etiqueta na busca)
   if (!resolvidos) {
     const idx = await bqIdxLe();
     const faltam = Object.keys(idx).filter((k) => !tem.has(k)).slice(0, 30);
@@ -542,8 +565,8 @@ export async function bqLista({ resolvidos = false } = {}) {
           if (r.status === 404) { sai.push(k); return; }
           if (!r.ok) return;
           const it = await r.json();
-          if (((it.fields || {}).status || {}).statusCategory && it.fields.status.statusCategory.key === 'done') return;
-          issues.push(it);
+          issues.push(it); doIdx.add(it.key);   // concluído também entra (#244): o índice de reserva guarda ticket cuja etiqueta não pôde ser gravada
+
         } catch (e) { /* o índice é reserva: falha não derruba a lista */ }
       }));
     }
@@ -566,9 +589,9 @@ export async function bqLista({ resolvidos = false } = {}) {
         return;
       }
       if (abertos.length) itens.push({ ...bqItem(it, est, cf), ...(erroComent ? { erroComent: true } : {}) });
-      else if (erroComent) itens.push({ ...bqItem(it, est, cf), erroComent: true });
-      else if (flag) itens.push(bqItem(it, { bloqueios: [], orfaos: est.orfaos }, cf, { semRegistro: true }));
-      else meta.orfasLabel += 1;
+      else if (erroComent) itens.push({ ...bqItem(it, est, cf, { ilegivel: 'erro' }), erroComent: true });
+      else if (flag) itens.push(bqItem(it, { bloqueios: [], orfaos: est.orfaos }, cf, { semRegistro: true, ...(labelDe(it) || doIdx.has(it.key) ? { ilegivel: 'sem-evento' } : {}) }));
+      else { meta.orfasLabel += 1; itens.push(bqItem(it, { bloqueios: [], orfaos: est.orfaos }, cf, { ilegivel: 'sem-evento' })); }
     }));
   }
   itens.sort((a, b) => {
@@ -577,7 +600,11 @@ export async function bqLista({ resolvidos = false } = {}) {
     return ba ? -1 : (bb ? 1 : String(a.k).localeCompare(String(b.k)));
   });
   meta.total = itens.length;
-  itens.forEach((it) => { bqAbertos(it.bloqueios).forEach((b) => { meta.abertos += 1; if (bqVencido(b, hoje)) meta.vencidos += 1; }); });
+  itens.forEach((it) => {
+    if (it.ilegivel) meta.ilegiveis += 1;
+    if (it.concluido && bqAbertos(it.bloqueios).length) meta.concluidos += 1;
+    bqAbertos(it.bloqueios).forEach((b) => { meta.abertos += 1; if (bqVencido(b, hoje)) meta.vencidos += 1; });
+  });
   return { itens, meta };
 }
 
@@ -638,7 +665,8 @@ const mesmoQuem = (a, b) => {
 /** Escreve UM evento de bloqueio no ticket com o token da pessoa (headers) e reconcilia label + flag + avisos. → { ok, http?, … } */
 export async function bqEscreve({ issue, acao, dados, headers, base, ehInterno, painel }) {
   const hoje = bqHoje();
-  const v = bqValida(acao, dados, hoje);
+  const conferir = acao === 'conferir';   // 🔄 relê com o acesso da PESSOA e reconcilia etiqueta/flag; não comenta, não avisa (lista v2, #244)
+  const v = conferir ? { dados: { id: '' } } : bqValida(acao, dados, hoje);
   if (v.erro) return { ok: false, http: 400, erro: v.erro };
   const d = v.dados;
   if (!RE_ISSUE.test(String(issue || ''))) return { ok: false, http: 400, erro: 'Ticket inválido.' };
@@ -671,7 +699,8 @@ export async function bqEscreve({ issue, acao, dados, headers, base, ehInterno, 
   const atual = est.bloqueios.find((b) => b.id === d.id) || null;
   const confl = (erro) => ({ ok: false, conflito: true, erro, estado: bqItem(it, est, cf), item: bqItem(it, est, cf) });
   let ja = false;
-  if (acao === 'abrir') ja = !!atual;
+  if (conferir) ja = true;
+  else if (acao === 'abrir') ja = !!atual;
   else if (acao === 'atualizar' || acao === 'resolver') {
     if (!atual) return confl('Bloqueio não encontrado neste ticket.');
     if (atual.st !== 'aberto') return confl(`Este bloqueio já foi resolvido por ${atual.resolvidoPor || 'alguém'} em ${ddmm(atual.resolvidoDia) || '—'}.`);
@@ -719,9 +748,13 @@ export async function bqEscreve({ issue, acao, dados, headers, base, ehInterno, 
   const des = bqDesejado(estNovo);
   // histórico truncado (> BQ_MAX_COMENT): pode haver bloqueio aberto que não foi lido — nunca tira a label nem o impedimento
   if (rc.x.truncado) { if (labels.includes(BQ_LABEL_ABERTO)) des.labelAberto = true; if (flagAtual) des.flag = true; }
+  // conferir sem NENHUM evento legível: nem com o acesso da pessoa dá para saber (nota interna fora do alcance, comentário apagado) — não tira nada
+  const semEvento = conferir && !est.bloqueios.length;
+  let noIdx = false;
+  if (semEvento) { des.labelAberto = labels.includes(BQ_LABEL_ABERTO); des.flag = flagAtual; noIdx = await bqNoIdx(issue); }
   const passos = { comentario: passoComent, label: { ok: true }, flag: { ok: true } };
   const ops = [];
-  if (!labels.includes(BQ_LABEL_HIST)) ops.push({ add: BQ_LABEL_HIST });
+  if (!labels.includes(BQ_LABEL_HIST) && !(conferir && !est.bloqueios.length)) ops.push({ add: BQ_LABEL_HIST });
   if (des.labelAberto && !labels.includes(BQ_LABEL_ABERTO)) ops.push({ add: BQ_LABEL_ABERTO });
   if (!des.labelAberto && labels.includes(BQ_LABEL_ABERTO)) ops.push({ remove: BQ_LABEL_ABERTO });
   let labelOk = true; let labelFinal = labels.includes(BQ_LABEL_ABERTO);
@@ -732,8 +765,8 @@ export async function bqEscreve({ issue, acao, dados, headers, base, ehInterno, 
       else { labelOk = false; const t = await r.text().catch(() => ''); passos.label = { ok: false, erro: `Jira ${r.status}: ${t.slice(0, 160)}` }; }
     } catch (e) { labelOk = false; passos.label = { ok: false, erro: String(e && e.message ? e.message : e).slice(0, 160) }; }
   } else labelFinal = des.labelAberto ? labels.includes(BQ_LABEL_ABERTO) : false;
-  if (labelOk || !des.labelAberto) await bqIdxMuda({ remove: [issue] });
-  else await bqIdxMuda({ add: [issue] });
+  // conferir sem evento legível NÃO mexe no índice de reserva: o ticket que só está lá não pode sumir da lista por uma leitura que não leu nada
+  if (!semEvento) { if (labelOk || !des.labelAberto) await bqIdxMuda({ remove: [issue] }); else await bqIdxMuda({ add: [issue] }); }
   let flagFinal = flagAtual;
   if (!cf) passos.flag = { ok: false, motivo: 'sem-campo' };
   else if (flagAtual !== des.flag) {
@@ -764,8 +797,11 @@ export async function bqEscreve({ issue, acao, dados, headers, base, ehInterno, 
       if (r && r.esgotou) passos.aviso = { teams: 0, push: 0, tempoEsgotado: true }; else passos.aviso = { teams: r.teams, push: r.push };
     } catch (e) { passos.aviso = { teams: 0, push: 0, erro: true }; } finally { clearTimeout(timer); }
   }
-  const item = bqItem(it, estNovo, cf, { flag: flagFinal, label: labelFinal });
-  return { ok: true, issue, id: d.id, acao, interno, ...(ja ? { ja: true } : {}), passos, item };
+  const concluido = ((f.status && f.status.statusCategory && f.status.statusCategory.key) || '') === 'done';
+  const semLeitura = conferir && (labelFinal || (semEvento && noIdx)) && !bqAbertos(estNovo).length;   // etiqueta de pé e nada aberto legível: segue "ilegível" para a tela
+  const item = bqItem(it, estNovo, cf, { flag: flagFinal, label: labelFinal, ...(semLeitura ? { ilegivel: 'sem-evento', semRegistro: flagFinal } : {}) });
+  const limpou = conferir ? ((labels.includes(BQ_LABEL_ABERTO) && !labelFinal) || (flagAtual && !flagFinal)) : undefined;
+  return { ok: true, issue, ...(conferir ? {} : { id: d.id }), acao, interno, ...(ja && !conferir ? { ja: true } : {}), ...(conferir ? { limpou } : {}), concluido, passos, item };
 }
 
 // ===========================================================================

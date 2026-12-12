@@ -14,6 +14,8 @@
 //     + interno:true -> o mesmo tratamento (📋 status report em projeto AMS, 2026-11-05)
 //   { bloqueio:{acao:'abrir'|'atualizar'|'resolver'|'reabrir', id, nivel, quem, prazo, texto, interno}, issue, email, token } -> 🚧 escreve UM evento de
 //     bloqueio (comentário marcado + label + flag + avisos); o formato e as regras moram em api/_lib/bloqueios.js
+//     + {bloqueio:{acao:'conferir'}, issue, email, token} -> 🔄 relê o ticket com o acesso DA PESSOA e reconcilia etiqueta/flag (sem comentar nem avisar);
+//       devolve { ok, acao:'conferir', limpou, concluido, item } (toda escrita de bloqueio devolve também `concluido`: o ticket está concluído)
 //   { atribuir:true, issue, accountId, email, token } -> transfere o responsável (accountId vazio/null = sem responsável)
 //   { excluir:true, issue, email, token }             -> EXCLUI o ticket (irreversível; permissão "Excluir itens")
 import { jiraBase, cacheClear, cacheGet, cacheSetTTL, json } from './_lib/util.js';

@@ -34,6 +34,7 @@ function idMudou(ant, nova){
 function idTrocou(ant, nova){   // só em evento (o 31b carrega depois): guard typeof
   if(!idMudou(ant, nova)) return;
   apagaCopiaOffline();
+  try{ if(typeof hjZera==='function'&&(!nova||String(ant.email||'').trim().toLowerCase()!==String(nova.email||'').trim().toLowerCase())) hjZera(); }catch(e){}   // 📆 Hoje: sair/outra pessoa zera o dia em memória (só trocar o token da mesma pessoa não perde a edição pendente)
   try{ if(typeof inboxZeraPd==='function') inboxZeraPd(); }catch(e){}   // 📋 decisões do plano e "vistos" são da pessoa anterior
   try{ if(typeof ajdZeraCache==='function'){ ajdZeraCache(); if(typeof ajdRender==='function') ajdRender(); } }catch(e){}   // ❓ a documentação em memória é da identidade anterior
   const mesmaPessoa=!!nova&&String(ant.email||'').trim().toLowerCase()===String(nova.email||'').trim().toLowerCase();   // só trocou o token: o push segue
