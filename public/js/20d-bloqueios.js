@@ -12,7 +12,7 @@
 // bqFichaHTML · abreBloqueio · bqAbre · bqAoFecharModal · renderBloqueios (vista `bloqueios`, aba do grupo 📥 Inbox).
 estado.bq=estado.bq||{ dados:null, em:0, carregando:false, erro:'', erroEm:0, sujo:false, sujoK:{}, escopo:'meus',
   fil:{ papel:'', proj:'', nivel:'', venc:false, q:'' }, resolv:null, resolvCarregando:false, resolvAberto:false,
-  hist:{}, exp:{}, foco:'', ficha:{}, fichaItem:{} };
+  hist:{}, exp:{}, foco:'', ficha:{}, fichaItem:{}, conf:{} };
 const BQ_TTL_MS=3*60*1000;          // a mesma régua do cache do servidor
 const BQ_ERRO_MS=60*1000;           // leitura que falhou não é repetida por 1 min (sem laço)
 const BQ_VISTAS_SELO=['bloqueios','apontar','gestao','statusrep','gp','acoes','inbox'];
@@ -41,6 +41,11 @@ const bqHoje=()=>{ const m=estado.bq.dados&&estado.bq.dados.meta; return (m&&m.h
 const bqNome=(p)=>String((p&&p.nome)||nomePessoaDe(p&&p.a)||'');
 const bqEu=()=>{ const id=idApontar(); return id&&id.accountId?String(id.accountId):''; };
 const bqAbertosDe=(it)=>((it&&it.bloqueios)||[]).filter(b=>b&&b.st==='aberto');
+const BQ_DICA_CONCL='O ticket está concluído, mas o bloqueio segue aberto — desbloqueie ou reabra o ticket';
+const bqConclSeloHTML=()=>`<span class="bq-concl" data-tip="${escA(BQ_DICA_CONCL)}">✔ ticket concluído</span>`;
+const bqIlegMotivo=(it)=>it&&it.ilegivel==='erro'
+  ?'Não consegui ler os comentários deste ticket agora — o bloqueio pode existir. Tente o 🔄 ou abra o ticket no Jira.'
+  :'O ticket tem a etiqueta bloqueio-aberto, mas não achei nenhum registro de bloqueio nos comentários que o painel consegue ler (pode ser uma nota interna ou um comentário apagado).';
 const bqVenc=(b,hoje)=>!!(b&&b.st==='aberto'&&b.prazo&&b.prazo<hoje);
 function bqCmp(a,b,hoje){   // a mesma régua do servidor (bqOrdem): nível › vencido › prazo › mais antigo
   const na=(BQ_NIV[a.nivel]||BQ_NIV.imp).ord, nb=(BQ_NIV[b.nivel]||BQ_NIV.imp).ord; if(na!==nb) return na-nb;
@@ -51,7 +56,7 @@ function bqCmp(a,b,hoje){   // a mesma régua do servidor (bqOrdem): nível › 
 function bqReindexa(){ _bqIdx={}; const d=estado.bq.dados; ((d&&d.itens)||[]).forEach(it=>{ if(it&&it.k) _bqIdx[it.k]=it; }); }
 const bqItem=(k)=>_bqIdx[String(k||'').toUpperCase()]||null;
 function bqAssinatura(j){
-  try{ return JSON.stringify([ (j.itens||[]).map(i=>[i.k,i.flag,i.label,i.semRegistro?1:0,(i.bloqueios||[]).map(b=>[b.id,b.st,b.nivel,b.prazo,b.atualizadoEm,(b.quem&&(b.quem.nome||(b.quem.pessoas||[]).map(p=>p.a).join(',')))||''])]), j.meta&&j.meta.flag, j.meta&&j.meta.idx, j.meta&&j.meta.orfasLabel, j.meta&&j.meta.truncado ]); }
+  try{ return JSON.stringify([ (j.itens||[]).map(i=>[i.k,i.flag,i.label,i.semRegistro?1:0,i.concluido?1:0,i.ilegivel||'',(i.bloqueios||[]).map(b=>[b.id,b.st,b.nivel,b.prazo,b.atualizadoEm,(b.quem&&(b.quem.nome||(b.quem.pessoas||[]).map(p=>p.a).join(',')))||''])]), j.meta&&j.meta.flag, j.meta&&j.meta.idx, j.meta&&j.meta.orfasLabel, j.meta&&j.meta.truncado ]); }
   catch(e){ return String(Math.random()); }
 }
 
@@ -111,7 +116,7 @@ function bqPior(abertos){ return abertos.slice().sort((a,b)=>(BQ_NIV[a.nivel]||B
 function bqSeloHTML(k){
   bqGarante(); const ab=bqDe(k); if(!ab.length) return '';
   const hoje=bqHoje(); const pior=bqPior(ab); const venc=ab.some(b=>bqVenc(b,hoje));
-  const tip=`${ab.length} bloqueio(s) aberto(s): ${ab.map(b=>`${(BQ_NIV[b.nivel]||{}).ic||''} ${(BQ_NIV[b.nivel]||{}).rot||''}${b.prazo?` até ${bqDm(b.prazo)}`:''}`).join(' · ')}${venc?' — com prazo vencido':''} — clique para ver`;
+  const tip=`${ab.length} bloqueio(s) aberto(s): ${ab.map(b=>`${(BQ_NIV[b.nivel]||{}).ic||''} ${(BQ_NIV[b.nivel]||{}).rot||''}${b.prazo?` até ${bqDm(b.prazo)}`:''}`).join(' · ')}${venc?' — com prazo vencido':''}${(bqItem(k)||{}).concluido?' — ticket concluído':''} — clique para ver`;
   return `<button type="button" class="bq-selo bq-${escA(pior.nivel)}" data-bq-ver="${escA(k)}" title="${escA(tip)}" aria-label="${escA(tip)}">⛔ ${ab.length}${venc?' ⏰':''}</button>`;
 }
 function bqBotaoHTML(k, cls, rot){
@@ -149,7 +154,7 @@ function bqInboxHTML(){
   const mim=bqParaMim().sort(cmp); const ven=bqVencidosGerente().sort(cmp);
   const cab=(x)=>`<span class="badge bq-nv-b bq-${escA(x.b.nivel)}">${esc((BQ_NIV[x.b.nivel]||{}).ic||'')} ${esc((BQ_NIV[x.b.nivel]||{}).rot||'')}</span>
     <a href="${jiraBase()}/browse/${encodeURIComponent(x.k)}" target="_blank" rel="noopener"><strong>${esc(x.k)}</strong></a> <span class="bq-res">${esc(x.it.resumo||'')}</span>
-    ${bqPrazoBadge(x.b,hoje)}`;
+    ${bqPrazoBadge(x.b,hoje)}${x.it.concluido?bqConclSeloHTML():''}`;
   let h='';
   if(mim.length) h+=`<div class="card full bq-inbox">
     <h2>⛔ Bloqueios que dependem de você <span>${mim.length} — destrave, responda ou dê ciência; o ticket do Jira guarda tudo</span></h2>
@@ -202,12 +207,20 @@ function bqFichaItemHTML(k,b,hoje){
     <div class="bq-acoes">${acoes}</div>
     <details class="bq-hist-d"><summary>🕓 Linha do tempo (${(b.hist||[]).length})</summary>${bqHistHTML(b)}</details></div>`;
 }
+function bqIlegBlocoHTML(k,motivo){   // 🏷 linha "não consegui ler" + 🔄 (ficha e lista usam o mesmo contrato: [data-bq-conferir])
+  return `<div class="bq-ileg-b" id="bq-ileg-${escA(k)}"><div class="muted small">${esc(motivo)}</div>
+    <div class="bq-acoes"><button type="button" class="btn primario" data-bq-conferir="${escA(k)}" data-tip="Lê o ticket de novo com o SEU acesso do Jira e corrige a etiqueta e o sinalizador">🔄 Conferir com o meu acesso</button></div></div>`;
+}
 function bqFichaHTML(d){
-  const l=Array.isArray(d&&d.bloqueios)?d.bloqueios:[]; if(!l.length||!d||!d.k) return '';
-  const s=estado.bq; s.fichaItem[d.k]={ k:d.k, resumo:d.resumo||'', p:d.p||'', pNome:d.pNome||'', status:d.status||'', resp:d.resp||'' };
+  if(!d||!d.k) return '';
+  const l=Array.isArray(d.bloqueios)?d.bloqueios:[];
+  const etiq=(d.labels||[]).includes('bloqueio-aberto'); const ab=l.filter(b=>b.st==='aberto').length;
+  if(!l.length&&!etiq) return '';
+  const s=estado.bq; s.fichaItem[d.k]={ k:d.k, resumo:d.resumo||'', p:d.p||'', pNome:d.pNome||'', status:d.status||'', resp:d.resp||'', statCat:d.statCat||'' };
   l.forEach(b=>{ s.ficha[`${d.k}#${b.id}`]=b; });
-  const hoje=hojeSP(); const ab=l.filter(b=>b.st==='aberto').length;
-  return `<details class="bq-ficha" open><summary>🚧 Bloqueios (${ab} aberto${ab===1?'':'s'} · ${l.length} no total)</summary>${l.map(b=>bqFichaItemHTML(d.k,b,hoje)).join('')}</details>`;
+  const hoje=hojeSP(); const concl=d.statCat==='done'&&ab>0;
+  const ileg=(etiq&&!ab)?`<div class="bq-ficha-ileg">🏷 <b>Bloqueio registrado que não consegui ler</b>${bqIlegBlocoHTML(d.k,d.bloqErro?bqIlegMotivo({ ilegivel:'erro' }):bqIlegMotivo({ ilegivel:'sem-evento' }))}</div>`:'';
+  return `<details class="bq-ficha" open><summary>🚧 Bloqueios (${ab} aberto${ab===1?'':'s'} · ${l.length} no total)${concl?` ${bqConclSeloHTML()}`:''}</summary>${ileg}${l.map(b=>bqFichaItemHTML(d.k,b,hoje)).join('')}</details>`;
 }
 
 // ---------------------------------------------------------------- vista 🚧
@@ -219,7 +232,7 @@ function bqBase(){   // linhas {it,b|null} dentro do escopo (+ projeto + busca) 
   (d.itens||[]).forEach(it=>{
     if(s.fil.proj&&it.p!==s.fil.proj) return;
     const abertos=bqAbertosDe(it);
-    const rows=abertos.length?abertos.map(b=>({ it, b })):(it.semRegistro?[{ it, b:null }]:[]);
+    const rows=abertos.length?abertos.map(b=>({ it, b })):(it.ilegivel?[{ it, b:null, ileg:true }]:(it.semRegistro?[{ it, b:null }]:[]));
     rows.forEach(r=>{
       if(ef==='meus'){
         const souQuem=r.b&&r.b.quem&&r.b.quem.tipo==='time'&&(r.b.quem.pessoas||[]).some(p=>p.a===a);
@@ -237,6 +250,7 @@ function bqBase(){   // linhas {it,b|null} dentro do escopo (+ projeto + busca) 
 function bqFiltra(rows){
   const f=estado.bq.fil; const a=bqEu(); const hoje=bqHoje();
   return rows.filter(r=>{
+    if(r.ileg&&(f.nivel||f.venc||f.papel)) return false;   // sem nível, prazo nem papel conhecidos: só aparece sem esses filtros
     if(f.nivel&&!(r.b&&r.b.nivel===f.nivel)) return false;
     if(f.venc&&!(r.b&&bqVenc(r.b,hoje))) return false;
     if(f.papel==='destravar') return !!(r.b&&r.b.quem&&r.b.quem.tipo==='time'&&(r.b.quem.pessoas||[]).some(p=>p.a===a));
@@ -260,6 +274,11 @@ function bqKpisHTML(rows){
 }
 function bqCardHTML(r,hoje){
   const it=r.it; const b=r.b; const link=`${jiraBase()}/browse/${encodeURIComponent(it.k)}`;
+  if(r.ileg) return `<div class="bq-item bq-ileg bq-row-ileg" data-bq-item="${escA(it.k)}#">
+    <div class="bq-l1"><a class="k" href="${link}" target="_blank" rel="noopener">${esc(it.k)} ↗</a> <span class="bq-res">${esc(it.resumo||'')}</span>${it.concluido?bqConclSeloHTML():''}</div>
+    <div class="bq-l2"><b>🏷 Bloqueio registrado que não consegui ler</b><span class="muted small">${it.resp?`responsável: ${esc(it.resp)}`:''}${it.status?` · ${esc(it.status)}`:''}</span></div>
+    ${bqIlegBlocoHTML(it.k,bqIlegMotivo(it))}
+    <div class="bq-acoes"><a class="btn" href="${link}" target="_blank" rel="noopener" data-tip="Abre o ticket no Jira para ler o bloqueio">↗ Abrir no Jira</a>${bqBotaoHTML(it.k,'btn','⛔ Registrar bloqueio')}<button class="btn" data-gx-det="${escA(it.k)}" title="Ficha completa do ticket">🔍</button></div></div>`;
   if(!b) return `<div class="bq-item bq-sem" data-bq-item="${escA(it.k)}#">
     <div class="bq-l1"><a class="k" href="${link}" target="_blank" rel="noopener">${esc(it.k)} ↗</a> <span class="bq-res">${esc(it.resumo||'')}</span></div>
     <div class="bq-l2 muted small">🚩 Sinalizado no Jira como impedimento, sem bloqueio registrado${it.resp?` · responsável: ${esc(it.resp)}`:''}${it.status?` · ${esc(it.status)}`:''}</div>
@@ -269,7 +288,8 @@ function bqCardHTML(r,hoje){
   const idade=b.abertoDia?Math.max(0,bqDif(b.abertoDia,hoje)):0;
   const A=(modo,rot,cls,pre)=>`<button type="button" class="btn ${cls||''}" data-bq-abre="${escA(it.k)}" data-bq-id="${escA(b.id)}" data-bq-modo="${modo}"${pre?` data-bq-pre="${escA(pre)}"`:''}>${rot}</button>`;
   return `<div class="bq-item bq-${escA(b.nivel)}" data-bq-item="${escA(key)}">
-    <div class="bq-l1"><a class="k" href="${link}" target="_blank" rel="noopener">${esc(it.k)} ↗</a> <span class="bq-res">${esc(it.resumo||'')}</span> ${bqPrazoBadge(b,hoje)}</div>
+    <div class="bq-l1"><a class="k" href="${link}" target="_blank" rel="noopener">${esc(it.k)} ↗</a> <span class="bq-res">${esc(it.resumo||'')}</span> ${bqPrazoBadge(b,hoje)}${it.concluido?bqConclSeloHTML():''}</div>
+    ${it.concluido?`<div class="bq-concl-dica small">✔ O ticket está concluído, mas o bloqueio segue aberto — desbloqueie ou reabra o ticket.</div>`:''}
     <div class="bq-l2"><span class="bq-quem"><b>${b.nivel==='cien'?'Para ciência de':'Quem destrava'}:</b> ${quem}</span>
       <span class="muted small">aberto há ${idade} dia${idade===1?'':'s'} por ${esc(b.abertoPor||'—')}${it.resp?` · responsável: ${esc(it.resp)}`:''}${it.status?` · ${esc(it.status)}`:''}${b.interno?' · 🔒 interno':''}${b.reaberturas?` · reaberto ${b.reaberturas}×`:''}</span></div>
     ${b.texto?`<div class="bq-texto${s.exp[key]?' aberto':''}" data-bq-exp="${escA(key)}" title="Clique para ${s.exp[key]?'recolher':'ler tudo'}">${esc(b.texto)}</div>`:''}
@@ -289,7 +309,9 @@ function bqListaHTML(rows){
     const l=fil.filter(r=>r.b&&r.b.nivel===nv).sort((x,y)=>bqCmp(x.b,y.b,hoje)); if(!l.length) return;
     h+=`<section class="bq-bloco"><h3>${t} <span class="bq-n">${l.length}</span> <span class="muted small">${sub}</span></h3>${l.map(r=>bqCardHTML(r,hoje)).join('')}</section>`;
   });
-  const sem=fil.filter(r=>!r.b);
+  const ile=fil.filter(r=>r.ileg);
+  if(ile.length) h+=`<section class="bq-bloco" data-bq-sec="ileg"><h3>🏷 Bloqueio registrado que não consegui ler <span class="bq-n">${ile.length}</span> <span class="muted small">o ticket tem a etiqueta, mas o painel não leu o registro — confira com o seu acesso</span></h3>${ile.map(r=>bqCardHTML(r,hoje)).join('')}</section>`;
+  const sem=fil.filter(r=>!r.b&&!r.ileg);
   if(sem.length) h+=`<section class="bq-bloco"><h3>🚩 Sinalizados no Jira sem bloqueio registrado <span class="bq-n">${sem.length}</span> <span class="muted small">alguém marcou o impedimento direto no Jira</span></h3>${sem.map(r=>bqCardHTML(r,hoje)).join('')}</section>`;
   return h;
 }
@@ -337,10 +359,13 @@ function renderBloqueios(){
     cont.replaceChildren(el(`<div>${cab}${corpo}</div>`)); return;
   }
   const m=d.meta||{};
+  const nConcl=(d.itens||[]).filter(i=>i.concluido&&bqAbertosDe(i).length).length; const nIleg=(d.itens||[]).filter(i=>i.ilegivel&&!bqAbertosDe(i).length).length;
   const avisos=[
     m.flag&&m.flag.campo===false?'🚩 O campo <b>Flagged</b> não foi achado no Jira — os bloqueios funcionam, mas não aparecem sinalizados nos quadros.':'',
     m.flag&&m.flag.erro?'🚩 A busca pelo flag falhou — a lista usa só a etiqueta <b>bloqueio-aberto</b>.':'',
     m.idx>0?`🏷 ${m.idx} ticket(s) sem a etiqueta — peça ao admin do Jira para pôr <i>Labels</i> na tela do projeto (eles entram pela lista de reserva do painel).`:'',
+    nConcl?`<span data-bq-aviso="concl">✔ ${nConcl} bloqueio${nConcl===1?'':'s'} em ticket concluído — desbloqueie ou reabra o ticket.</span>`:'',
+    nIleg?`<span data-bq-aviso="ileg">🏷 ${nIleg} registro${nIleg===1?'':'s'} de bloqueio que não consegui ler — use o 🔄 Conferir com o meu acesso em cada um.</span>`:'',
     m.truncado&&m.truncado.itens?'⚠ Lista cortada no teto de tickets — pode haver bloqueios a mais.':'',
     m.truncado&&m.truncado.comentarios?'⚠ Não consegui ler os comentários de alguns tickets — a lista pode estar incompleta.':'',
     s.erro?`⚠ A última leitura falhou (${esc(s.erro)}) — mostrando o que já estava carregado.`:'' ].filter(Boolean);
@@ -411,6 +436,16 @@ function bqPintaCab(){
   const it=S.info||bqInfoDe(S.k);
   c.innerHTML=`<b>${esc(S.k)}</b> — ${esc(it.resumo||'…')}<div class="muted small">${esc([it.status,it.resp?`responsável: ${it.resp}`:''].filter(Boolean).join(' · '))}</div>`;
 }
+function bqConclDe(S){   // ticket sabido concluído (lista, ficha ou leitura do `?detalhe=`); null = não sei
+  const it=bqItem(S.k); if(it&&it.concluido) return true;
+  const fi=estado.bq.fichaItem[S.k]; const inf=S.info||bqInfoDe(S.k)||{};
+  return !!((fi&&fi.statCat==='done')||inf.statCat==='done'||inf.concluido);
+}
+function bqPintaConcl(){
+  const S=_bq; const w=document.getElementById('bq-aviso-concl-w'); if(!S||!w) return;
+  const quer=(S.modo==='abrir'||S.modo==='reabrir')&&bqConclDe(S);
+  w.innerHTML=quer?'<div class="aviso bq-aviso-concl" id="bq-aviso-concl">✔ <b>Este ticket está concluído.</b> O bloqueio será registrado mesmo assim e vai aparecer na lista com o selo <i>ticket concluído</i> — se o trabalho voltou, considere reabrir o ticket antes.</div>':'';
+}
 function bqPintaInterno(){
   const S=_bq; const w=document.getElementById('bq-int-w'); if(!S||!w) return;
   const ams=bqEhAms(S); const marcado=(document.getElementById('bq-interno')||{}).checked;
@@ -451,6 +486,7 @@ function bqModalHTML(S){
     <div class="campo"><label for="bq-texto">${esc(rotTexto)} <span class="muted small" id="bq-cont"></span></label><textarea id="bq-texto" class="alx-coment" rows="5" maxlength="1500">${esc(S.texto)}</textarea></div>
     <div id="bq-int-w"></div>
     <div class="campo"><label>Prévia — como vai aparecer no ticket do Jira</label><pre class="bq-previa" id="bq-previa"></pre></div>
+    <div id="bq-aviso-concl-w"></div>
     <div class="alx-fb" id="bq-fb" hidden></div>
     <div class="alx-modal-acoes"><button class="btn primario" id="bq-confirma">${esc(M.bt)}</button><button class="btn" id="gx-fechar">Cancelar</button></div>`;
 }
@@ -477,10 +513,10 @@ function bqAbre(k, o){
   S.pessoasInfo=bqPessoasDo(k.split('-')[0]);
   _bq=S;
   abreModal(bqModalHTML(S));
-  bqPintaCab(); bqPintaQuem(); bqPintaInterno(); bqPintaPrevia(); bqContaTexto();
+  bqPintaCab(); bqPintaQuem(); bqPintaInterno(); bqPintaConcl(); bqPintaPrevia(); bqContaTexto();
   const foco=document.getElementById(modo==='abrir'?null:'bq-texto')||document.querySelector('#modal-body input[name="bq-nivel"]'); if(foco) foco.focus();
   // dados que chegam depois (resumo/categoria/pessoas) só atualizam pedaços — nunca o modal inteiro
-  if(!it&&!S.info){ fetch(`/api/vencimentos?detalhe=${encodeURIComponent(k)}`).then(r=>r.json()).then(j=>{ if(_bq!==S||!j||j.erro) return; S.info=j; estado.bq.fichaItem[k]={ k, resumo:j.resumo||'', p:j.p||'', pNome:j.pNome||'', status:j.status||'', resp:j.resp||'' }; bqPintaCab(); bqPintaInterno(); }).catch(()=>{}); }
+  if(!it&&!S.info){ fetch(`/api/vencimentos?detalhe=${encodeURIComponent(k)}`).then(r=>r.json()).then(j=>{ if(_bq!==S||!j||j.erro) return; S.info=j; estado.bq.fichaItem[k]={ k, resumo:j.resumo||'', p:j.p||'', pNome:j.pNome||'', status:j.status||'', resp:j.resp||'', statCat:j.statCat||'' }; bqPintaCab(); bqPintaInterno(); bqPintaConcl(); }).catch(()=>{}); }
   if(typeof garanteProjetos==='function'&&bqEhAms(S)===null) garanteProjetos().then(()=>{ if(_bq===S) bqPintaInterno(); }).catch(()=>{});
   if(!Object.keys(pessoasUnidas()).length&&typeof usuariosP==='function') usuariosP().then(j=>{ if(j&&j.pessoas&&!Object.keys(estado.usuarios||{}).length) estado.usuarios=j.pessoas; if(_bq===S){ S.pessoasInfo=bqPessoasDo(k.split('-')[0]); bqPintaQuem(); } }).catch(()=>{});
 }
@@ -516,14 +552,15 @@ function bqAplicaItem(k,item){
   const s=estado.bq; if(!s.dados||!item) return;
   const abertos=bqAbertosDe(item); const i=s.dados.itens.findIndex(x=>x.k===k);
   if(!abertos.length&&item.flag) item=Object.assign({},item,{ semRegistro:true });
-  if(!abertos.length&&!item.semRegistro){ if(i>=0) s.dados.itens.splice(i,1); }
+  if(!abertos.length&&!item.semRegistro&&!item.ilegivel){ if(i>=0) s.dados.itens.splice(i,1); }
   else if(i>=0) s.dados.itens[i]=item; else s.dados.itens.unshift(item);
-  const m=s.dados.meta; if(m){ m.abertos=0; m.vencidos=0; const hoje=m.hoje||hojeSP(); s.dados.itens.forEach(x=>bqAbertosDe(x).forEach(b=>{ m.abertos++; if(bqVenc(b,hoje)) m.vencidos++; })); m.total=s.dados.itens.length; }
+  const m=s.dados.meta; if(m){ m.abertos=0; m.vencidos=0; m.concluidos=s.dados.itens.filter(x=>x.concluido&&bqAbertosDe(x).length).length; m.ilegiveis=s.dados.itens.filter(x=>x.ilegivel&&!bqAbertosDe(x).length).length; const hoje=m.hoje||hojeSP(); s.dados.itens.forEach(x=>bqAbertosDe(x).forEach(b=>{ m.abertos++; if(bqVenc(b,hoje)) m.vencidos++; })); m.total=s.dados.itens.length; }
   bqReindexa();
 }
 function bqToastTexto(acao,k,j){
   const base={ abrir:`Bloqueio registrado em ${k}.`, atualizar:`Bloqueio atualizado em ${k}.`, resolver:`Bloqueio de ${k} resolvido.`, reabrir:`Bloqueio reaberto em ${k}.` }[acao]||'Feito.';
   if(j.ja) return `Este bloqueio já estava registrado em ${k}.`;
+  if(j.concluido&&(acao==='abrir'||acao==='reabrir')) return `${base} O ticket está concluído: o bloqueio aparece na lista com o selo ✔ ticket concluído.`;
   const av=[]; const p=j.passos||{};
   if(p.label&&p.label.ok===false) av.push('a etiqueta não foi gravada (o painel guarda o ticket numa lista própria)');
   if(p.flag&&p.flag.ok===false&&p.flag.motivo!=='sem-campo') av.push('o Jira não deixou sinalizar o cartão neste projeto');
@@ -568,6 +605,41 @@ async function bqEnvia(){
   if(typeof renderAbas==='function'){ try{ renderAbas(); }catch(e){} }
 }
 
+// ---------------------------------------------------------------- 🔄 Conferir com o meu acesso (bloqueio que a conta de serviço não leu)
+function bqConferirFichaPinta(k,j){   // a ficha 🔍 aberta: troca o bloco "não consegui ler" pelo resultado, sem fechar nada
+  const mb=document.getElementById('modal-body'); const w=mb&&mb.querySelector(`[id="bq-ileg-${k}"]`); if(!w) return;
+  const hoje=hojeSP(); const it=j.item||{}; const ab=bqAbertosDe(it); const box=w.closest('.bq-ficha-ileg')||w;
+  ab.forEach(b=>{ estado.bq.ficha[`${k}#${b.id}`]=b; });
+  if(ab.length) box.outerHTML=ab.map(b=>bqFichaItemHTML(k,b,hoje)).join('');
+  else if(j.limpou) box.outerHTML=`<div class="bq-ficha-ileg muted small" data-bq-res="limpou">✔ Conferido: não há bloqueio aberto em ${esc(k)}. A etiqueta e o sinalizador antigos foram tirados.</div>`;
+  else box.outerHTML=`<div class="bq-ficha-ileg aviso" data-bq-res="ileg">Nem com o seu acesso consegui ler o bloqueio de ${esc(k)} — abra o ticket no Jira para conferir.</div>`;
+}
+async function bqConferir(k, btn){
+  k=String(k||'').toUpperCase().trim(); const s=estado.bq; if(!k||s.conf[k]) return;
+  const id=idApontar();
+  if(!id){ abreIdentidade('conferir um bloqueio no Jira',{ depois:()=>bqConferir(k,null) }); return; }
+  s.conf[k]=true;
+  const btns=[...document.querySelectorAll(`[data-bq-conferir]`)].filter(x=>String(x.getAttribute('data-bq-conferir')).toUpperCase()===k); if(btn&&!btns.includes(btn)) btns.push(btn);
+  btns.forEach(x=>ocupado(x,true));
+  let j;
+  try{
+    const r=await fetch('/api/transicao',{ method:'POST', headers:{ 'Content-Type':'application/json' }, body:JSON.stringify({ bloqueio:{ acao:'conferir' }, issue:k, email:id.email, token:id.token }) });
+    j=await r.json().catch(()=>({ ok:false, erro:`Resposta inválida do servidor (${r.status}).` }));
+  }catch(e){ j={ ok:false, erro:humanizaErro(e) }; }
+  delete s.conf[k];
+  if(!j||!j.ok){ toast(`Não consegui conferir ${k}: ${(j&&j.erro)||'erro ao ler o Jira'}.`,'warn'); document.querySelectorAll('[data-bq-conferir]').forEach(x=>{ if(String(x.getAttribute('data-bq-conferir')).toUpperCase()===k) ocupado(x,false); }); return; }
+  if(j.item) bqAplicaItem(k,j.item);
+  s.sujo=true; s.sujoK[k]=true; s.resolv=null;
+  const ab=bqAbertosDe(j.item||{}).length;
+  const t=ab?`Conferido: ${k} tem ${ab} bloqueio${ab===1?'':'s'} aberto${ab===1?'':'s'} — a lista foi corrigida.`
+    :(j.limpou?`Conferido: ${k} não tem bloqueio aberto — tirei a etiqueta e o sinalizador antigos.`
+    :`Nem com o seu acesso consegui ler o bloqueio de ${k} — abra o ticket no Jira para conferir.`);
+  toast(t,(ab||j.limpou)?'ok':'warn');
+  bqConferirFichaPinta(k,j);
+  if(estado.vista==='bloqueios') renderBloqueios(); else if(BQ_VISTAS_SELO.includes(estado.vista)){ try{ render(); }catch(e){} }
+  if(typeof renderAbas==='function'){ try{ renderAbas(); }catch(e){} }
+}
+
 // ---------------------------------------------------------------- listeners
 // 1) globais (o botão/selo vivem em outras telas e em modais)
 document.addEventListener('click',(e)=>{
@@ -578,6 +650,7 @@ document.addEventListener('click',(e)=>{
   const vr=t.closest('[data-bq-ver]');
   if(vr){ e.preventDefault(); if(!document.getElementById('modal').hidden) fechaModal(); bqVai('time',{ foco:vr.getAttribute('data-bq-ver') }); return; }
   const vt=t.closest('[data-bq-venc-todos]'); if(vt){ bqVai('time',{ venc:true }); return; }
+  const cf=t.closest('[data-bq-conferir]'); if(cf){ e.preventDefault(); if(!cf.disabled) bqConferir(cf.getAttribute('data-bq-conferir'),cf); return; }
 });
 // 2) a vista
 document.getElementById('conteudo').addEventListener('click',(e)=>{
