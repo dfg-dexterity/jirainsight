@@ -1607,7 +1607,49 @@ function rgTimes(){ try{ const t=JSON.parse(localStorage.getItem(RG_TIMES_KEY));
 function rgSalvaTimes(t){ try{ localStorage.setItem(RG_TIMES_KEY, JSON.stringify(t)); }catch(e){} }
 function rgSelecionados(){ return [...document.querySelectorAll('#rg-pessoas input[data-rg-p]:checked')].map(c=>c.getAttribute('data-rg-p')); }
 function rgAplicaSelecao(ids){ const set=new Set(ids||[]);
-  document.querySelectorAll('#rg-pessoas input[data-rg-p]').forEach(c=>{ c.checked=set.has(c.getAttribute('data-rg-p')); }); }
+  document.querySelectorAll('#rg-pessoas input[data-rg-p]').forEach(c=>{ c.checked=set.has(c.getAttribute('data-rg-p')); });
+  rgSincroniza(); }
+// 👥 Tempo de CADA pessoa (GitHub #267): ao lado de cada nome marcado há um campo `[data-rg-t]` que nasce com o "Tempo da reunião" e o
+// acompanha enquanto a pessoa não o editar (`data-rg-auto="1"`). Só o `rgSincroniza` acerta campos e resumo — todo caminho que marca,
+// desmarca ou troca o tempo da reunião chama por ele. O tempo NÃO é lembrado (times salvos e a última seleção guardam só as pessoas).
+function rgLinhaHTML(a,p,marcado,euAcc){
+  const nome=(p&&p.nome)||a;
+  return `<div class="rg-linha" data-rg-linha="${escA(a)}" data-rg-nome="${escA(nome)}"><label class="check"><input type="checkbox" data-rg-p="${escA(a)}" ${marcado?'checked':''}> ${esc(nome)}${a===euAcc?' <span class="muted small">(você)</span>':''}</label>`
+    +`<input type="text" class="rg-t" data-rg-t="${escA(a)}" data-rg-auto="1" autocomplete="off" maxlength="8" placeholder="—" aria-label="${escA('Tempo de '+nome)}" disabled></div>`;
+}
+function rgListaHTML(pessoas,marcar,euAcc){ return pessoas.map(([a,p])=>rgLinhaHTML(a,p,marcar.has(a),euAcc)).join(''); }
+function rgTempoReuniao(){ const i=document.getElementById('rg-tempo'); const s=i?parseTempo(i.value):null; return (s!=null&&s>=60&&s<=24*3600)?s:null; }
+function rgSincroniza(){
+  const ger=document.getElementById('rg-tempo'); const txtGeral=ger?String(ger.value||'').trim():''; const segG=rgTempoReuniao();
+  let n=0, soma=0, dif=0, ruim=0;
+  document.querySelectorAll('#rg-pessoas .rg-linha').forEach(l=>{
+    const cb=l.querySelector('input[data-rg-p]'), t=l.querySelector('input[data-rg-t]'); if(!cb||!t) return;
+    if(!cb.checked){ t.disabled=true; t.value=''; t.setAttribute('data-rg-auto','1'); t.classList.remove('err'); t.removeAttribute('aria-invalid'); return; }
+    t.disabled=false;
+    if(segG==null&&t.getAttribute('data-rg-auto')!=='0'){ n++; t.classList.remove('err'); t.removeAttribute('aria-invalid'); return; }   // sem tempo da reunião válido: o automático fica como estava e ninguém é acusado
+    if(t.getAttribute('data-rg-auto')!=='0') t.value=txtGeral;
+    const txt=String(t.value||'').trim(); const s=txt===''?segG:parseTempo(txt);
+    const bom=s!=null&&s>=60&&s<=24*3600;
+    t.classList.toggle('err',!bom); if(bom) t.removeAttribute('aria-invalid'); else t.setAttribute('aria-invalid','true');
+    n++; if(bom){ soma+=s; if(segG!=null&&s!==segG) dif++; } else ruim++;
+  });
+  const r=document.getElementById('rg-resumo');
+  if(r&&segG==null&&n) r.textContent='Informe o tempo da reunião.';
+  else if(r) r.textContent=n?`${n} pessoa${n>1?'s':''} · ${fmtH(soma)} no total${dif?` · ${dif} com tempo diferente da reunião`:''}${ruim?` · ⚠ ${ruim} com tempo inválido`:''}`:'Nenhuma pessoa marcada.';
+  const ig=document.getElementById('rg-igualar'); if(ig) ig.hidden=segG==null||!(dif||ruim);
+}
+// Tempo de cada pessoa marcada: campo vazio = o tempo da reunião; inválido (0, texto, > 24 h) devolve `erro` com o NOME e nada é enviado.
+function rgColetaTempos(){
+  const segG=rgTempoReuniao(); const itens=[]; let erro=null;
+  document.querySelectorAll('#rg-pessoas .rg-linha').forEach(l=>{
+    const cb=l.querySelector('input[data-rg-p]'), t=l.querySelector('input[data-rg-t]'); if(!cb||!cb.checked) return;
+    const a=cb.getAttribute('data-rg-p'); const nome=l.getAttribute('data-rg-nome')||a;
+    const txt=t?String(t.value||'').trim():''; const s=txt===''?segG:parseTempo(txt);
+    if(s==null||s<60||s>24*3600){ if(!erro) erro={a,nome}; return; }
+    itens.push({a,nome,seg:s});
+  });
+  return {itens,erro};
+}
 function rgRenderTimes(){
   const cont=document.getElementById('rg-times'); if(!cont) return;
   const times=rgTimes(); const nomes=Object.keys(times).sort((a,b)=>a.localeCompare(b,'pt'));
@@ -1629,9 +1671,7 @@ function abreReuniaoGrupo(preKey){
   const pessoas=Object.entries(estado.usuarios||{})
     .filter(([a,p])=>!RE_EXCLUIR.test(p.nome||''))
     .sort((x,y)=>(x[1].nome||'').localeCompare(y[1].nome||'','pt'));
-  const lista = pessoas.length
-    ? pessoas.map(([a,p])=>`<label class="check"><input type="checkbox" data-rg-p="${escA(a)}" ${marcar.has(a)?'checked':''}> ${esc(p.nome||a)}${a===id.accountId?' <span class="muted small">(você)</span>':''}</label>`).join('')
-    : '<span class="muted small">Carregando pessoas…</span>';
+  const lista = pessoas.length ? rgListaHTML(pessoas,marcar,id.accountId) : '<span class="muted small">Carregando pessoas…</span>';
   abreModal(`
     <h2>👥 Apontar reunião para várias pessoas</h2>
     <div class="muted small">Você aponta o seu na hora; os demais recebem um <strong>convite</strong> e confirmam com
@@ -1639,7 +1679,7 @@ function abreReuniaoGrupo(preKey){
     <div class="mt-form" style="margin-top:14px">
       <div class="campo"><label>Ticket da reunião</label>
         <input type="text" id="rg-issue" value="${escA(preKey||'')}" placeholder="RDF-123" style="width:130px;text-transform:uppercase"></div>
-      <div class="campo"><label>Tempo</label>
+      <div class="campo"><label for="rg-tempo">Tempo da reunião</label>
         <input type="text" id="rg-tempo" value="1h" placeholder="1h30" style="width:84px;text-align:center"></div>
       <div class="campo"><label>Atalhos</label><div class="ap-chips">${
         ['30m','1h','1h30','2h'].map(c=>`<button class="chip" data-rg-chip="${c}">${c}</button>`).join('')}</div></div>
@@ -1655,7 +1695,12 @@ function abreReuniaoGrupo(preKey){
       <span class="spacer"></span>
       <span id="rg-times" style="display:inline-flex;gap:6px;flex-wrap:wrap"></span>
     </div>
+    <div class="muted small" style="margin-top:6px">Cada nome marcado tem o <strong>seu tempo</strong> ao lado: nasce igual ao da reunião; mude só de quem ficou menos (ex.: 1h30 · 1h · 30m). Para tirar alguém, desmarque.</div>
     <div class="rg-pessoas" id="rg-pessoas">${lista}</div>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap">
+      <span id="rg-resumo" class="muted small" aria-live="polite"></span>
+      <button class="chip" id="rg-igualar" hidden data-tip="Todos os marcados voltam ao tempo da reunião">↺ igualar todos ao tempo da reunião</button>
+    </div>
     <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap">
       <input type="text" id="rg-time-nome" placeholder="nome do time (ex.: Sustentação)" style="width:200px">
       <button class="chip" id="rg-time-salvar" data-tip="Salva a seleção atual como um time para reusar">💾 Salvar seleção como time</button>
@@ -1666,22 +1711,24 @@ function abreReuniaoGrupo(preKey){
     </div>
     <div class="ap-fb" id="rg-fb" hidden></div>
   `);
-  rgRenderTimes();
+  rgRenderTimes(); rgSincroniza();
   // Elenco ainda não carregado (ex.: entrou direto na aba Apontar): busca agora.
   if(!pessoas.length){
     usuariosP().then(j=>{
       estado.usuarios=Object.assign({}, j.pessoas||{}, estado.usuarios||{});
       const cont=document.getElementById('rg-pessoas'); if(!cont) return;
-      cont.innerHTML=Object.entries(estado.usuarios).filter(([a,p])=>!RE_EXCLUIR.test(p.nome||''))
-        .sort((x,y)=>(x[1].nome||'').localeCompare(y[1].nome||'','pt'))
-        .map(([a,p])=>`<label class="check"><input type="checkbox" data-rg-p="${escA(a)}" ${marcar.has(a)?'checked':''}> ${esc(p.nome||a)}${a===id.accountId?' <span class="muted small">(você)</span>':''}</label>`).join('');
+      cont.innerHTML=rgListaHTML(Object.entries(estado.usuarios).filter(([a,p])=>!RE_EXCLUIR.test(p.nome||''))
+        .sort((x,y)=>(x[1].nome||'').localeCompare(y[1].nome||'','pt')),marcar,id.accountId);
+      rgSincroniza();
     }).catch(()=>{});
   }
 }
 
-// Envia o convite do grupo (e o apontamento do organizador, se ele se marcou).
+// Envia o convite do grupo (e o apontamento do organizador, se ele se marcou). Cada pessoa leva o SEU tempo (`pessoas[].segundos`);
+// o `segundos` geral é o tempo da reunião e o fallback do servidor.
 async function enviaReuniaoGrupo(){
   const id=idApontar(); if(!id){ abreIdentidade(); return; }
+  const btn=document.getElementById('rg-enviar'); if(!btn||btn.disabled) return;   // duplo clique / Enter durante a espera do plano
   const issue=(document.getElementById('rg-issue').value||'').trim().toUpperCase();
   const seg=parseTempo(document.getElementById('rg-tempo').value);
   const inicio=document.getElementById('rg-data').value||hojeSP();
@@ -1690,22 +1737,43 @@ async function enviaReuniaoGrupo(){
   const ids=rgSelecionados();
   const fb=document.getElementById('rg-fb'); fb.hidden=false; fb.className='ap-fb';
   if(!/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(issue)){ fb.classList.add('err'); fb.textContent='Informe o ticket (ex.: RDF-123).'; return; }
-  if(seg==null||seg<60||seg>24*3600){ fb.classList.add('err'); fb.textContent='Tempo inválido — use 1h30, 2h, 45m ou 1,5.'; return; }
+  if(seg==null||seg<60||seg>24*3600){ fb.classList.add('err'); fb.textContent='Tempo da reunião inválido — use 1h30, 2h, 45m ou 1,5.'; return; }
   if(!ids.length){ fb.classList.add('err'); fb.textContent='Selecione pelo menos uma pessoa.'; return; }
+  const col=rgColetaTempos();
+  if(col.erro){
+    fb.classList.add('err'); fb.textContent=`Tempo inválido para ${col.erro.nome} — use 1h30, 45m ou 1,5 (para tirar alguém, desmarque).`;
+    const campo=document.querySelector(`#rg-pessoas input[data-rg-t="${CSS.escape(col.erro.a)}"]`); if(campo) campo.focus();
+    return;
+  }
+  btn.disabled=true;   // ANTES de qualquer await: o planGate pode demorar e um segundo envio mandaria dois pedidos
   try{ localStorage.setItem(RG_SEL_KEY, JSON.stringify(ids)); }catch(e){}
-  if(ids.includes(id.accountId)&&!(await planGate(inicio))){ fb.hidden=true; return; }   // 🚧 dia sem planejamento: avisa ou bloqueia (cfg.planGate — porta única no 04)
+  if(ids.includes(id.accountId)&&!(await planGate(inicio))){ fb.hidden=true; btn.disabled=false; return; }   // 🚧 dia sem planejamento: avisa ou bloqueia (cfg.planGate — porta única no 04)
   // email = para o aviso INDIVIDUAL no Teams (chat privado); o servidor completa
   // pelo cadastro do Jira se faltar aqui.
-  const pessoas=ids.map(a=>{ const u=pessoasUnidas()[a]||estado.usuarios[a]||{};
-    return { accountId:a, nome:u.nome||a, email:(u.email||'').toLowerCase() }; });
-  const btn=document.getElementById('rg-enviar'); btn.disabled=true; fb.textContent='Enviando…';
+  const pessoas=col.itens.map(x=>{ const u=pessoasUnidas()[x.a]||estado.usuarios[x.a]||{};
+    return { accountId:x.a, nome:u.nome||x.nome||x.a, email:(u.email||'').toLowerCase(), segundos:x.seg }; });
+  const diferem=col.itens.some(x=>x.seg!==seg);
+  const meu=col.itens.find(x=>x.a===id.accountId);
+  fb.textContent='Enviando…';
+  // Falha CERTA × incerta (mesmo critério do 📝 da Agenda): fetch rejeitado = nada saiu; resposta sem JSON legível ou 5xx = incerto
+  // (o servidor pode já ter criado convites e o meu worklog) — o botão segue desligado e a pessoa confere antes de reenviar.
+  let resp=null;
   try{
-    const j=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},
+    resp=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({convidar:true,issue,segundos:seg,inicio,comentario,pessoas,avisarTeams,
-        email:id.email,token:id.token})}).then(r=>r.json());
+        email:id.email,token:id.token})});
+  }catch(e){ fb.classList.add('err'); fb.textContent='Erro de rede: '+(e.message||e); btn.disabled=false; return; }
+  let j=null; try{ j=await resp.json(); }catch(e){ j=null; }
+  if(!j||typeof j!=='object'||(!j.ok&&resp.status>=500)){
+    fb.classList.add('err'); fb.textContent='Não sei se os convites saíram — confira no ⏱ Apontar/Jira antes de reenviar.'; return;
+  }
+  try{
     if(j.ok){
+      const antigo=!j.porPessoa;   // servidor anterior à entrega: ignora o tempo de cada um e usa o da reunião para todos
+      const segMeu=(j.proprio&&j.proprio.segundos)||(antigo?seg:(meu&&meu.seg))||seg;
       const partes=[];
-      if(j.proprio) partes.push(j.proprio.ok?'seu apontamento foi registrado':`⚠ o SEU apontamento NÃO saiu (${j.proprio.erro||'o Jira recusou'}) — lance pelo ⏱ Apontar`);
+      if(antigo&&diferem) partes.push(`⚠ o servidor ainda não foi atualizado: todos receberam o tempo da reunião (${fmtH(seg)}) — ajuste no Jira quem ficou diferente`);
+      if(j.proprio) partes.push(j.proprio.ok?`seu apontamento foi registrado (${fmtH(segMeu)})`:`⚠ o SEU apontamento NÃO saiu (${j.proprio.erro||'o Jira recusou'}) — lance pelo ⏱ Apontar`);
       else partes.push('ℹ as SUAS horas não foram lançadas (o seu nome estava desmarcado)');
       if(j.diretos) partes.push(`${j.diretos} apontado(s) direto via Clockwork`);
       if(j.pendentes) partes.push(`${j.pendentes} convite(s) aguardando confirmação`);
@@ -1721,21 +1789,25 @@ async function enviaReuniaoGrupo(){
         else if(j.teams==='nao-configurado') partes.push('⚠ Teams não configurado (defina TEAMS_WEBHOOK_URL)');
         else if(j.teams && /^erro/i.test(j.teams)) partes.push('⚠ falha ao avisar no Teams');
       }
+      const lista=diferem&&!antigo
+        ? `<br><span class="muted small">Tempos: ${esc(col.itens.slice(0,8).map(x=>`${x.nome.split(' ')[0]} ${fmtH(x.seg)}`).join(' · '))}${col.itens.length>8?esc(` · +${col.itens.length-8}`):''}</span>` : '';
       fb.classList.add('ok');
-      fb.innerHTML=`✓ <strong>${esc(j.issue)}</strong>: ${esc(partes.join(' · ')||'nada a fazer')}.
+      fb.innerHTML=`✓ <strong>${esc(j.issue)}</strong>: ${esc(partes.join(' · ')||'nada a fazer')}.${lista}
         ${j.pendentes?'<br><span class="muted small">Os convidados veem o convite no topo da aba ⏱ Apontar (precisam estar identificados com o token do Jira) e confirmam com 1 clique.</span>':''}`;
+      logAcao({ acao:'apontar-grupo', t:j.issue, para:col.itens.map(x=>`${x.nome.split(' ')[0]} ${fmtH(antigo?seg:x.seg)}`).join(', ').slice(0,120), motivo:`${fmtBR(inicio)} · ${col.itens.length} pessoa(s)`, ok:true }, false);
       invalidaCacheDados();
-      // Atualiza o total do ticket na lista (otimista), como no apontamento individual.
+      // Atualiza o total do ticket na lista (otimista), como no apontamento individual — com o MEU tempo, não o da reunião.
       if(j.proprio&&j.proprio.ok){
         const dados=estado.apontar.porData[chaveVenc()];
-        const t=dados&&dados.tickets&&dados.tickets.find(x=>x.k===j.issue); if(t) t.seg=(t.seg||0)+seg;
-        registraExtraDia(inicio, seg, j.issue); atualizaPainelHoras();
+        const t=dados&&dados.tickets&&dados.tickets.find(x=>x.k===j.issue); if(t) t.seg=(t.seg||0)+segMeu;
+        registraExtraDia(inicio, segMeu, j.issue); atualizaPainelHoras();
       }
       // Só fecha sozinho quando as SUAS horas saíram; sem elas o aviso fica na tela até você fechar.
-      if(j.proprio&&j.proprio.ok) setTimeout(()=>{ fechaModal(); if(estado.vista==='apontar') renderApontar(); }, j.teams==='nao-configurado'?4200:2600);
+      if(j.proprio&&j.proprio.ok&&!(antigo&&diferem)) setTimeout(()=>{ fechaModal(); if(estado.vista==='apontar') renderApontar(); }, j.teams==='nao-configurado'?4200:2600);
       else if(estado.vista==='apontar') renderApontar();   // o botão segue desabilitado: os convites JÁ saíram — reenviar duplicaria
-    } else { fb.classList.add('err'); fb.textContent=j.erro||'Falha ao enviar os convites.'; btn.disabled=false; }
-  }catch(e){ fb.classList.add('err'); fb.textContent='Erro de rede: '+(e.message||e); btn.disabled=false; }
+    } else { fb.classList.add('err'); fb.textContent=j.erro||'Falha ao enviar os convites.'; btn.disabled=false;
+      if(j.pessoa){ const campo=document.querySelector(`#rg-pessoas input[data-rg-t="${CSS.escape(j.pessoa)}"]`); if(campo) campo.focus(); } }
+  }catch(e){ fb.classList.add('err'); fb.textContent='Não consegui mostrar o resultado ('+(e.message||e)+') — confira no ⏱ Apontar/Jira antes de reenviar.'; if(!j.ok) btn.disabled=false; }
 }
 
 // ---- Listeners delegados desta tela (#conteudo / #modal-body / document) ----
@@ -1826,3 +1898,27 @@ document.getElementById('conteudo').addEventListener('change', (e)=>{
 });
 // 🔄 Voltou à aba (do Jira, de outra janela): a lista com mais de 1 min é relida por trás — ticket concluído lá fora sai sozinho.
 document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible') apRevalida(AP_REVALIDA_VOLTA_MS); });
+
+// 👥 Tempo por pessoa no modal "apontar reunião p/ várias pessoas": digitar num campo o torna manual; vazio ao sair volta ao tempo da reunião;
+// marcar/desmarcar e o tempo da reunião (campo ou chip) fazem os campos automáticos acompanharem. Delegado no document (o modal é recriado).
+document.addEventListener('input', (e)=>{
+  const t=e.target; if(!t||!t.closest) return;
+  if(t.matches&&t.matches('#rg-pessoas input[data-rg-t]')){ t.setAttribute('data-rg-auto','0'); rgSincroniza(); }
+  else if(t.id==='rg-tempo') rgSincroniza();
+});
+document.addEventListener('change', (e)=>{
+  const t=e.target; if(t&&t.matches&&t.matches('#rg-pessoas input[data-rg-p]')) rgSincroniza();
+});
+document.addEventListener('focusout', (e)=>{
+  const t=e.target; if(!t||!t.matches||!t.matches('#rg-pessoas input[data-rg-t]')) return;
+  if(String(t.value||'').trim()===''){ t.setAttribute('data-rg-auto','1'); rgSincroniza(); }
+});
+// Enter num campo de tempo não envia o convite: confirma o campo e leva o foco ao próximo campo de tempo habilitado (ou ao botão, se for o último).
+document.addEventListener('keydown', (e)=>{
+  if(e.key==='Enter'&&e.target&&e.target.matches&&e.target.matches('#rg-pessoas input[data-rg-t]')){
+    e.preventDefault();
+    const campos=[...document.querySelectorAll('#rg-pessoas input[data-rg-t]:not([disabled])')]; const i=campos.indexOf(e.target);
+    const prox=i>=0&&campos[i+1]; const bt=document.getElementById('rg-enviar');
+    if(prox) prox.focus(); else if(bt) bt.focus(); else e.target.blur();
+  }
+});

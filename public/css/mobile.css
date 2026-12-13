@@ -582,6 +582,8 @@
   .mt-form:has(#rg-issue)>.campo:nth-child(-n+2){width:auto;flex:1 1 0}
   #rg-issue,#rg-tempo{width:100%!important;box-sizing:border-box}
   #rg-pessoas .check{min-height:36px;padding-bottom:0}
+  #rg-pessoas{grid-template-columns:minmax(0,1fr)}
+  #rg-pessoas .rg-t{min-height:36px}
   /* 📨 Convidar (aberto pela linha do chamado): o campo de tempo não tem type e ficava
      com a cara do navegador */
   .modal #cv-tempo{font-family:var(--corpo);padding:7px 10px;border:1px solid var(--linha);border-radius:8px;
@@ -648,7 +650,8 @@
   /* chips de filtro/atalho/visualização com altura de dedo nas telas deste grupo */
   .tela-apontar .ap-chips .chip,.tela-apontar .ap-vis .chip,.tela-apontar .ap-grp-bar .chip,
   .tela-apontar .ap-trans .chip,#mh-card .ap-chips .chip,
-  .tela-rateio .ap-vis .chip,[data-rg-chip],#rg-todos,#rg-nenhum,#rg-time-salvar{min-height:36px;padding-top:6px;padding-bottom:6px}
+  .tela-rateio .ap-vis .chip,[data-rg-chip],#rg-todos,#rg-nenhum,#rg-time-salvar,#rg-igualar{min-height:36px;padding-top:6px;padding-bottom:6px}
+  #rg-pessoas .rg-t{font-size:16px}
   .tela-apontar .ap-rec-tgl{min-width:34px;min-height:34px}
   .tela-apontar .apc-faixa .chip{min-height:36px}
   .tela-apontar .apc-k,.tela-apontar .apc-fecha{min-height:36px;min-width:36px}

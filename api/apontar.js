@@ -21,8 +21,11 @@
 //   POST { issue, segundos, inicio, hora?, comentario?, email, token } -> cria o worklog próprio
 //          (hora = 'HH:MM' em São Paulo, opcional — o 📞 Call tracking manda o início real da ligação;
 //           sem ela o worklog nasce às 09:00, como sempre)
-//   POST { convidar:true, issue, segundos, inicio, hora?, comentario?, pessoas:[{accountId,nome}],
+//   POST { convidar:true, issue, segundos, inicio, hora?, comentario?, pessoas:[{accountId,nome,segundos?}],
 //          avisarTeams?, email, token }                   -> cria convites (e aponta o do organizador)
+//          (`segundos` geral = tempo da reunião e FALLBACK; `pessoas[i].segundos` é opcional — tempo daquela pessoa, 1 min–24 h,
+//           validado por pessoa ANTES de qualquer escrita (400 com `pessoa`); ausente = o geral. Resposta: `porPessoa:true` e
+//           `proprio.segundos` = o que foi lançado para quem pediu. Tela que convida manda os dois.)
 //          (hora = 'HH:MM' da reunião: o worklog do organizador e, ao confirmar, o de cada convidado nascem nela;
 //           a coluna `hora` de jirainsight_convites é opcional — sem ela tudo segue às 09:00 e a resposta diz horaGuardada:false)
 //   POST { confirmarConvite:id, email, token }            -> confirma um convite (cria o worklog)
@@ -165,13 +168,49 @@ async function clockworkDireto({ issue, segundos, inicio, comentario, accountId,
   }
 }
 
+// Formata segundos como 1h30 / 2h / 45m (os avisos do Teams e do push usam a mesma régua).
+export function fmtSeg(segundos) {
+  const h = Math.floor(segundos / 3600), m = Math.round((segundos % 3600) / 60);
+  return h && m ? `${h}h${String(m).padStart(2, '0')}` : (h ? `${h}h` : `${m}m`);
+}
+
+// Normaliza as pessoas de um convite: dedup por accountId (vale a 1ª), teto MAX_PESSOAS e o tempo de cada uma
+// (`segundos` da pessoa quando vem; senão o geral). Tempo da pessoa fora de MIN_SEG..MAX_SEG = erro com o nome — o chamador
+// recusa o pedido ANTES de escrever qualquer coisa. PURA.
+export function convitePessoas(lista, segGeral) {
+  const vistos = new Set();
+  const pessoas = [];
+  for (const p of (Array.isArray(lista) ? lista : [])) {
+    const accountId = String((p && p.accountId) || '').trim();
+    if (!accountId || accountId.length >= 200 || vistos.has(accountId)) continue;
+    vistos.add(accountId);
+    const nome = String((p && p.nome) || '').trim();
+    const email = String((p && p.email) || '').trim().toLowerCase().slice(0, 200);
+    let segundos = segGeral;
+    const bruto = p ? p.segundos : undefined;
+    if (bruto !== undefined && bruto !== null && bruto !== '') {
+      const n = Math.round(Number(bruto));
+      if (!Number.isFinite(n) || n < MIN_SEG || n > MAX_SEG) {
+        return { erro: `Tempo inválido para ${nome || accountId} (mínimo 1m, máximo 24h).`, pessoa: accountId };
+      }
+      segundos = n;
+    }
+    pessoas.push({ accountId, nome, email, segundos });
+  }
+  if (!pessoas.length) return { erro: 'Selecione pelo menos uma pessoa.' };
+  if (pessoas.length > MAX_PESSOAS) return { erro: `Máximo de ${MAX_PESSOAS} pessoas por convite.` };
+  return { pessoas };
+}
+
 // Aviso no canal do Teams (mesmo webhook do ranking diário). Retorna o status para
 // o organizador saber se foi enviado / não está configurado / falhou.
-async function avisaTeams(req, { issue, resumo, segundos, inicio, nomes, criadoPor }) {
+async function avisaTeams(req, { issue, resumo, inicio, convidados, criadoPor }) {
   const webhook = process.env.TEAMS_WEBHOOK_URL || '';
   if (!webhook) return 'nao-configurado';
-  const h = Math.floor(segundos / 3600), m = Math.round((segundos % 3600) / 60);
-  const tempo = h && m ? `${h}h${String(m).padStart(2, '0')}` : (h ? `${h}h` : `${m}m`);
+  const iguais = convidados.every((c) => c.segundos === convidados[0].segundos);
+  const tempo = iguais ? fmtSeg(convidados[0].segundos) : '';
+  const lista = iguais ? convidados.map((c) => c.nome || c.accountId).join(', ')
+    : convidados.map((c) => `${c.nome || c.accountId} (${fmtSeg(c.segundos)})`).join(', ');
   const dia = `${inicio.slice(8, 10)}/${inicio.slice(5, 7)}`;
   const painel = `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}/?v=apontar`;
   const cartao = {
@@ -183,8 +222,8 @@ async function avisaTeams(req, { issue, resumo, segundos, inicio, nomes, criadoP
         type: 'AdaptiveCard', version: '1.4', msteams: { width: 'Full' },
         body: [
           { type: 'TextBlock', size: 'Medium', weight: 'Bolder', text: `👥 Apontamento de reunião — ${issue}` },
-          { type: 'TextBlock', wrap: true, text: `**${criadoPor}** convidou a apontar **${tempo}** (${dia}) em **${issue}**${resumo ? ` — ${resumo}` : ''}.` },
-          { type: 'TextBlock', wrap: true, isSubtle: true, text: `Convidados: ${nomes.join(', ')}` },
+          { type: 'TextBlock', wrap: true, text: `**${criadoPor}** convidou a apontar ${iguais ? `**${tempo}** ` : ''}(${dia}) em **${issue}**${resumo ? ` — ${resumo}` : ''}.` },
+          { type: 'TextBlock', wrap: true, isSubtle: true, text: `Convidados: ${lista}` },
           { type: 'TextBlock', wrap: true, text: `[Abrir o painel e confirmar com 1 clique](${painel})` },
         ],
       },
@@ -239,16 +278,16 @@ export async function avisaTeamsDM(pendentes, mensagemDe) {
   // `falhasIds`: os accountIds que NÃO receberam (o relatório semanal reenvia só para eles no tique seguinte).
   return { enviados, total: pendentes.length, semEmail, falhas: falhas.slice(0, 5), falhasIds };
 }
-// Convite de reunião no chat de cada convidado (o texto é o mesmo para todos).
+// Convite de reunião no chat de cada convidado (o texto é o mesmo para todos, salvo o tempo, que é o de cada pessoa).
 async function avisaTeamsIndividual(req, { issue, resumo, segundos, inicio, pendentes, criadoPor }) {
-  const h = Math.floor(segundos / 3600), m = Math.round((segundos % 3600) / 60);
-  const tempo = h && m ? `${h}h${String(m).padStart(2, '0')}` : (h ? `${h}h` : `${m}m`);
   const dia = `${inicio.slice(8, 10)}/${inicio.slice(5, 7)}`;
   const painel = `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}/?v=apontar`;
-  const texto = `**${criadoPor}** convidou você a apontar **${tempo}** (${dia}) na reunião **${issue}**${resumo ? ` — ${resumo}` : ''}.\n\n[Abrir o painel e confirmar com 1 clique](${painel})`;
   const titulo = `👥 Convite de apontamento — ${issue}`;
+  const tempoDe = (p) => fmtSeg((p && p.segundos) || segundos);   // cada pessoa recebe o tempo DELA
   // 🔔 Teams DM + Web Push (iPad) pelo ponto único; o push leva só "<quem> convidou você a apontar <tempo> em <ISSUE>" (sem o resumo do ticket).
-  return notificaPessoas(pendentes, () => ({
+  return notificaPessoas(pendentes, (p) => {
+    const texto = `**${criadoPor}** convidou você a apontar **${tempoDe(p)}** (${dia}) na reunião **${issue}**${resumo ? ` — ${resumo}` : ''}.\n\n[Abrir o painel e confirmar com 1 clique](${painel})`;
+    return {
     issue, titulo, texto,
     cartao: {
       type: 'message',
@@ -264,9 +303,9 @@ async function avisaTeamsIndividual(req, { issue, resumo, segundos, inicio, pend
         },
       }],
     },
-  }), {
+  }; }, {
     tipo: 'convites',
-    push: () => ({ titulo: '👥 Convite de apontamento', corpo: `${criadoPor} convidou você a apontar ${tempo} em ${issue}`, url: '/?v=apontar', tag: `convite-${issue}` }),
+    push: (p) => ({ titulo: '👥 Convite de apontamento', corpo: `${criadoPor} convidou você a apontar ${tempoDe(p)} em ${issue}`, url: '/?v=apontar', tag: `convite-${issue}` }),
   }).then((r) => r.teams);   // o chamador segue recebendo o retorno do avisaTeamsDM (null sem webhook)
 }
 
@@ -407,17 +446,11 @@ async function criarConvites(req, res, b, base, headers, me) {
   if (!RE_DATA.test(inicio)) return json(res, 400, { erro: 'Data inválida.' });
   if (hora && !RE_HORA.test(hora)) return json(res, 400, { erro: 'Hora inválida (use HH:MM).' });
 
-  // Pessoas: dedup por accountId, até MAX_PESSOAS (email = para o aviso individual no Teams).
-  const vistos = new Set();
-  const pessoas = (Array.isArray(b.pessoas) ? b.pessoas : [])
-    .map((p) => ({
-      accountId: String((p && p.accountId) || '').trim(),
-      nome: String((p && p.nome) || '').trim(),
-      email: String((p && p.email) || '').trim().toLowerCase().slice(0, 200),
-    }))
-    .filter((p) => p.accountId && p.accountId.length < 200 && !vistos.has(p.accountId) && vistos.add(p.accountId));
-  if (!pessoas.length) return json(res, 400, { erro: 'Selecione pelo menos uma pessoa.' });
-  if (pessoas.length > MAX_PESSOAS) return json(res, 400, { erro: `Máximo de ${MAX_PESSOAS} pessoas por convite.` });
+  // Pessoas: dedup por accountId, até MAX_PESSOAS, cada uma com o SEU tempo (email = para o aviso individual no Teams).
+  // Validado por pessoa ANTES de qualquer chamada ao Jira/Supabase — nada sai pela metade.
+  const pp = convitePessoas(b.pessoas, segundos);
+  if (pp.erro) return json(res, 400, { erro: pp.erro, ...(pp.pessoa ? { pessoa: pp.pessoa } : {}) });
+  const pessoas = pp.pessoas;
 
   // Confere o ticket (com o token do organizador) e pega o resumo para o convite.
   const ri = await fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}?fields=summary`, { headers });
@@ -428,7 +461,7 @@ async function criarConvites(req, res, b, base, headers, me) {
 
   const grupo = randomUUID();
   const comum = {
-    grupo, issue, resumo, segundos, inicio, comentario,
+    grupo, issue, resumo, inicio, comentario,
     criado_por: me.accountId, criado_por_nome: me.nome || me.email,
     ...(hora ? { hora } : {}),
   };
@@ -436,19 +469,19 @@ async function criarConvites(req, res, b, base, headers, me) {
   // 🚀 pessoas EM PARALELO (no máximo 4 em voo; eram uma a uma em série) — a ORDEM das linhas, dos pendentes e do primeiro erro
   // do Clockwork é a do pedido: cada pessoa devolve o seu resultado e a junção abaixo é sequencial.
   const trata = async (p) => {
-    const row = { ...comum, account_id: p.accountId, nome: p.nome, status: 'pendente', worklog_id: '', erro: '' };
+    const row = { ...comum, segundos: p.segundos, account_id: p.accountId, nome: p.nome, status: 'pendente', worklog_id: '', erro: '' };
     if (p.accountId === me.accountId) {
       // O organizador aponta o dele na hora, com o próprio token.
-      const proprio = await criaWorklog(base, headers, { issue, segundos, inicio, comentario, hora });
+      const proprio = await criaWorklog(base, headers, { issue, segundos: p.segundos, inicio, comentario, hora });
       if (proprio.ok) { row.status = 'confirmado'; row.worklog_id = proprio.worklogId; }
       else row.erro = proprio.erro.slice(0, 300);
       return { row, proprio };
     }
-    const d = await clockworkDireto({ issue, segundos, inicio, comentario, accountId: p.accountId, hora });
+    const d = await clockworkDireto({ issue, segundos: p.segundos, inicio, comentario, accountId: p.accountId, hora });
     let direto = false; let erroDir = '';
     if (d && d.ok) { row.status = 'direto'; row.worklog_id = d.worklogId; direto = true; }
     else if (d && !d.ok) { row.erro = d.erro.slice(0, 300); erroDir = d.erro; }
-    return { row, direto, erroDir, pendente: row.status === 'pendente' ? { accountId: p.accountId, nome: p.nome, email: p.email } : null };
+    return { row, direto, erroDir, pendente: row.status === 'pendente' ? { accountId: p.accountId, nome: p.nome, email: p.email, segundos: p.segundos } : null };
   };
   const resultados = new Array(pessoas.length);
   let proximo = 0;
@@ -456,13 +489,14 @@ async function criarConvites(req, res, b, base, headers, me) {
   await Promise.all(Array.from({ length: Math.min(CONVITE_PARALELO, pessoas.length) }, trabalhador));
 
   let proprio = null;        // resultado do apontamento do organizador
+  let proprioSeg = 0;        // tempo lançado para o organizador (o da linha DELE)
   let diretos = 0;           // worklogs criados via Clockwork (modo direto)
   let erroDireto = '';       // primeira recusa do Clockwork (diagnóstico)
   const rows = [];
-  const pendentes = [];        // {accountId, nome, email} — quem precisa ser avisado
+  const pendentes = [];        // {accountId, nome, email, segundos} — quem precisa ser avisado (segundos = o tempo DA PESSOA)
   for (const x of resultados) {
     rows.push(x.row);
-    if (x.proprio) proprio = x.proprio;
+    if (x.proprio) { proprio = x.proprio; proprioSeg = x.row.segundos; }
     if (x.direto) diretos += 1;
     if (x.erroDir && !erroDireto) erroDireto = x.erroDir;
     if (x.pendente) pendentes.push(x.pendente);
@@ -482,14 +516,10 @@ async function criarConvites(req, res, b, base, headers, me) {
     if (teamsInfo) {
       teams = `individual:${teamsInfo.enviados}/${teamsInfo.total}`;
       if (!teamsInfo.enviados) {
-        teamsInfo.fallbackCanal = await avisaTeams(req, {
-          issue, resumo, segundos, inicio, nomes: pendentes.map((p) => p.nome || p.accountId), criadoPor,
-        });
+        teamsInfo.fallbackCanal = await avisaTeams(req, { issue, resumo, inicio, convidados: pendentes, criadoPor });
       }
     } else {
-      teams = await avisaTeams(req, {
-        issue, resumo, segundos, inicio, nomes: pendentes.map((p) => p.nome || p.accountId), criadoPor,
-      });
+      teams = await avisaTeams(req, { issue, resumo, inicio, convidados: pendentes, criadoPor });
     }
   };
   // O insert no Supabase e o aviso no Teams andam JUNTOS (o aviso era esperado DEPOIS do insert: somava os dois). Se o insert
@@ -510,7 +540,8 @@ async function criarConvites(req, res, b, base, headers, me) {
     diretos,
     teams,
     ...(teamsInfo ? { teamsInfo } : {}),
-    proprio: proprio ? { ok: proprio.ok, erro: proprio.ok ? '' : proprio.erro } : null,
+    porPessoa: true,
+    proprio: proprio ? { ok: proprio.ok, erro: proprio.ok ? '' : proprio.erro, segundos: proprioSeg } : null,
     ...(erroDireto ? { erroDireto } : {}),
   });
 }

@@ -414,9 +414,10 @@ document.getElementById('modal-body').addEventListener('click', (e)=>{
   else if(t.id==='ap-id-validar'){ validaIdentidade(); }
   else if(t.id==='ap-id-sair'){ limpaIdApontar(); estado.apontar.convites=null; Object.assign(estado.apontar,{ meusLogs:null, recentes:null, extraLogs:[], extraPorDia:{}, meusLogsErro:0 }); pintaBadgeConvites(0); fechaModal(); if(estado.vista==='apontar') renderApontar(); else if(estado.vista==='meustickets') renderMeusTickets(); else if(estado.vista==='chamadas') renderChamadas(); }
   else if(t.id==='rg-enviar'){ enviaReuniaoGrupo(); }
-  else if(t.hasAttribute('data-rg-chip')){ const i=document.getElementById('rg-tempo'); if(i) i.value=t.getAttribute('data-rg-chip'); }
-  else if(t.id==='rg-todos'){ document.querySelectorAll('#rg-pessoas input[data-rg-p]').forEach(c=>{ c.checked=true; }); }
-  else if(t.id==='rg-nenhum'){ document.querySelectorAll('#rg-pessoas input[data-rg-p]').forEach(c=>{ c.checked=false; }); }
+  else if(t.hasAttribute('data-rg-chip')){ const i=document.getElementById('rg-tempo'); if(i) i.value=t.getAttribute('data-rg-chip'); rgSincroniza(); }
+  else if(t.id==='rg-todos'){ document.querySelectorAll('#rg-pessoas input[data-rg-p]').forEach(c=>{ c.checked=true; }); rgSincroniza(); }
+  else if(t.id==='rg-nenhum'){ document.querySelectorAll('#rg-pessoas input[data-rg-p]').forEach(c=>{ c.checked=false; }); rgSincroniza(); }
+  else if(t.id==='rg-igualar'){ document.querySelectorAll('#rg-pessoas input[data-rg-t]').forEach(c=>c.setAttribute('data-rg-auto','1')); rgSincroniza(); }
   else if(t.id==='rg-time-salvar'){ const n=(document.getElementById('rg-time-nome').value||'').trim();
     const ids=rgSelecionados();
     if(!n||!ids.length){ const fb=document.getElementById('rg-fb');
