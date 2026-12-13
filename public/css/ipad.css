@@ -311,7 +311,9 @@
 
   #conteudo :is(.tela-apontar,.tela-rateio,.tela-agenda,.tela-chamadas,.vw-planejar,.vw-ondecrio,.vw-meustickets,.vw-reclass,.vw-reuvinc) .btn{min-height:44px;box-sizing:border-box}
   #conteudo :is(.tela-apontar,.tela-rateio,.tela-agenda,.tela-chamadas,.vw-planejar,.vw-ondecrio,.vw-meustickets,.vw-reclass,.vw-reuvinc) :is(select,textarea,input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=range])){min-height:44px;box-sizing:border-box}
-  #conteudo .tela-apontar .ap-chips .chip,#conteudo .tela-apontar .ap-vis .chip,#conteudo .tela-apontar .ap-grp-bar .chip,#conteudo .tela-apontar .ap-trans .chip,#mh-card .ap-chips .chip,#conteudo .tela-rateio .ap-vis .chip,#conteudo .tela-rateio .ap-chips .chip,[data-rg-chip],#rg-todos,#rg-nenhum,#rg-time-salvar,#conteudo .tela-chamadas .chm-acoes-l .btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  #conteudo .tela-apontar .ap-chips .chip,#conteudo .tela-apontar .ap-vis .chip,#conteudo .tela-apontar .ap-grp-bar .chip,#conteudo .tela-apontar .ap-trans .chip,#mh-card .ap-chips .chip,#conteudo .tela-rateio .ap-vis .chip,#conteudo .tela-rateio .ap-chips .chip,[data-rg-chip],#rg-todos,#rg-nenhum,#rg-time-salvar,#rg-igualar,#conteudo .tela-chamadas .chm-acoes-l .btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  #rg-pessoas .rg-t{min-height:44px;font-size:16px}
+  #rg-pessoas .rg-linha .check{min-height:44px}
   #conteudo .tela-apontar .ap-l2{gap:8px}
   #conteudo .tela-apontar .ap-l2 .badge,#conteudo .tela-apontar .ap-l2 .st-btn{min-height:44px;min-width:44px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:4px 12px}
   #conteudo .tela-apontar .ap-l1>a,#conteudo .tela-apontar .cv-row>a,#conteudo .tela-apontar .ap-proj-head,#conteudo .tela-apontar table.ap-tab td>a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}
@@ -359,7 +361,9 @@
 
   #conteudo :is(.tela-apontar,.tela-rateio,.tela-agenda,.tela-chamadas,.vw-planejar,.vw-ondecrio,.vw-meustickets,.vw-reclass,.vw-reuvinc) .btn{min-height:44px;box-sizing:border-box}
   #conteudo :is(.tela-apontar,.tela-rateio,.tela-agenda,.tela-chamadas,.vw-planejar,.vw-ondecrio,.vw-meustickets,.vw-reclass,.vw-reuvinc) :is(select,textarea,input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=range])){min-height:44px;box-sizing:border-box}
-  #conteudo .tela-apontar .ap-chips .chip,#conteudo .tela-apontar .ap-vis .chip,#conteudo .tela-apontar .ap-grp-bar .chip,#conteudo .tela-apontar .ap-trans .chip,#mh-card .ap-chips .chip,#conteudo .tela-rateio .ap-vis .chip,#conteudo .tela-rateio .ap-chips .chip,[data-rg-chip],#rg-todos,#rg-nenhum,#rg-time-salvar,#conteudo .tela-chamadas .chm-acoes-l .btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  #conteudo .tela-apontar .ap-chips .chip,#conteudo .tela-apontar .ap-vis .chip,#conteudo .tela-apontar .ap-grp-bar .chip,#conteudo .tela-apontar .ap-trans .chip,#mh-card .ap-chips .chip,#conteudo .tela-rateio .ap-vis .chip,#conteudo .tela-rateio .ap-chips .chip,[data-rg-chip],#rg-todos,#rg-nenhum,#rg-time-salvar,#rg-igualar,#conteudo .tela-chamadas .chm-acoes-l .btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  #rg-pessoas .rg-t{min-height:44px;font-size:16px}
+  #rg-pessoas .rg-linha .check{min-height:44px}
   #conteudo .tela-apontar .ap-l2{gap:8px}
   #conteudo .tela-apontar .ap-l2 .badge,#conteudo .tela-apontar .ap-l2 .st-btn{min-height:44px;min-width:44px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;font-size:12px;padding:4px 12px}
   #conteudo .tela-apontar .ap-l1>a,#conteudo .tela-apontar .cv-row>a,#conteudo .tela-apontar .ap-proj-head,#conteudo .tela-apontar table.ap-tab td>a{display:inline-flex;align-items:center;min-height:44px;box-sizing:border-box}

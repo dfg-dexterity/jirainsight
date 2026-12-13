@@ -3123,6 +3123,13 @@
   .rg-pessoas{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:2px 12px;
     max-height:230px;overflow:auto;border:1px solid var(--linha);border-radius:8px;padding:10px;margin-top:6px}
   .rg-pessoas .check{padding-bottom:2px}
+  /* 👥 tempo de cada pessoa (GitHub #267): escopo #rg-pessoas — a classe .rg-pessoas é usada por outras telas */
+  #rg-pessoas{grid-template-columns:repeat(auto-fill,minmax(250px,1fr))}
+  #rg-pessoas .rg-linha{display:flex;align-items:center;gap:8px;min-width:0}
+  #rg-pessoas .rg-linha .check{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+  #rg-pessoas .rg-t{flex:0 0 72px;width:72px;min-width:0;box-sizing:border-box;text-align:center;font-family:var(--corpo)}
+  #rg-pessoas .rg-t:disabled{opacity:.35}
+  #rg-pessoas .rg-t.err{border-color:var(--err);outline:1px solid var(--err)}
   @media (max-width:600px){
     .ap-log{flex-direction:column;align-items:stretch}
     .ap-tempo{width:100%}
