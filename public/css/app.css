@@ -3129,6 +3129,7 @@
   #rg-pessoas .rg-linha .check{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
   #rg-pessoas .rg-t{flex:0 0 72px;width:72px;min-width:0;box-sizing:border-box;text-align:center;font-family:var(--corpo)}
   #rg-pessoas .rg-t:disabled{opacity:.35}
+  #rg-igualar[hidden]{display:none}   /* o display:inline-flex do ipad.css venceria o [hidden] do navegador */
   #rg-pessoas .rg-t.err{border-color:var(--err);outline:1px solid var(--err)}
   @media (max-width:600px){
     .ap-log{flex-direction:column;align-items:stretch}

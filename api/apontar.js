@@ -278,7 +278,7 @@ export async function avisaTeamsDM(pendentes, mensagemDe) {
   // `falhasIds`: os accountIds que NÃO receberam (o relatório semanal reenvia só para eles no tique seguinte).
   return { enviados, total: pendentes.length, semEmail, falhas: falhas.slice(0, 5), falhasIds };
 }
-// Convite de reunião no chat de cada convidado (o texto é o mesmo para todos).
+// Convite de reunião no chat de cada convidado (o texto é o mesmo para todos, salvo o tempo, que é o de cada pessoa).
 async function avisaTeamsIndividual(req, { issue, resumo, segundos, inicio, pendentes, criadoPor }) {
   const dia = `${inicio.slice(8, 10)}/${inicio.slice(5, 7)}`;
   const painel = `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}/?v=apontar`;
@@ -493,7 +493,7 @@ async function criarConvites(req, res, b, base, headers, me) {
   let diretos = 0;           // worklogs criados via Clockwork (modo direto)
   let erroDireto = '';       // primeira recusa do Clockwork (diagnóstico)
   const rows = [];
-  const pendentes = [];        // {accountId, nome, email} — quem precisa ser avisado
+  const pendentes = [];        // {accountId, nome, email, segundos} — quem precisa ser avisado (segundos = o tempo DA PESSOA)
   for (const x of resultados) {
     rows.push(x.row);
     if (x.proprio) { proprio = x.proprio; proprioSeg = x.row.segundos; }

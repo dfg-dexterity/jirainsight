@@ -1626,15 +1626,17 @@ function rgSincroniza(){
     const cb=l.querySelector('input[data-rg-p]'), t=l.querySelector('input[data-rg-t]'); if(!cb||!t) return;
     if(!cb.checked){ t.disabled=true; t.value=''; t.setAttribute('data-rg-auto','1'); t.classList.remove('err'); t.removeAttribute('aria-invalid'); return; }
     t.disabled=false;
-    if(t.getAttribute('data-rg-auto')!=='0') t.value=segG!=null?txtGeral:'';
+    if(segG==null&&t.getAttribute('data-rg-auto')!=='0'){ n++; t.classList.remove('err'); t.removeAttribute('aria-invalid'); return; }   // sem tempo da reunião válido: o automático fica como estava e ninguém é acusado
+    if(t.getAttribute('data-rg-auto')!=='0') t.value=txtGeral;
     const txt=String(t.value||'').trim(); const s=txt===''?segG:parseTempo(txt);
     const bom=s!=null&&s>=60&&s<=24*3600;
     t.classList.toggle('err',!bom); if(bom) t.removeAttribute('aria-invalid'); else t.setAttribute('aria-invalid','true');
     n++; if(bom){ soma+=s; if(segG!=null&&s!==segG) dif++; } else ruim++;
   });
   const r=document.getElementById('rg-resumo');
-  if(r) r.textContent=n?`${n} pessoa${n>1?'s':''} · ${fmtH(soma)} no total${dif?` · ${dif} com tempo diferente da reunião`:''}${ruim?` · ⚠ ${ruim} com tempo inválido`:''}`:'Nenhuma pessoa marcada.';
-  const ig=document.getElementById('rg-igualar'); if(ig) ig.hidden=!(dif||ruim);
+  if(r&&segG==null&&n) r.textContent='Informe o tempo da reunião.';
+  else if(r) r.textContent=n?`${n} pessoa${n>1?'s':''} · ${fmtH(soma)} no total${dif?` · ${dif} com tempo diferente da reunião`:''}${ruim?` · ⚠ ${ruim} com tempo inválido`:''}`:'Nenhuma pessoa marcada.';
+  const ig=document.getElementById('rg-igualar'); if(ig) ig.hidden=segG==null||!(dif||ruim);
 }
 // Tempo de cada pessoa marcada: campo vazio = o tempo da reunião; inválido (0, texto, > 24 h) devolve `erro` com o NOME e nada é enviado.
 function rgColetaTempos(){
@@ -1753,15 +1755,24 @@ async function enviaReuniaoGrupo(){
   const diferem=col.itens.some(x=>x.seg!==seg);
   const meu=col.itens.find(x=>x.a===id.accountId);
   fb.textContent='Enviando…';
+  // Falha CERTA × incerta (mesmo critério do 📝 da Agenda): fetch rejeitado = nada saiu; resposta sem JSON legível ou 5xx = incerto
+  // (o servidor pode já ter criado convites e o meu worklog) — o botão segue desligado e a pessoa confere antes de reenviar.
+  let resp=null;
   try{
-    const j=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},
+    resp=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({convidar:true,issue,segundos:seg,inicio,comentario,pessoas,avisarTeams,
-        email:id.email,token:id.token})}).then(r=>r.json());
+        email:id.email,token:id.token})});
+  }catch(e){ fb.classList.add('err'); fb.textContent='Erro de rede: '+(e.message||e); btn.disabled=false; return; }
+  let j=null; try{ j=await resp.json(); }catch(e){ j=null; }
+  if(!j||typeof j!=='object'||(!j.ok&&resp.status>=500)){
+    fb.classList.add('err'); fb.textContent='Não sei se os convites saíram — confira no ⏱ Apontar/Jira antes de reenviar.'; return;
+  }
+  try{
     if(j.ok){
       const antigo=!j.porPessoa;   // servidor anterior à entrega: ignora o tempo de cada um e usa o da reunião para todos
       const segMeu=(j.proprio&&j.proprio.segundos)||(antigo?seg:(meu&&meu.seg))||seg;
       const partes=[];
-      if(antigo&&diferem) partes.push(`⚠ O servidor ainda não aceitou tempos por pessoa — todos ficaram com ${fmtH(seg)}. Recarregue a página e confira`);
+      if(antigo&&diferem) partes.push(`⚠ o servidor ainda não foi atualizado: todos receberam o tempo da reunião (${fmtH(seg)}) — ajuste no Jira quem ficou diferente`);
       if(j.proprio) partes.push(j.proprio.ok?`seu apontamento foi registrado (${fmtH(segMeu)})`:`⚠ o SEU apontamento NÃO saiu (${j.proprio.erro||'o Jira recusou'}) — lance pelo ⏱ Apontar`);
       else partes.push('ℹ as SUAS horas não foram lançadas (o seu nome estava desmarcado)');
       if(j.diretos) partes.push(`${j.diretos} apontado(s) direto via Clockwork`);
@@ -1796,7 +1807,7 @@ async function enviaReuniaoGrupo(){
       else if(estado.vista==='apontar') renderApontar();   // o botão segue desabilitado: os convites JÁ saíram — reenviar duplicaria
     } else { fb.classList.add('err'); fb.textContent=j.erro||'Falha ao enviar os convites.'; btn.disabled=false;
       if(j.pessoa){ const campo=document.querySelector(`#rg-pessoas input[data-rg-t="${CSS.escape(j.pessoa)}"]`); if(campo) campo.focus(); } }
-  }catch(e){ fb.classList.add('err'); fb.textContent='Erro de rede: '+(e.message||e); btn.disabled=false; }
+  }catch(e){ fb.classList.add('err'); fb.textContent='Não consegui mostrar o resultado ('+(e.message||e)+') — confira no ⏱ Apontar/Jira antes de reenviar.'; if(!j.ok) btn.disabled=false; }
 }
 
 // ---- Listeners delegados desta tela (#conteudo / #modal-body / document) ----
@@ -1902,7 +1913,12 @@ document.addEventListener('focusout', (e)=>{
   const t=e.target; if(!t||!t.matches||!t.matches('#rg-pessoas input[data-rg-t]')) return;
   if(String(t.value||'').trim()===''){ t.setAttribute('data-rg-auto','1'); rgSincroniza(); }
 });
-// Enter num campo de tempo não envia o convite (só confirma o campo).
+// Enter num campo de tempo não envia o convite: confirma o campo e leva o foco ao próximo campo de tempo habilitado (ou ao botão, se for o último).
 document.addEventListener('keydown', (e)=>{
-  if(e.key==='Enter'&&e.target&&e.target.matches&&e.target.matches('#rg-pessoas input[data-rg-t]')){ e.preventDefault(); e.target.blur(); }
+  if(e.key==='Enter'&&e.target&&e.target.matches&&e.target.matches('#rg-pessoas input[data-rg-t]')){
+    e.preventDefault();
+    const campos=[...document.querySelectorAll('#rg-pessoas input[data-rg-t]:not([disabled])')]; const i=campos.indexOf(e.target);
+    const prox=i>=0&&campos[i+1]; const bt=document.getElementById('rg-enviar');
+    if(prox) prox.focus(); else if(bt) bt.focus(); else e.target.blur();
+  }
 });
