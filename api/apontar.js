@@ -350,6 +350,25 @@ export async function conviteRecusaBot(id, accountId, { ver = false } = {}) {
   } catch (e) { return { ok: false, estado: 'nao', erro: String((e && e.message) || e).slice(0, 200) }; }
 }
 
+// 🚫 Reunião que NÃO aconteceu (GitHub #266): os convites PENDENTES daquele ticket naquele dia viram recusados (a coluna `inicio` é
+// AAAA-MM-DD, a mesma do pedido). Confirmados (worklog já lançado) nunca mudam. Nunca lança — falha vira {erro}.
+// → {cancelados:n} | {cancelados:0, erro}
+export async function convitesCancelaDe({ issue, inicio }) {
+  const s = sb();
+  const k = String(issue || '').trim().toUpperCase();
+  if (!s) return { cancelados: 0, erro: 'Sem a configuração compartilhada (Supabase).' };
+  if (!RE_ISSUE.test(k) || !RE_DATA.test(String(inicio || ''))) return { cancelados: 0, erro: 'Pedido inválido.' };
+  try {
+    const r = await fetch(`${s.base}/rest/v1/${TABELA}?issue=eq.${encodeURIComponent(k)}&inicio=eq.${encodeURIComponent(String(inicio))}&status=eq.pendente`, {
+      method: 'PATCH', headers: { ...s.headers, Prefer: 'return=representation' },
+      body: JSON.stringify({ status: 'recusado', erro: 'reunião não realizada', updated_at: new Date().toISOString() }),
+    });
+    if (!r.ok) throw new Error(`Supabase ${r.status}: ${(await r.text().catch(() => '')).slice(0, 160)}`);
+    const lin = await r.json().catch(() => []);
+    return { cancelados: Array.isArray(lin) ? lin.length : 0 };
+  } catch (e) { return { cancelados: 0, erro: String((e && e.message) || e).slice(0, 200) }; }
+}
+
 async function listarConvites(req, res) {
   const accountId = String((req.query && req.query.accountId) || '').trim();
   if (!accountId) return json(res, 400, { erro: 'Informe o accountId.' });

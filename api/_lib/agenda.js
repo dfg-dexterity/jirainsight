@@ -22,6 +22,16 @@
 // (trava, vínculo antigo, ignorada pelo organizador, ou ticket achado no Jira pelo título + dia / pela label) e grava
 // o aviso no 📥 Inbox SÓ do organizador (linha `agal_<sha256(email)>`) + mensagem direta no Teams quando o fluxo
 // estiver configurado. Nada de alerta para quem foi só convidado.
+//
+// 🚫 FORMATO v2 DA TRAVA (2026-12-13, GitHub #266 — "registrar que esta reunião não aconteceu"): a linha ganha o campo
+// OPCIONAL `canc: {acc, nome, em, motivo}` (motivo ≤ 200), ORTOGONAL ao `estado` — a ocorrência cancelada pode ter ticket
+// (`ok`), ser lápide/sem ticket (`nao`, é como a marca nasce quando não havia linha) ou nem existir antes. Só acrescenta:
+// linha sem `canc` é idêntica à v1. REGRA: **`canc` VENCE** — `travaReservar`, `travaConfirmar` e `travaHoras` recusam a
+// ocorrência cancelada com `{ok:false, cancelada, erro}` (é isso que barra a aba antiga e o outro aparelho; exceção:
+// `confirmar` do MESMO ticket já `ok` segue ok, e `soltar` das horas funciona), `travaLiberar {desvincular}` mantém o
+// `canc`, e `alertaFimDoDia`/`alertasLer` ignoram a cancelada. `travaCancelar` registra/desfaz (idempotente; INSERT quando
+// não há linha, PATCH condicional ao `updated_at` lido) e, com ticket, cancela os convites PENDENTES daquele ticket+dia
+// (função injetada — `convitesCancelaDe` do api/apontar.js); worklog nunca é apagado.
 import { createHash, randomUUID } from 'node:crypto';
 import { cacheGet, cacheSetTTL, jiraSearchAll } from './util.js';
 
@@ -88,7 +98,15 @@ const pub = (d) => ({
   vencida: estadoDe(d) === 'criando' && Date.now() - msDe(d.em) > TRAVA_TTL_MS,
   // ⏱ as horas desta reunião (as de quem lançou + os convites dos colegas) já saíram? quem e quando (2026-11-25)
   horas: (d.estado === 'ok' && d.horas && d.horas.acc) ? { acc: d.horas.acc, nome: d.horas.nome || '', em: d.horas.em || '', via: d.horas.via || '' } : null,
+  // 🚫 "esta ocorrência não aconteceu" (2026-12-13): quem registrou, quando e por quê — vale mais que `ok`
+  canc: (d.canc && d.canc.acc) ? { acc: d.canc.acc, nome: d.canc.nome || '', em: d.canc.em || '', motivo: d.canc.motivo || '' } : null,
 });
+// Recusa comum de reservar/confirmar/horas diante de uma ocorrência cancelada (a aba antiga mostra o `erro`).
+const recusaCanc = (d) => {
+  const c = pub(d).canc;
+  const quem = String((c && c.nome) || '').trim().split(/\s+/)[0] || 'Alguém';
+  return { ok: false, cancelada: c, erro: `${quem} registrou que esta reunião não aconteceu — desfaça na Agenda para criar o ticket.` };
+};
 
 async function travaLe(uid) {
   const rows = await sbRows(await sbFetch(`jirainsight_config?id=eq.${travaId(uid)}&select=id,data,updated_at`));
@@ -147,6 +165,7 @@ export async function travaReservar(m, quem, tentativa = 0) {
   const atual = await travaLe(m.uid);
   if (!atual) return tentativa < 1 ? travaReservar(m, quem, tentativa + 1) : { ok: false, erro: 'A reserva mudou no meio — tente de novo.' };
   const d = atual.data || {};
+  if (d.canc) return recusaCanc(d);                  // 🚫 a ocorrência não aconteceu: não se cria ticket
   if (d.estado === 'ok' && d.k) return { ok: false, ja: pub(d) };
   const livre = d.estado === 'nao';                    // ✂ desvinculada: livre para quem chegar (sem conferir label)
   const vencida = livre || Date.now() - msDe(d.em) > TRAVA_TTL_MS;
@@ -185,6 +204,7 @@ export async function travaConfirmar(m, k, quem, opts = {}, tentativa = 0) {
   const agora = new Date().toISOString();
   const atual = await travaLe(m.uid);
   const d = (atual && atual.data) || {};
+  if (d.canc && !(d.estado === 'ok' && d.k === k)) return recusaCanc(d);   // 🚫 cancelada: não liga ticket (o mesmo ticket já ok segue ok)
   const dados = { ...meta({ ...d, ...m, uid: m.uid }), estado: 'ok', k, por: { acc: quem.acc, nome: limpaTxt(quem.nome, 120) }, em: agora, tok: '' };
   const insere = async () => {
     const r = await sbFetch('jirainsight_config', { method: 'POST', headers: { Prefer: 'return=minimal' },
@@ -251,6 +271,7 @@ export async function travaHoras(uid, k, quem, soltar, via = '', tentativa = 0) 
   if (!sb()) return { ok: true, semTrava: true };
   const atual = await travaLe(uid);
   const d = (atual && atual.data) || {};
+  if (d.canc && !soltar) return recusaCanc(d);       // 🚫 cancelada: nada de horas/convites (soltar a marca continua valendo)
   if (!atual || d.estado !== 'ok' || !d.k) return { ok: false, erro: 'A reunião não tem ticket vinculado.' };
   if (d.k !== k) return { ok: false, outro: pub(d), erro: `A reunião está ligada ao ticket ${d.k}, não ao ${k}.` };
   // O `updated_at` novo é SEMPRE diferente do lido: se a linha foi gravada neste mesmo milissegundo, dois pedidos
@@ -274,6 +295,51 @@ export async function travaHoras(uid, k, quem, soltar, via = '', tentativa = 0) 
   const v = via === 'auto' || via === 'manual' ? via : '';
   const dados = { ...d, horas: { acc: quem.acc, nome: limpaTxt(quem.nome, 120), em: agora, ...(v ? { via: v } : {}) } };
   return (await grava(dados)) ? { ok: true, marcado: true, trava: pub(dados) } : deNovo();
+}
+
+// 🚫 Registra (ou desfaz) que ESTA ocorrência da reunião não aconteceu (2026-12-13, GitHub #266). Qualquer pessoa
+// identificada registra e desfaz. A marca é gravada ANTES de qualquer efeito (Jira, convites) e ninguém é "dono" dela.
+//   registra   {ok:true, cancelada:true, trava, convites:{cancelados:n}|{erro}|null}   (convites só quando há ticket)
+//   já estava  {ok:true, ja:true, trava}                                              (idempotente; não cancela convites de novo)
+//   criando    {ok:false, criando:{…, minha}}                                         (reserva viva: alguém cria o ticket agora)
+//   desfaz     {ok:true, desfeita:true, trava} · sem marca: {ok:true, nada:true, trava|null}
+//   sem banco  {ok:false, semTrava:true, erro}
+// `deps.cancelaConvites({issue, inicio})` (injetada para a lib não importar o api/apontar.js) → {cancelados:n}; nunca lança.
+// A escrita é condicional (INSERT / PATCH filtrado pelo `updated_at` lido); corrida perdida relê até 2 vezes.
+export async function travaCancelar(m, quem, { motivo = '', desfazer = false } = {}, deps = {}, tentativa = 0) {
+  if (!sb()) return { ok: false, semTrava: true, erro: 'Sem a trava das reuniões não dá para registrar — use 🚫 ignorar.' };
+  const atual = await travaLe(m.uid);
+  const d = (atual && atual.data) || {};
+  const deNovo = () => (tentativa < 2 ? travaCancelar(m, quem, { motivo, desfazer }, deps, tentativa + 1) : { ok: false, erro: 'A reunião mudou no meio — tente de novo.' });
+  const agora = new Date(Math.max(Date.now(), atual ? msDe(atual.updated_at) + 1 : 0)).toISOString();
+  const filtro = atual ? `jirainsight_config?id=eq.${travaId(m.uid)}&updated_at=eq.${encodeURIComponent(atual.updated_at)}` : '';
+  const patch = async (dados) => (await sbRows(await sbFetch(filtro, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ data: dados, updated_at: agora }) }))).length > 0;
+  if (desfazer) {
+    if (!atual || !d.canc) return { ok: true, nada: true, trava: atual ? pub(d) : null };
+    const { canc, ...resto } = d; void canc;
+    return (await patch(resto)) ? { ok: true, desfeita: true, trava: pub(resto) } : deNovo();
+  }
+  if (atual && d.canc) return { ok: true, ja: true, trava: pub(d) };
+  const canc = { acc: quem.acc, nome: limpaTxt(quem.nome, 120), em: agora, motivo: limpaTxt(motivo, 200).trim() };
+  let dados;
+  if (!atual) dados = { ...meta(m), estado: 'nao', k: '', por: { acc: quem.acc, nome: limpaTxt(quem.nome, 120) }, em: agora, tok: '', canc };
+  else if (estadoDe(d) === 'criando') {
+    if (Date.now() - msDe(d.em) <= TRAVA_TTL_MS) return { ok: false, criando: { ...pub(d), minha: !!(d.por && d.por.acc === quem.acc) } };
+    dados = { ...meta({ ...d, ...m, uid: m.uid }), estado: 'nao', k: '', por: { acc: quem.acc, nome: limpaTxt(quem.nome, 120) }, em: agora, tok: '', canc };   // reserva vencida: assume
+  } else dados = { ...d, ...(d.dia ? {} : { dia: meta(m).dia }), canc };
+  if (!atual) {
+    const r = await sbFetch('jirainsight_config', { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify({ id: travaId(m.uid), data: dados, updated_at: agora }) });
+    if (!r.ok) {
+      if (r.status !== 409) throw new Error(`Supabase ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`);
+      return deNovo();
+    }
+  } else if (!(await patch(dados))) return deNovo();
+  podaDeVezEmQuando();
+  let convites = null;
+  if (dados.k && dados.dia && deps.cancelaConvites) {
+    try { convites = await deps.cancelaConvites({ issue: dados.k, inicio: dados.dia }); } catch (e) { convites = { erro: String((e && e.message) || e).slice(0, 160) }; }
+  }
+  return { ok: true, cancelada: true, trava: pub(dados), convites };
 }
 
 // Higiene: travas e alertas com mais de 120 dias saem (uma vez por partida a frio da função, na 1ª confirmação).
@@ -311,7 +377,7 @@ export async function alertasLer(email, cfg) {
   const avisos = (await alertasLeTudo(email)).avisos.filter((a) => a && uidOk(a.uid) && msDe(a.quando) >= corte
     && !(a.evId && ((vinc[a.evId] && vinc[a.evId].t) || ign[`e:${a.evId}`])) && !(a.serie && ign[`s:${a.serie}`]));
   const travas = await travasLer(avisos.map((a) => a.uid));
-  return { avisos: avisos.filter((a) => !(travas[a.uid] && travas[a.uid].estado === 'ok')) };
+  return { avisos: avisos.filter((a) => !(travas[a.uid] && (travas[a.uid].estado === 'ok' || travas[a.uid].canc))) };
 }
 // ✕ dispensar: sai da lista, mas o uid fica em `vistos` — a próxima varredura não traz o alerta de volta.
 export async function alertasDispensar(email, uid) {
@@ -442,7 +508,7 @@ export async function alertaFimDoDia({ desde, ate, ativos, cfg, dm, dry, painel 
   if (!cand.length) return out;
   // 1) trava: com ticket (ou alguém criando agora) → fora
   const travas = await travasLer(cand.map((c) => c.uid));
-  cand = cand.filter((c) => { const t = travas[c.uid]; return !(t && (t.estado === 'ok' || (t.estado === 'criando' && !t.vencida))); });
+  cand = cand.filter((c) => { const t = travas[c.uid]; return !(t && (t.estado === 'ok' || t.canc || (t.estado === 'criando' && !t.vencida))); });
   // ✂ desvinculada (lápide): o ticket recusado ainda tem a label e o título — não pode valer como "tem ticket"
   cand.forEach((c) => { if (travas[c.uid] && travas[c.uid].estado === 'nao') c.livre = true; });
   // 2) ticket criado FORA da trava: pela label da Agenda e pelo título + dia no Jira (o mesmo critério da tela)
