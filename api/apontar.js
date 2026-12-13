@@ -360,9 +360,8 @@ export async function convitesCancelaDe({ issue, inicio, titulo }) {
   if (!RE_ISSUE.test(k) || !RE_DATA.test(String(inicio || ''))) return { cancelados: 0, erro: 'Pedido inválido.' };
   // O MESMO texto que o 📝 (agConfirma) e a automação (agAutoHoras) gravam: `Reunião: ${título}`.slice(0,200). Convite avulso (📨) do mesmo
   // ticket e dia, de outra reunião, e o pedido do bot do Teams ("aponte…") não são desta reunião e ficam como estão.
-  const tit = String(titulo || '').trim();
-  if (!tit) return { cancelados: 0 };
-  const coment = `Reunião: ${tit}`.slice(0, 200);
+  if (!String(titulo || '').trim()) return { cancelados: 0 };   // aparado só para testar vazio: o texto gravado pelo navegador NÃO é aparado
+  const coment = `Reunião: ${String(titulo)}`.slice(0, 200);
   try {
     const r = await fetch(`${s.base}/rest/v1/${TABELA}?issue=eq.${encodeURIComponent(k)}&inicio=eq.${encodeURIComponent(String(inicio))}&status=eq.pendente&comentario=eq.${encodeURIComponent(coment)}&criado_por=neq.${encodeURIComponent(CONVITE_ORIGEM_BOT)}`, {
       method: 'PATCH', headers: { ...s.headers, Prefer: 'return=representation' },
