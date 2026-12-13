@@ -92,6 +92,7 @@ function chmEventoDe(c){
   const a=Date.parse(c.ini), b=Date.parse(c.fim); const dur=Math.max(1,b-a);
   let melhor=null, nota=0;
   evs.forEach(ev=>{ if(!ev||ev.diaTodo||ev.privado||!ev.inicio||!ev.fim) return;
+    if(typeof agCancelada==='function'&&agCancelada(ev)) return;   // 🚫 não aconteceu: a ligação vira avulsa
     const ea=Date.parse(ev.inicio+':00-03:00'), eb=Date.parse(ev.fim+':00-03:00'); if(isNaN(ea)||isNaN(eb)) return;
     const sob=Math.min(b,eb)-Math.max(a,ea);
     if(sob>0&&sob>=Math.min(300000,dur*0.5)&&sob>nota){ nota=sob; melhor=ev; } });

@@ -330,6 +330,7 @@
   .ag-modal .agm-extra-lista .chip,.chm-modal .chm-conv .chip,.chm-modal .chm-chips .chip{min-height:44px}
   .ag-modal .agm-extra-rm,.chm-modal .chm-conv-rm{min-width:44px;min-height:44px}
   .chm-modal .chm-tk,.chm-modal .check,.ag-modal .check{min-height:44px}
+  .agc-modal .check,.agc-modal .btn,.agc-modal input.alx-motivo{min-height:44px}
   #conteudo .tela-apontar .campo label,#conteudo .tela-rateio .campo label,#conteudo .tela-agenda .campo label,#conteudo .tela-chamadas .campo label,#mh-card .mts-tab th,#mh-card .mts-tab th.mts-d,#conteudo .tela-apontar .kpi .l,#conteudo .tela-apontar .ap-proj-cont,#conteudo .tela-apontar table.ap-tab th,#conteudo .tela-agenda .badge,#conteudo .tela-agenda .ag-ct-atras,#conteudo .tela-agenda .ag-ct-head>span,#conteudo .tela-chamadas code,#conteudo .tela-chamadas .chm-kpis .l,#conteudo .tela-rateio .rt-tab th,#mh-card .mts-hora,#mh-card .mts-blk{font-size:12px}
   #conteudo .tela-apontar .ap-filtros{gap:12px 16px;align-items:flex-end}
   #conteudo .tela-apontar .ap-filtros>.campo:has(.ap-chips){flex:1 1 300px;min-width:0}
@@ -377,6 +378,7 @@
   .ag-modal .agm-extra-lista .chip,.chm-modal .chm-conv .chip,.chm-modal .chm-chips .chip{min-height:44px}
   .ag-modal .agm-extra-rm,.chm-modal .chm-conv-rm{min-width:44px;min-height:44px}
   .chm-modal .chm-tk,.chm-modal .check,.ag-modal .check{min-height:44px}
+  .agc-modal .check,.agc-modal .btn,.agc-modal input.alx-motivo{min-height:44px}
   #conteudo .tela-apontar .campo label,#conteudo .tela-rateio .campo label,#conteudo .tela-agenda .campo label,#conteudo .tela-chamadas .campo label,#mh-card .mts-tab th,#mh-card .mts-tab th.mts-d,#conteudo .tela-apontar .kpi .l,#conteudo .tela-apontar .ap-proj-cont,#conteudo .tela-apontar table.ap-tab th,#conteudo .tela-agenda .badge,#conteudo .tela-agenda .ag-ct-atras,#conteudo .tela-agenda .ag-ct-head>span,#conteudo .tela-chamadas code,#conteudo .tela-chamadas .chm-kpis .l,#conteudo .tela-rateio .rt-tab th,#mh-card .mts-hora,#mh-card .mts-blk{font-size:12px}
   #conteudo .tela-apontar .ap-filtros{gap:12px 16px;align-items:flex-end}
   #conteudo .tela-apontar .ap-filtros>.campo:has(.ap-chips){flex:1 1 300px;min-width:0}

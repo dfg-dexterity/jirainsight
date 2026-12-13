@@ -14,10 +14,11 @@ import {
   cacheGet, cacheSetTTL, cacheClear, jiraBase, jiraSearchAll, json, configCompartilhada,
 } from './_lib/util.js';
 import { transferir } from './_lib/transferir.js';
+import { convitesCancelaDe } from './apontar.js';   // 🚫 convites pendentes do ticket+dia viram recusados
 import { identidade, sessaoDoPedido, credJira, idParaEscrever, respostaTokenInvalido } from './_lib/sessao.js';
 import { comMarca, marcaToca, medeResposta, cacheLe, cacheGrava } from './_lib/marcas.js';   // 🏷 marcas de mudança entre instâncias
 import {
-  graphToken, uidOk, travasLer, travaReservar, travaConfirmar, travaLiberar, travaHoras, travaDisponivel,
+  graphToken, uidOk, travasLer, travaReservar, travaConfirmar, travaLiberar, travaHoras, travaCancelar, travaDisponivel,
   alertasLer, alertasDispensar, achaTicketsReuniao, tituloBusca,
 } from './_lib/agenda.js';
 // Reexportada para o 🌐 portal (api/_lib/portal.js), que a importava daqui antes de ela ir para api/_lib/agenda.js.
@@ -234,6 +235,9 @@ async function conferirTickets(req, res, b) {
 //   confirmar { uid, k, titulo, dia, org }                   → {ok} | {ok:false, ja}   (ticket criado/vinculado)
 //   liberar   { uid[, desvincular] }                         → {ok}  (criação falhou / ✂ desvincular)
 //   horas     { uid, k[, soltar] }                           → {ok,marcado} | {ok:false, feito}  (⏱ as horas já saíram?)
+//   cancelar  { uid, titulo, dia, org[, motivo] }            → {ok,cancelada,trava,convites} | {ok,ja} | {ok:false, criando}  (🚫 ESTA ocorrência não aconteceu)
+//             { uid, desfazer:1 }                            → {ok,desfeita} | {ok,nada}   (qualquer pessoa identificada registra e desfaz; com a marca,
+//                                                              reservar/confirmar/horas recusam com {cancelada, erro} — formato v2 no api/_lib/agenda.js)
 // Sempre com a identidade verificada no Jira (/myself): a trava grava QUEM reservou — o navegador não escolhe o nome.
 async function agTrava(req, res, b) {
   const email = emailDoPedido(req, b);
@@ -254,6 +258,9 @@ async function agTrava(req, res, b) {
     const k = String(b.k || '').trim().toUpperCase();
     if (!RE_ISSUE.test(k)) return json(res, 400, { erro: 'Chave de ticket inválida.' });
     return json(res, 200, await travaConfirmar(m, k, quem, { migracao: !!b.migracao, tok: String(b.tok || '') }));
+  }
+  if (acao === 'cancelar') {   // 🚫 esta ocorrência não aconteceu (ou desfaz) — GitHub #266
+    return json(res, 200, await travaCancelar(m, quem, { motivo: String(b.motivo || ''), desfazer: !!b.desfazer }, { cancelaConvites: convitesCancelaDe }));
   }
   if (acao === 'liberar') return json(res, 200, await travaLiberar(uid, quem, !!b.desvincular, String(b.tok || '')));
   if (acao === 'horas') {   // ⏱ marca (ou solta) "as horas desta reunião já saíram" — uma vez por reunião

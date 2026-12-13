@@ -1471,7 +1471,14 @@ async function respondeConviteImpl(btn, recusa, opt, row, cid){
     const corpo=recusa?{recusarConvite:cid}:{confirmarConvite:cid};
     const j=await fetch('/api/apontar',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({...corpo,email:id.email,token:id.token})}).then(r=>r.json());
-    if(j.ok){
+    if(j.ok&&j.ja&&j.status==='recusado'&&!recusa){   // 🚫 o convite foi cancelado (a reunião não aconteceu) enquanto a lista estava aberta: nada foi lançado
+      resultado=true;
+      row.classList.add('feito'); fb.classList.add('ok'); fb.textContent='Convite cancelado — a reunião não aconteceu.';
+      estado.apontar.convites=(estado.apontar.convites||[]).filter(c=>c.id!==cid);
+      pintaBadgeConvites(estado.apontar.convites.length); pintaBadgeInbox();
+      if(!opt.lote) toast('Convite cancelado — a reunião não aconteceu.','warn');
+      _cvRedes=true;
+    } else if(j.ok){
       resultado=true;
       row.classList.add('feito');
       fb.classList.add('ok');

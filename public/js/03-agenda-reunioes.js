@@ -23,6 +23,9 @@ function agTickets(){ try{ return JSON.parse(localStorage.getItem(AG_TK_KEY))||{
 // ===========================================================================
 function agEvento(evId){ return ((estado.agenda.dados||{}).eventos||[]).find(x=>x.id===evId)||null; }
 function agTravaDe(ev){ const u=ev&&ev.uid; return u?((estado.agenda.travas||{})[u]||null):null; }
+// 🚫 (2026-12-13, #266) a ocorrência foi registrada como "não aconteceu": a marca `canc` mora na trava do servidor (03b-agenda-cancelar.js)
+function agCancDe(ev){ const tv=agTravaDe(ev); return (tv&&tv.canc&&tv.canc.acc)?tv.canc:null; }
+function agCancelada(ev){ return !!agCancDe(ev); }
 function agTravaMeta(ev){ return { uid:ev.uid, titulo:ev.titulo||'', dia:(ev.inicio||'').slice(0,10),
   org:{ email:((ev.organizador||{}).email)||'', nome:((ev.organizador||{}).nome)||'' } }; }
 function agTravaPost(corpo){
@@ -32,7 +35,7 @@ function agTravaPost(corpo){
 }
 function agGuardaTrava(ev, tv){ if(!ev||!ev.uid) return; const ag=estado.agenda; ag.travas=ag.travas||{};
   if(tv) ag.travas[ev.uid]=tv; else delete ag.travas[ev.uid];
-  if(tv&&tv.estado==='ok') agTiraAlerta(ev.uid);   // ⏰ a reunião ganhou ticket: o alerta do fim do dia sai do 📥 Inbox
+  if(tv&&(tv.estado==='ok'||tv.canc)) agTiraAlerta(ev.uid);   // ⏰ a reunião ganhou ticket (ou foi registrada como não realizada): o alerta do fim do dia sai do 📥 Inbox
 }
 // ⏰ Tira do 📥 Inbox (em memória) o alerta de fim do dia desta reunião — ganhou ticket ou foi ignorada.
 function agTiraAlerta(uid){ const ib=estado.inbox; if(!uid||!ib||!Array.isArray(ib.agAlertas)) return;
@@ -65,7 +68,7 @@ function agCarregaTravas(){
     if(ruim){ ag.travasErro=(ruim&&ruim.erro)||'falha ao ler as travas'; return; }
     ag.travasErro=''; ag.travas=Object.assign({},...js.map(j=>j.travas||{})); ag.semTrava=js.some(j=>j.semTrava); ag.travasLidas=true;
     setTimeout(()=>{ try{ agAutoHoras(); }catch(e){} }, 0);   // 🔁⏱ reunião recorrente que já terminou: as horas saem sozinhas
-    evs.forEach(ev=>{ const tv=ag.travas[ev.uid]; if(tv&&tv.estado==='ok') agTiraAlerta(ev.uid); });
+    evs.forEach(ev=>{ const tv=ag.travas[ev.uid]; if(tv&&(tv.estado==='ok'||tv.canc)) agTiraAlerta(ev.uid); });
     // Vínculo ANTIGO (da config, pela chave da MINHA agenda) vira trava — sem teto: é o que faz os colegas o enxergarem.
     // Se a reunião já tem OUTRO ticket registrado, avisa (uma vez por sessão) em vez de esconder o conflito.
     if(!ag.semTrava) evs.filter(ev=>((cfg.agendaTickets||{})[ev.id]||{}).t).forEach(ev=>{
@@ -103,6 +106,9 @@ function agMarcaTicket(evId,key,opts){
     agGuardaTrava(ev,{ estado:'ok', k:key, por:{ acc:(idApontar()||{}).accountId||'', nome:(idApontar()||{}).nome||'' }, em:new Date().toISOString() });
     agTravaPost(Object.assign({ agtrava:'confirmar', k:key, tok:(opts&&opts.tok)||'' }, agTravaMeta(ev))).then(c=>{
       if(c&&c.ok&&c.trava) agGuardaTrava(ev, c.trava);
+      else if(c&&c.cancelada){   // 🚫 registraram "não aconteceu": nada de fallback na config — a marca fica na trava e o vínculo não vale
+        agGuardaTrava(ev, Object.assign({}, antes||{}, { estado:(antes&&antes.estado)||'nao', canc:c.cancelada }));
+        toast(`⚠ ${String((c.cancelada&&c.cancelada.nome)||'Alguém').split(/\s+/)[0]} registrou que esta reunião não aconteceu — o ${key} não foi ligado a ela.`,'warn'); agRedesenhaTela(); }
       else if(c&&c.ja){ agGuardaTrava(ev, Object.assign({ estado:'ok' }, c.ja));
         toast(`⚠ "${String(ev.titulo).slice(0,40)}" já tinha o ticket ${c.ja.k}${c.ja.por&&c.ja.por.nome?` (de ${c.ja.por.nome})`:''} — o ${key} ficou só como vínculo seu.`,'warn'); agRedesenhaTela(); }
       else if(c&&c.criando){ agGuardaTrava(ev, Object.assign({ estado:'criando' }, c.criando));
@@ -296,7 +302,9 @@ function agOrgExterno(ev){
 //             convidado ficava "aguardando" sem poder apontar)
 //   'criando' sem ticket, mas outra pessoa reservou a reunião agora e está criando (some em 3 min se não confirmar)
 //   'ign'     marcada como "não precisa de ticket"
+//   'canc'    🚫 esta ocorrência não aconteceu (2026-12-13) — testada PRIMEIRO
 function agClasse(ev){
+  if(agCancelada(ev)) return 'canc';   // 🚫 não aconteceu: vale mais que 'ok' — nunca é pendência nem "com ticket"
   if(agTicketDe(ev.id)) return 'ok';
   if(agIgnorado(ev)) return 'ign';
   if(agCriandoOutro(ev)) return 'criando';
@@ -322,7 +330,7 @@ async function agAutoCria(){
   const evs=((ag.dados||{}).eventos||[]);
   const hoje=hojeSP();
   const alvos=evs.filter(ev=>!ev.privado && (ev.inicio||'').slice(0,10)===hoje
-    && !agTicketDe(ev.id) && agRegraDe(ev));
+    && !agTicketDe(ev.id) && !agCancelada(ev) && agRegraDe(ev));
   ag.autoRodou=true;
   if(!alvos.length) return;
   ag.autoRodando=true; if(agVistaAberta()) renderAgenda();
@@ -338,6 +346,7 @@ async function agAutoCria(){
     let tv=null;
     if(ev.uid){
       try{ tv=await agTravaPost(Object.assign({ agtrava:'reservar' }, agTravaMeta(ev))); }catch(e){ falhas.push(`${ev.titulo}: ${e.message||e}`); continue; }
+      if(tv&&tv.cancelada){ agGuardaTrava(ev, Object.assign({}, agTravaDe(ev)||{}, { estado:(agTravaDe(ev)||{}).estado||'nao', canc:tv.cancelada })); continue; }   // 🚫 não aconteceu: nada a criar e nada a reclamar
       if(tv&&tv.ja){ agGuardaTrava(ev, Object.assign({ estado:'ok' }, tv.ja)); continue; }
       if(tv&&tv.criando){ agGuardaTrava(ev, Object.assign({ estado:'criando' }, tv.criando)); continue; }
       if(!agReservaOk(tv)){ falhas.push(`${ev.titulo}: ${(tv&&tv.erro)||'não consegui reservar a reunião'}`); continue; }
@@ -392,6 +401,7 @@ function agAutoHorasAlvos(){
     if(ag.manualEmVoo&&ag.manualEmVoo[ev.uid]) return false;   // o 📝/👥 desta reunião está enviando agora, nesta aba
     const dia=(ev.inicio||'').slice(0,10); if(!dia||dia<AG_AUTO_HORAS_DESDE||dia>hoje||!agTerminou(ev)) return false;
     const tv=agTravaDe(ev);
+    if(tv&&tv.canc) return false;   // 🚫 a ocorrência não aconteceu: nem horas nem convites
     return !!(tv&&tv.estado==='ok'&&tv.k&&tv.por&&tv.por.acc===eu&&!tv.horas)&&(tent[ev.uid]||0)<3;
   });
 }
@@ -430,6 +440,7 @@ async function agAutoHoras(){
       let c=null;
       if(ag.manualEmVoo&&ag.manualEmVoo[ev.uid]) continue;   // o 📝/👥 manual começou a enviar esta reunião enquanto a rodada andava
       try{ c=await agTravaPost({ agtrava:'horas', uid:ev.uid, k:key, via:'auto' }); }catch(e){ c=null; }
+      if(c&&c.cancelada){ agGuardaTrava(ev, Object.assign({}, tv, { canc:c.cancelada })); continue; }   // 🚫 registrada por outra pessoa depois de a rodada começar: nada sai
       if(c&&c.feito){ agGuardaTrava(ev, Object.assign({}, tv, { horas:c.feito })); continue; }
       if(!(c&&c.ok&&c.marcado)){ ag.autoHorasTent[ev.uid]=(ag.autoHorasTent[ev.uid]||0)+1; continue; }   // trava ainda confirmando, rede…: tenta de novo (até 3×)
       agGuardaTrava(ev, c.trava||Object.assign({}, tv, { horas:{ acc:id.accountId, nome:id.nome||'', em:new Date().toISOString(), via:'auto' } }));
@@ -617,6 +628,7 @@ function agExtraRemove(acc){ const m=_agM; if(!m||!m.extras) return; const x=m.e
   if(x) toast(`✕ ${x.nome} saiu da lista de convites`,'ok'); }
 function agAbreTicket(evId, fixo){
   const ev=((estado.agenda.dados||{}).eventos||[]).find(x=>x.id===evId); if(!ev) return;
+  if(agCancelada(ev)&&typeof agcAbre==='function'){ agcAbre(evId); return; }   // 🚫 não aconteceu: o 📝 vira o registro (quem, quando, ↩ desfazer)
   _agM={ evId, fixo:fixo||'', durModo:'agendada', manualTxt:'', extras:[], extraBusca:'' };
   // O placeholder já nasce com .ag-modal: é o que agAgModalAberto() confere antes de qualquer redesenho.
   abreModal('<div class="ag-modal"><h2>📝 Ticket da reunião</h2><div class="estado">Carregando…</div></div>');
@@ -637,6 +649,8 @@ function agConfereTravaModal(ev){
   agTravaPost({ agtrava:'ler', uids:[ev.uid] }).then(j=>{
     if(!(j&&j.ok)||_agM!==m) return;
     const tv=(j.travas||{})[ev.uid]||null; agGuardaTrava(ev, tv);
+    if(tv&&tv.canc&&agAgModalAberto()){   // 🚫 alguém registrou que a reunião não aconteceu enquanto o 📝 estava aberto
+      _agM=null; fechaModal(); toast(`🚫 ${String(tv.canc.nome||'Alguém').split(/\s+/)[0]} registrou que "${String(ev.titulo||'').slice(0,40)}" não aconteceu — nada a criar.`,'warn'); if(agVistaAberta()) renderAgenda(); return; }
     if(tv&&tv.estado==='ok'&&tv.k&&!m.fixo) agJaCriado(m, tv);
     agAtualizaModal(); if(agVistaAberta()) renderAgenda();
   }).catch(()=>{});
@@ -817,6 +831,9 @@ async function agConfirma(){
         if(fb){ fb.className='ap-fb'; fb.textContent='🔒 Reservando a reunião…'; }
         tv=await agTravaPost(Object.assign({ agtrava:'reservar' }, agTravaMeta(ev)));
         if(_agM!==m||!agAgModalAberto()){ if(tv&&tv.reservado) agTravaPost({ agtrava:'liberar', uid:ev.uid }).catch(()=>{}); return; }
+        if(tv&&tv.cancelada){   // 🚫 registraram que a reunião não aconteceu (aba antiga ou outro aparelho): nada é criado
+          agGuardaTrava(ev, Object.assign({}, agTravaDe(ev)||{}, { estado:(agTravaDe(ev)||{}).estado||'nao', canc:tv.cancelada })); if(agVistaAberta()) renderAgenda();
+          throw new Error(tv.erro||'Esta reunião foi registrada como não realizada — desfaça na Agenda para criar o ticket.'); }
         if(tv&&tv.ja){   // alguém criou primeiro: nada é criado — o 📝 vira "aponte no ticket que já existe"
           agGuardaTrava(ev, Object.assign({ estado:'ok' }, tv.ja)); agJaCriado(m, Object.assign({ estado:'ok' }, tv.ja)); agAtualizaModal();
           const fb2=document.getElementById('agm-fb'); if(fb2){ fb2.hidden=false; fb2.className='ap-fb'; fb2.textContent=`✋ ${(tv.ja.por&&tv.ja.por.nome)||'Outra pessoa'} criou o ticket ${tv.ja.k} agora há pouco — nada foi criado de novo. Confira quem aponta e confirme.`; }
@@ -857,6 +874,9 @@ async function agConfirma(){
       if(ev.uid&&tv&&!tv.semTrava){
         const c=await agTravaPost(Object.assign({ agtrava:'confirmar', k:key, tok:tv.tok }, agTravaMeta(ev))).catch(()=>null);
         if(c&&c.ok&&c.trava) agGuardaTrava(ev, c.trava);
+        else if(c&&c.cancelada){   // 🚫 registraram "não aconteceu" enquanto o ticket era criado: ele ficou solto
+          agGuardaTrava(ev, Object.assign({}, agTravaDe(ev)||{}, { canc:c.cancelada })); if(agVistaAberta()) renderAgenda();
+          throw new Error(`${c.erro||'A reunião foi registrada como não realizada.'} O ticket ${key} que você criou ficou solto no Jira — cancele ou 🔗 transfira.`); }
         else if(c&&(c.ja||c.criando)){
           // Enquanto você criava, a reunião ficou com OUTRO ticket (a sua reserva venceu e alguém assumiu): o seu ficou
           // solto no Jira. Nada de convites nele — o 📝 vira "aponte no ticket da reunião".
@@ -886,6 +906,7 @@ async function agConfirma(){
       if(ev.uid&&estado.agenda.semTrava===false&&tvM&&tvM.estado==='ok'&&tvM.k===key&&tvM.por&&tvM.por.acc===id.accountId){
         let c=null; try{ c=await agTravaPost({ agtrava:'horas', uid:ev.uid, k:key, via:'manual' }); }catch(e){ c=null; }
         if(c&&c.ok&&c.marcado){ marquei=true; agGuardaTrava(ev, c.trava||Object.assign({}, tvM, { horas:{ acc:id.accountId, nome:id.nome||'', em:new Date().toISOString(), via:'manual' } })); }
+        else if(c&&c.cancelada){ agGuardaTrava(ev, Object.assign({}, tvM, { canc:c.cancelada })); if(agVistaAberta()) renderAgenda(); throw new Error(c.erro||'Esta reunião foi registrada como não realizada — nada foi enviado.'); }   // 🚫
         else if(c&&c.feito){
           agGuardaTrava(ev, Object.assign({}, tvM, { horas:c.feito }));
           if(c.feito.via==='auto'&&Date.now()-(Date.parse(c.feito.em||'')||0)<AG_AUTO_HORAS_FOLGA_MS)
@@ -1044,7 +1065,7 @@ function renderAgenda(){
   //   ⏳ sendo criadas — outra pessoa reservou a reunião agora (🔒 trava; some em 3 min se não confirmar)
   //   ✓ com ticket · 🚫 ignoradas (recolhidos: são a maior parte do ruído)
   const naoPriv=evs.filter(ev=>!ev.privado);
-  const grupos={ ok:[], minha:[], criando:[], ign:[] };
+  const grupos={ ok:[], minha:[], criando:[], ign:[], canc:[] };
   naoPriv.forEach(ev=>grupos[agClasse(ev)].push(ev));
   const pend=grupos.minha;
   const pendPass=pend.filter(ev=>(ev.inicio||'').slice(0,10)<hoje);
@@ -1107,7 +1128,7 @@ function renderAgenda(){
       :`<button class="btn primario" data-ag-criar="${escA(ev.id)}" data-tip="Qualquer participante da Dexterity cria: quem criar primeiro trava a reunião — os outros veem o ticket e só apontam">📝 Criar/vincular</button>`
         +(colega&&!av?`<button class="btn" data-ag-avisar="${escA(ev.id)}" data-tip="Deixa um aviso 'reunião sem ticket' no 📥 Inbox de quem organizou (no fim do dia ele recebe o alerta de qualquer jeito)">📨 avisar quem organizou</button>`:'')
         +`${ctAuto(ev)}${ctIgnorar(ev)}`;
-    return ctRow(`<strong>${esc(ev.titulo)}</strong> ${ctQuando(ev)}`, ctOrg(ev), situ, acao);
+    return ctRow(`<strong>${esc(ev.titulo)}</strong> ${ctQuando(ev)}`, ctOrg(ev), situ, acao+agcBotaoHTML(ev));
   };
   // ⏳ Outra pessoa reservou a reunião e está criando o ticket agora (🔒) — ninguém mais cria em paralelo.
   const linhaCriando=(ev)=>{
@@ -1122,9 +1143,18 @@ function renderAgenda(){
     const quem=ev.meu?'Você (organizou)':orgExt(ev)?'Organizador externo':`${esc(String((ev.organizador&&(ev.organizador.nome||ev.organizador.email))||'').split(' ')[0])} (organizou)`;
     const situ=`<span class="ag-ct-ok">✓ criado</span> <a href="${jiraBase()}/browse/${encodeURIComponent(tk.t)}" target="_blank" rel="noopener">${esc(tk.t)} ↗</a>${tk.por?` <span class="muted small" data-tip="Quem criou o ticket">por ${esc(String(tk.por).split(' ')[0])}</span>`:''}`;
     const souDono=agSouDonoTicket(ev);
-    const acao=(souDono?`<button class="btn" data-ag-convidar="${escA(ev.id)}">👥 convidar</button>`:`<button class="btn" data-ag-convidar="${escA(ev.id)}" data-tip="O ticket é de outra pessoa (que já convidou o time) — aponte as SUAS horas nele">⏱ apontar</button>`)+ctAuto(ev)+ctDesv(ev);
+    const acao=(souDono?`<button class="btn" data-ag-convidar="${escA(ev.id)}">👥 convidar</button>`:`<button class="btn" data-ag-convidar="${escA(ev.id)}" data-tip="O ticket é de outra pessoa (que já convidou o time) — aponte as SUAS horas nele">⏱ apontar</button>`)+ctAuto(ev)+ctDesv(ev)+agcBotaoHTML(ev);
     return ctRow(`<strong>${esc(ev.titulo)}</strong> ${ctQuando(ev)}`, quem, situ, acao);
   };
+  // 🚫 Não aconteceram (2026-12-13, #266) — a ocorrência foi registrada como não realizada: fora da cobrança, com ↩ desfazer.
+  const linhaCanc=(ev)=>{
+    const c=agCancDe(ev)||{}; const tk=agTicketDe(ev.id); const dia=(ev.inicio||'').slice(0,10);
+    const quando=agcQuandoTxt(c);
+    const situ=tk?`<span class="ag-ct-ok">✓ ${esc(tk.t)}</span> <a href="${jiraBase()}/browse/${encodeURIComponent(tk.t)}" target="_blank" rel="noopener">${esc(tk.t)} ↗</a>`:'<span class="muted small">sem ticket</span>';
+    return ctRow(`<strong>${esc(ev.titulo)}</strong> <span class="muted small">· ${esc(alxDataBR(dia))}${dia===hoje?' · <b>hoje</b>':''}</span> ${agcSeloHTML(ev)}`,
+      `🚫 por ${esc(agcQuem(c))}${quando?` em ${esc(quando)}`:''}${c.motivo?` · <i>${esc(c.motivo)}</i>`:''}`, situ, agcBotaoHTML(ev));
+  };
+  const linhasCanc=grupos.canc.slice().sort((x,y)=>String(y.inicio||'').localeCompare(String(x.inicio||''))).map(linhaCanc).join('');
   // 🚫 Ignoradas — agrupadas pela CHAVE (a série aparece uma vez, não uma por dia).
   const ignChaves={};
   grupos.ign.forEach(ev=>{ const k=agIgnChave(ev); (ignChaves[k]=ignChaves[k]||{ ev, n:0 }).n++; });
@@ -1162,12 +1192,15 @@ function renderAgenda(){
       <span class="ag-ct-kpi ${pend.length?'w':'t'}">⚠ <b>${pend.length}</b> sem ticket</span>
       ${criando.length?`<span class="ag-ct-kpi">⏳ <b>${criando.length}</b> sendo criada(s)</span>`:''}
       <span class="ag-ct-kpi t">✓ <b>${grupos.ok.length}</b> com ticket</span>
+      ${grupos.canc.length?`<span class="ag-ct-kpi" data-agc-kpi>🚫 <b>${grupos.canc.length}</b> não aconteceu</span>`:''}
       ${grupos.ign.length?`<span class="ag-ct-kpi">🚫 <b>${Object.keys(ignChaves).length}</b> ignorada(s)</span>`:''}
     </div>
     ${blocoMinhas}
     ${blocoCriando}
     ${grupos.ok.length?secao('ok',`✓ Com ticket <span class="muted small">· ${grupos.ok.length} reunião(ões) resolvida(s) — nada a fazer</span>`,
       ctTab('Quem criou','Ticket',grupos.ok.map(linhaOk).join(''))):''}
+    ${linhasCanc?secao('canc',`🚫 Não aconteceram <span class="muted small">· ${grupos.canc.length} ocorrência(s) registradas como não realizadas — fora da cobrança</span>`,
+      ctTab('Quando e quem registrou','Ticket',linhasCanc)):''}
     ${linhasIgn?secao('ign',`🚫 Ignoradas <span class="muted small">· ${Object.keys(ignChaves).length} reunião(ões) que não viram ticket</span>`,
       ctTab('O que é','Situação',linhasIgn)):''}
   </div>`:'';
@@ -1180,17 +1213,21 @@ function renderAgenda(){
         :'<span class="badge" data-tip="Você foi convidado(a)">convidado</span>';
       const tk=agTicketDe(ev.id);
       const priv=!!ev.privado;
-      const ign=!priv&&!tk&&agIgnorado(ev);
-      const criandoOutro=!priv&&!tk&&!ign&&agCriandoOutro(ev);
+      const canc=!priv&&agCancelada(ev);   // 🚫 registrada como não realizada: selo + linha riscada, sem criar/convidar
+      const ign=!priv&&!tk&&!canc&&agIgnorado(ev);
+      const criandoOutro=!priv&&!tk&&!ign&&!canc&&agCriandoOutro(ev);
       const selo=priv?'<span class="badge" data-tip="Evento particular — não precisa de ticket">🔒 particular</span>'
+        :canc?agcSeloHTML(ev)
         :(tk?'':ign?'<span class="badge" data-tip="Marcada como &quot;não precisa de ticket&quot; no 🎫 Controle de tickets — sai das pendências">🚫 ignorada</span>'
           :criandoOutro?`<span class="badge ag-b-criando" data-tip="Outra pessoa reservou esta reunião e está criando o ticket agora — em instantes ele aparece aqui">⏳ ${esc(String(((agTravaDe(ev)||{}).por||{}).nome||'alguém').split(' ')[0])} está criando</span>`
           :'<span class="badge ms-b-atra" data-tip="Qualquer participante da Dexterity cria: quem criar primeiro trava a reunião — os outros veem o ticket e só apontam">⚠ sem ticket — qualquer participante cria</span>');
-      const acao=tk
+      const acao=canc
+        ?`${tk?`<a class="btn" href="${jiraBase()}/browse/${encodeURIComponent(tk.t)}" target="_blank" rel="noopener">✓ ${esc(tk.t)} ↗</a>`:''}${agcBotaoHTML(ev)}`
+        :(tk
         ?`<a class="btn" href="${jiraBase()}/browse/${encodeURIComponent(tk.t)}" target="_blank" rel="noopener">✓ ${esc(tk.t)} ↗</a>${tk.por?`<div class="muted small" data-tip="Quem criou o ticket">por ${esc(String(tk.por).split(' ')[0])}</div>`:''}${agSouDonoTicket(ev)?`<button class="btn" data-ag-convidar="${escA(ev.id)}" data-tip="Convidar (mais) participantes para apontar as horas desta reunião">👥 convidar</button>`:`<button class="btn" data-ag-convidar="${escA(ev.id)}" data-tip="O ticket é de outra pessoa (que já convidou o time) — aponte as SUAS horas nele">⏱ apontar</button>`}${ctDesv(ev)}`
         :criandoOutro?`<button class="btn" data-ag-travas="1" data-tip="Confere de novo quem criou o ticket desta reunião">↻ conferir</button>`
-        :`<button class="btn ${priv||ign?'':'primario'}" data-ag-criar="${escA(ev.id)}" data-tip="Escolha o projeto (ou vincule a um ticket existente) e convide os participantes para apontar — quem criar primeiro trava a reunião">📝 Criar/vincular ticket</button>`;
-      return `<div class="ag-ev${dia<hoje?' ag-passado':''}">
+        :`<button class="btn ${priv||ign?'':'primario'}" data-ag-criar="${escA(ev.id)}" data-tip="Escolha o projeto (ou vincule a um ticket existente) e convide os participantes para apontar — quem criar primeiro trava a reunião">📝 Criar/vincular ticket</button>`)+(canc?'':agcBotaoHTML(ev));
+      return `<div class="ag-ev${dia<hoje?' ag-passado':''}${canc?' ag-canc':''}">
         <div class="ag-hora">${esc(hora)}</div>
         <div class="ag-info"><strong>${esc(ev.titulo)}</strong> ${badge} ${selo}<br>
           <span class="muted small">${esc(ev.organizador.nome||ev.organizador.email)} · 👥 ${ev.participantes}${ev.local?` · ${esc(ev.local.slice(0,40))}`:''}${ev.link?` · <a href="${escA(ev.link)}" target="_blank" rel="noopener">entrar ↗</a>`:''}</span></div>
@@ -1216,6 +1253,7 @@ function renderAgenda(){
       <span class="ag-ct-kpi ${pend.length?'w':'t'}">⚠ <b>${pend.length}</b> sem ticket</span>
       ${criando.length?`<span class="ag-ct-kpi">⏳ <b>${criando.length}</b> sendo criada(s)</span>`:''}
       <span class="ag-ct-kpi t">✓ <b>${grupos.ok.length}</b> com ticket</span>
+      ${grupos.canc.length?`<span class="ag-ct-kpi" data-agc-kpi>🚫 <b>${grupos.canc.length}</b> não aconteceu</span>`:''}
       ${grupos.ign.length?`<span class="ag-ct-kpi">🚫 <b>${Object.keys(ignChaves).length}</b> ignorada(s)</span>`:''}
       <button class="btn ${pend.length?'primario':''}" data-ag-goto-ctrl="1" data-tip="Abre a aba 🎫 Controle de tickets: as reuniões sem ticket (qualquer participante cria), as que estão sendo criadas, ignorar e desvincular">Abrir o controle →</button></div>`:'';
   cont.replaceChildren(el(`<div class="tela-agenda">

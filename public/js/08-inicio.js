@@ -812,6 +812,7 @@ function renderAcoes(){
       .sort((x,y)=>String(x.inicio||'').localeCompare(String(y.inicio||'')));
     const evRow=(ev)=>{ const tk2=agTicketDe(ev.id);
       const selo=ev.privado?'<span class="badge" data-tip="Evento particular">🔒</span>'
+        :(typeof agCancelada==='function'&&agCancelada(ev)&&typeof agcSeloHTML==='function')?agcSeloHTML(ev)
         :(tk2?`<span class="badge com-horas" data-tip="Ticket da reunião — aponte nele">✓ ${esc(tk2.t)}</span>`
         :agIgnorado(ev)?'<span class="badge" data-tip="Marcada como &quot;não precisa de ticket&quot; na Agenda">🚫 ignorada</span>'
         :'<span class="badge ms-b-atra" data-tip="Reunião ainda sem ticket — crie na Agenda">⚠ sem ticket</span>');
