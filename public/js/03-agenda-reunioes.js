@@ -106,6 +106,9 @@ function agMarcaTicket(evId,key,opts){
     agGuardaTrava(ev,{ estado:'ok', k:key, por:{ acc:(idApontar()||{}).accountId||'', nome:(idApontar()||{}).nome||'' }, em:new Date().toISOString() });
     agTravaPost(Object.assign({ agtrava:'confirmar', k:key, tok:(opts&&opts.tok)||'' }, agTravaMeta(ev))).then(c=>{
       if(c&&c.ok&&c.trava) agGuardaTrava(ev, c.trava);
+      else if(c&&c.cancelada){   // 🚫 registraram "não aconteceu": nada de fallback na config — a marca fica na trava e o vínculo não vale
+        agGuardaTrava(ev, Object.assign({}, antes||{}, { estado:(antes&&antes.estado)||'nao', canc:c.cancelada }));
+        toast(`⚠ ${String((c.cancelada&&c.cancelada.nome)||'Alguém').split(/\s+/)[0]} registrou que esta reunião não aconteceu — o ${key} não foi ligado a ela.`,'warn'); agRedesenhaTela(); }
       else if(c&&c.ja){ agGuardaTrava(ev, Object.assign({ estado:'ok' }, c.ja));
         toast(`⚠ "${String(ev.titulo).slice(0,40)}" já tinha o ticket ${c.ja.k}${c.ja.por&&c.ja.por.nome?` (de ${c.ja.por.nome})`:''} — o ${key} ficou só como vínculo seu.`,'warn'); agRedesenhaTela(); }
       else if(c&&c.criando){ agGuardaTrava(ev, Object.assign({ estado:'criando' }, c.criando));

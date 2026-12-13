@@ -353,13 +353,18 @@ export async function conviteRecusaBot(id, accountId, { ver = false } = {}) {
 // 🚫 Reunião que NÃO aconteceu (GitHub #266): os convites PENDENTES daquele ticket naquele dia viram recusados (a coluna `inicio` é
 // AAAA-MM-DD, a mesma do pedido). Confirmados (worklog já lançado) nunca mudam. Nunca lança — falha vira {erro}.
 // → {cancelados:n} | {cancelados:0, erro}
-export async function convitesCancelaDe({ issue, inicio }) {
+export async function convitesCancelaDe({ issue, inicio, titulo }) {
   const s = sb();
   const k = String(issue || '').trim().toUpperCase();
   if (!s) return { cancelados: 0, erro: 'Sem a configuração compartilhada (Supabase).' };
   if (!RE_ISSUE.test(k) || !RE_DATA.test(String(inicio || ''))) return { cancelados: 0, erro: 'Pedido inválido.' };
+  // O MESMO texto que o 📝 (agConfirma) e a automação (agAutoHoras) gravam: `Reunião: ${título}`.slice(0,200). Convite avulso (📨) do mesmo
+  // ticket e dia, de outra reunião, e o pedido do bot do Teams ("aponte…") não são desta reunião e ficam como estão.
+  const tit = String(titulo || '').trim();
+  if (!tit) return { cancelados: 0 };
+  const coment = `Reunião: ${tit}`.slice(0, 200);
   try {
-    const r = await fetch(`${s.base}/rest/v1/${TABELA}?issue=eq.${encodeURIComponent(k)}&inicio=eq.${encodeURIComponent(String(inicio))}&status=eq.pendente`, {
+    const r = await fetch(`${s.base}/rest/v1/${TABELA}?issue=eq.${encodeURIComponent(k)}&inicio=eq.${encodeURIComponent(String(inicio))}&status=eq.pendente&comentario=eq.${encodeURIComponent(coment)}&criado_por=neq.${encodeURIComponent(CONVITE_ORIGEM_BOT)}`, {
       method: 'PATCH', headers: { ...s.headers, Prefer: 'return=representation' },
       body: JSON.stringify({ status: 'recusado', erro: 'reunião não realizada', updated_at: new Date().toISOString() }),
     });
