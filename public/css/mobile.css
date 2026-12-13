@@ -639,6 +639,10 @@
   /* modal "Ticket da reunião": o nome não se espreme ao lado da explicação */
   .ag-modal .check{flex-wrap:wrap;row-gap:0;min-height:36px}
   #rg-pessoas .check input,.ag-modal .check input,#rg-teams{width:18px;height:18px;margin:0}
+  /* 🚫 modal "não aconteceu" (03b): mesma folga do modal do ticket da reunião */
+  .agc-modal .check{flex-wrap:wrap;row-gap:0;min-height:36px}
+  .agc-modal .check input{width:18px;height:18px;margin:0}
+  .agc-modal .badge,.tela-agenda .agc-selo{font-size:12px}
 }
 @media (pointer:coarse) and (max-width:760px){
   /* chips de filtro/atalho/visualização com altura de dedo nas telas deste grupo */
@@ -651,6 +655,9 @@
   .tela-apontar .ap-proj-head{min-height:44px}
   .tela-rateio .rt-step{min-width:38px;min-height:38px}
   .tela-agenda .ag-sec>summary{min-height:44px;box-sizing:border-box}
+  /* 🚫 não aconteceu (03b): botão da linha e campo do modal com altura de dedo; 16px no campo evita o zoom do iOS */
+  .tela-agenda .agc-btn,.agc-modal .btn{min-height:44px;box-sizing:border-box}
+  .agc-modal input.alx-motivo{min-height:44px;font-size:16px;box-sizing:border-box}
 }
 @media (pointer:coarse){
   /* modal "Ticket da reunião": chips da busca ➕ e o ✕ de tirar da lista com altura de dedo — em qualquer tela

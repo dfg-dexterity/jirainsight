@@ -609,6 +609,17 @@
   .ag-passado{opacity:.62}
   .ag-acao .btn{white-space:nowrap}
   @media (max-width:600px){ .ag-ev{grid-template-columns:1fr;gap:4px} .ag-acao{justify-self:start} }
+  /* 🚫 "Esta ocorrência não aconteceu" (2026-12-13, #266): selo, linha riscada e o modal do registro */
+  .badge.agc-selo{background:rgba(100,116,139,.16);color:#475569;font-weight:600}
+  :root[data-theme="dark"] .badge.agc-selo{background:rgba(148,163,184,.18);color:#CBD5E1}
+  .ag-ev.ag-canc .ag-info strong{text-decoration:line-through;text-decoration-thickness:1px}
+  .ag-ev.ag-canc{opacity:.78}
+  .ag-acao .agc-btn,.ag-ct-acao .agc-btn{white-space:nowrap}
+  .agc-modal{max-width:520px}
+  .agc-modal .agc-lin{margin-top:10px;line-height:1.5}
+  .agc-modal label.check.agc-lin{display:flex;align-items:center;gap:8px;font-size:13.5px}
+  .agc-modal .agc-res .agc-lin:first-child{margin-top:12px}
+  .hj-lt-ev.canc{opacity:.6;border-left-color:var(--muted2);background:var(--cartao2)} .hj-lt-ev.canc .hj-lt-ev-t{text-decoration:line-through}
 
   /* Planejado × Realizado por épico (barras pareadas) */
   .pe-list{display:flex;flex-direction:column;gap:10px}
