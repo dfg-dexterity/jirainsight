@@ -173,8 +173,13 @@ function hjEventosDia(d){
   const evs=((estado.agenda.dados||{}).eventos)||[];
   return evs.filter(ev=>ev&&(ev.inicio||'').slice(0,10)===d&&!ev.cancelado).sort((a,b)=>String(a.inicio).localeCompare(String(b.inicio)));
 }
+// 🚫 Eventos que de fato acontecem: sem as ocorrências registradas como "não aconteceu" (03b). Capacidade, lacunas e sugestões leem daqui; a linha do tempo desenha as canceladas à parte.
+function hjCancel(ev){ return typeof agCancelada==='function'&&agCancelada(ev); }
+function hjEventosAtivos(d){ return hjEventosDia(d).filter(ev=>!hjCancel(ev)); }
+// O item do dia ligado a uma reunião cancelada não ocupa o horário (o bloco dele era o da própria reunião).
+function hjItemDeCancelada(it){ if(!it||!it.ev) return false; const ev=(((estado.agenda.dados||{}).eventos)||[]).find(e=>e&&e.id===it.ev); return !!ev&&hjCancel(ev); }
 function hjAgendaCobre(d){ const ag=estado.agenda.dados; return !!(ag&&Array.isArray(ag.eventos)&&(!ag.de||d>=ag.de)&&(!ag.ate||d<=ag.ate)); }
-function hjReunioesSeg(d){ return hjEventosDia(d).filter(ev=>!ev.diaTodo).reduce((s,ev)=>s+agDuracaoSeg(ev),0); }
+function hjReunioesSeg(d){ return hjEventosAtivos(d).filter(ev=>!ev.diaTodo).reduce((s,ev)=>s+agDuracaoSeg(ev),0); }
 function hjEvTicket(ev, d){ if(!ev) return ''; const t=agTicketDe(ev.id); if(t&&t.t) return t.t; const a=agAchadoDe(ev.id); if(a&&a.k) return a.k;
   const it=hjItens(d||hjD()).find(i=>i.ev===ev.id&&i.k); return it?it.k:''; }   // o item do dia ligado à reunião também vale
 // Meus worklogs do dia (janela do Apontar + o que esta sessão apontou), com a hora quando o worklog tem.
@@ -189,8 +194,8 @@ function hjItemFim(it){ const a=hjMin(it.ini); if(a==null) return null; return a
 // Intervalos ocupados (reuniões + blocos) e as lacunas do expediente (≥ 30 min).
 function hjOcupados(d, semItem){
   const oc=[];
-  hjEventosDia(d).forEach(ev=>{ if(ev.diaTodo) return; const a=hjMin((ev.inicio||'').slice(11,16)), b=hjMin((ev.fim||'').slice(11,16)); if(a!=null&&b!=null&&b>a) oc.push({ a, b, tipo:'ev', ev }); });
-  hjItens(d).forEach(it=>{ if(it.feito||it.movido||!it.ini||it.id===semItem) return; const a=hjMin(it.ini), b=hjItemFim(it); if(a!=null&&b!=null) oc.push({ a, b, tipo:'it', it }); });
+  hjEventosAtivos(d).forEach(ev=>{ if(ev.diaTodo) return; const a=hjMin((ev.inicio||'').slice(11,16)), b=hjMin((ev.fim||'').slice(11,16)); if(a!=null&&b!=null&&b>a) oc.push({ a, b, tipo:'ev', ev }); });
+  hjItens(d).forEach(it=>{ if(it.feito||it.movido||!it.ini||it.id===semItem||hjItemDeCancelada(it)) return; const a=hjMin(it.ini), b=hjItemFim(it); if(a!=null&&b!=null) oc.push({ a, b, tipo:'it', it }); });
   return oc.sort((x,y)=>x.a-y.a);
 }
 function hjLacunas(d){
@@ -257,7 +262,7 @@ function hjSugestoes(d){
   [gV,gH,gP,gA].forEach(g=>{ if(g.itens.length) grupos.push(g); });
   // 📅 reuniões do dia (as que precisam de ticket/apontamento)
   if(hjAgendaCobre(d)){ const g={ id:'reuniao', rot:'📅 Reuniões de hoje', itens:[] };
-    hjEventosDia(d).forEach(ev=>{ if(ev.diaTodo||ev.privado||agIgnorado(ev)) return;
+    hjEventosAtivos(d).forEach(ev=>{ if(ev.diaTodo||ev.privado||agIgnorado(ev)) return;
       add(g,{ k:hjEvTicket(ev), t:ev.titulo||'', p:'', est:agDuracaoSeg(ev), orig:'reuniao', ev:ev.id, ini:(ev.inicio||'').slice(11,16), why:`${(ev.inicio||'').slice(11,16)}–${(ev.fim||'').slice(11,16)}${hjEvTicket(ev)?'':' · sem ticket'}` }); });
     if(g.itens.length) grupos.push(g); }
   // 🕑 recentes (onde apontei nos últimos 14 dias)
@@ -903,7 +908,7 @@ function hjCardKpis(d, res){
   const kp=(ic,rot,val,sub,cls)=>`<div class="hj-kpi ${cls||''}"><div class="hj-kpi-r">${ic} ${esc(rot)}</div><div class="hj-kpi-v">${val}</div><div class="hj-kpi-s muted small">${sub||''}</div></div>`;
   return `<div class="hj-kpis">
     ${kp('🧭','Capacidade', hjH(res.cap), res.cap?`livre ${hjH(res.livre)} fora das reuniões`:'sem capacidade (folga, feriado ou ausência)', res.cap?'':'off')}
-    ${kp('📅','Reuniões', res.reun==null?'—':hjH(res.reun), res.reun==null?'agenda não carregada':`${hjEventosDia(d).filter(e=>!e.diaTodo).length} evento(s)`)}
+    ${kp('📅','Reuniões', res.reun==null?'—':hjH(res.reun), res.reun==null?'agenda não carregada':`${hjEventosAtivos(d).filter(e=>!e.diaTodo).length} evento(s)`)}
     ${kp('✅','Planejado', hjH(res.plan), res.acima?`⚠ ${hjH(res.acima)} acima do que cabe`:`${res.feitos}/${res.n} feitos`, res.acima?'aten':'')}
     ${kp('⏱','Apontado', `${hjH(res.ap)} <span class="muted small">de ${hjH(res.meta)}</span>`, `<span class="hj-prog"><i style="width:${pc}%"></i></span> ${pc}%`, res.ap>=res.meta?'ok':'')}
   </div>`;
@@ -923,7 +928,7 @@ function hjItemHTML(d, it, idx, ctx){
       ${tk?aphLinhaHTML(tk):''}
       <div class="hj-sub">${it.p?`<span class="badge hj-p" title="${escA(it.p)}">${esc(projNome(it.p))}</span>`:''}<span class="badge hj-orig">${esc(HJ_ORIG_ROT[it.orig]||it.orig)}</span>
         ${it.ini?`<button class="badge hj-bloco${conf?' conf':''}" data-hj-agendar="${escA(it.id)}" title="${conf?'⚠ Em cima de '+escA(conf.tipo==='ev'?conf.ev.titulo:(conf.it.k||conf.it.t)):'Mudar o horário'}">🕘 ${esc(it.ini)}–${esc(hjHHMM(hjItemFim(it)))}${conf?' ⚠':''}</button>`:''}
-        ${ap?`<span class="badge com-horas" title="Apontado hoje neste ticket">⏱ ${hjH(ap)} hoje</span>`:''}${ev&&!it.k&&!hjEvTicket(ev,d)?`<button class="badge ms-b-atra" data-hj-ev-ticket="${escA(ev.id)}" title="Reunião sem ticket — criar/vincular">📝 sem ticket</button>`:''}
+        ${ap?`<span class="badge com-horas" title="Apontado hoje neste ticket">⏱ ${hjH(ap)} hoje</span>`:''}${ev&&hjCancel(ev)&&typeof agcSeloHTML==='function'?agcSeloHTML(ev):(ev&&!it.k&&!hjEvTicket(ev,d)?`<button class="badge ms-b-atra" data-hj-ev-ticket="${escA(ev.id)}" title="Reunião sem ticket — criar/vincular">📝 sem ticket</button>`:'')}
         ${rodando?'<span class="badge hj-rod">▶ rodando</span>':''}</div>
     </div>
     <button class="hj-est${it.est?'':' vazio'}" data-hj-est="${escA(it.id)}" title="Estimativa — clique para editar" aria-label="Estimativa${it.est?': '+escA(fmtH(it.est)):' (vazia)'} — editar">${it.est?esc(fmtH(it.est)):'est.'}</button>
@@ -970,7 +975,7 @@ function hjSugestoesHTML(d){
     ${g.itens.map(c=>`<div class="hj-sug-i"><button class="btn hj-b" data-hj-sug-add="${escA(c.cid)}" title="Adicionar ao dia" aria-label="Adicionar ao dia">+</button><span class="hj-cand-t">${c.k?`<b>${esc(c.k)}</b> `:''}${esc(c.t||'')}</span><span class="muted small">${esc(c.why||'')}${c.est?` · ${hjH(c.est)}`:''}</span></div>`).join('')}</div>`).join('');
 }
 function hjLinhaTempoHTML(d, dia){
-  const evs=hjEventosDia(d); const itens=(dia&&dia.itens||[]).filter(i=>!i.movido&&i.ini&&!i.feito);
+  const evs=hjEventosDia(d); const itens=(dia&&dia.itens||[]).filter(i=>!i.movido&&i.ini&&!i.feito&&!hjItemDeCancelada(i));
   // Worklog lido do Clockwork às 09:00 é ambíguo (é a hora padrão de quem aponta sem hora). Conta como hora real quando o
   // que esta sessão gravou tinha hora (`extra`, m vem de `hora`) ou quando um item do dia naquele ticket tem bloco às 09:00.
   const ini9=new Set((dia&&dia.itens||[]).filter(i=>i.k&&i.ini==='09:00').map(i=>i.k)); const nove=estado.hoje.nove||{};
@@ -985,11 +990,11 @@ function hjLinhaTempoHTML(d, dia){
   const horas=[...Array(h1-h0)].map((_,i)=>`<div class="hj-lt-h" style="top:${i*HJ_PX_HORA}px">${String(h0+i).padStart(2,'0')}h</div>`).join('');
   const lac=hjLacunas(d).map(l=>`<button class="hj-lt-lac" style="top:${top(l.a)}px;height:${(l.b-l.a)*esc1}px" data-hj-lac="${escA(hjHHMM(l.a))}" data-hj-lac-fim="${escA(hjHHMM(l.b))}" title="Livre ${hjHHMM(l.a)}–${hjHHMM(l.b)} — clique para agendar ou apontar aqui">livre · ${hjH((l.b-l.a)*60)}</button>`).join('');
   const evHtml=evs.filter(e=>!e.diaTodo).map(ev=>{ const a=hjMin((ev.inicio||'').slice(11,16)), b=hjMin((ev.fim||'').slice(11,16)); if(a==null||b==null) return '';
-    const k=hjEvTicket(ev,d); const priv=ev.privado;
+    const canc=hjCancel(ev); const k=canc?'':hjEvTicket(ev,d); const priv=ev.privado;
     const alt=Math.max(18,(b-a)*esc1);
-    return `<div class="hj-lt-ev${priv?' priv':''}${k?' comtk':''}${alt<34?' curto':''}" style="top:${top(a)}px;height:${alt}px" title="${escA((priv?'🔒 particular':ev.titulo)+' · '+(ev.inicio||'').slice(11,16)+'–'+(ev.fim||'').slice(11,16))}">
+    return `<div class="hj-lt-ev${priv?' priv':''}${canc?' canc':''}${k?' comtk':''}${alt<34?' curto':''}" style="top:${top(a)}px;height:${alt}px" title="${escA((priv?'🔒 particular':ev.titulo)+' · '+(ev.inicio||'').slice(11,16)+'–'+(ev.fim||'').slice(11,16))}">
       <span class="hj-lt-ev-t">${priv?'🔒 particular':esc(ev.titulo)}</span>
-      <span class="hj-lt-ev-s">${k?`<span class="badge com-horas">✓ ${esc(k)}</span>`:(priv||agIgnorado(ev)?'':`<button class="badge ms-b-atra" data-hj-ev-ticket="${escA(ev.id)}">📝 sem ticket</button>`)}${ev.link?` <a class="small" href="${escA(ev.link)}" target="_blank" rel="noopener">entrar ↗</a>`:''}</span></div>`; }).join('');
+      <span class="hj-lt-ev-s">${canc&&typeof agcSeloHTML==='function'?agcSeloHTML(ev):k?`<span class="badge com-horas">✓ ${esc(k)}</span>`:(priv||agIgnorado(ev)?'':`<button class="badge ms-b-atra" data-hj-ev-ticket="${escA(ev.id)}">📝 sem ticket</button>`)}${ev.link?` <a class="small" href="${escA(ev.link)}" target="_blank" rel="noopener">entrar ↗</a>`:''}</span></div>`; }).join('');
   const blHtml=itens.map(it=>{ const a=hjMin(it.ini), b=hjItemFim(it); const conf=hjConflito(d,it);
     return `<div class="hj-lt-blk${conf?' conf':''}" style="top:${top(a)}px;height:${Math.max(18,(b-a)*esc1)}px" data-hj-blk="${escA(it.id)}" draggable="true" title="${escA((it.k?it.k+' — ':'')+(it.t||'')+' · '+it.ini+'–'+hjHHMM(b)+(conf?' · ⚠ conflito':''))}">
       <span class="hj-lt-blk-t">${it.k?`<b>${esc(it.k)}</b> `:''}${esc(it.t||'')}</span><span class="hj-lt-blk-s">${esc(it.ini)}–${esc(hjHHMM(b))}${conf?' ⚠':''} <a class="small" href="${escA(hjOutlookUrl(d,it))}" target="_blank" rel="noopener" title="Reservar este bloco no seu Outlook (abre o compose já preenchido)">🗓 Outlook</a></span></div>`; }).join('');
