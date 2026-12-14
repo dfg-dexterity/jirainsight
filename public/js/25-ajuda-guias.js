@@ -549,7 +549,7 @@ function posicionaTour(){
 // usuário: "toda modificação atualiza as etapas; todas as telas têm o guia pronto"): toda entrega relê o
 // guia da tela que mexeu, o passo dela no tour e a linha da Ajuda, e carimba a data aqui — mesmo que nada
 // mude, a data confirma que foi relido. Ficou para trás da última novidade? O gate reprova.
-const GUIAS_REV='2026-12-13';   // 👥 #267: o guia do Apontar e a ❓ Ajuda explicam o campo de tempo de cada pessoa no 👥 · antes: 🚫 #266: Agenda e 🎫 Controle ganham o registro "não aconteceu" (botão, selo, bloco 🚫, ↩ desfazer); o 📆 Hoje libera o horário da reunião que não aconteceu
+const GUIAS_REV='2026-12-14';   // 📋 #273: o guia do Meu Planejamento diz que a semana aceita até 300 atividades · antes: 👥 #267: o guia do Apontar e a ❓ Ajuda explicam o campo de tempo de cada pessoa no 👥 · antes: 🚫 #266: Agenda e 🎫 Controle ganham o registro "não aconteceu" (botão, selo, bloco 🚫, ↩ desfazer); o 📆 Hoje libera o horário da reunião que não aconteceu
 const GUIAS={
   hoje:{t:'📆 Hoje — Meu dia',p:[
     {s:'#conteudo .hj-nav',ti:'O dia aberto',tx:'‹ › andam um dia; "hoje" volta. O selo diz se o dia está planejado (🌅) ou fechado (🌙). Mexer num dia já fechado reabre o dia, com um aviso na hora. Dá para abrir ontem para rever, ou amanhã para já deixar pronto.'},
@@ -707,7 +707,7 @@ const GUIAS={
   minhasemana:{t:'📋 Meu Planejamento',p:[
     {s:'#conteudo .mp-abas',ti:'As abas',tx:'Planejamento (a sua semana), Planejado × realizado, e — para gestores — Aprovações e Relatórios. O modelo antigo por tickets fica como "Modelo anterior", só leitura.'},
     {s:'#conteudo .mp-nav',ti:'Navegar entre semanas',tx:'‹ e › trocam a semana; "hoje" volta para a atual. Cada semana tem o seu próprio plano e a sua própria situação.'},
-    {s:'#conteudo .mp-dias',ti:'Planejar por atividade',tx:'Cada linha tem data, projeto, descrição e horas — sem escolher tickets. Dá para arrastar entre dias, duplicar, reordenar e excluir.'},
+    {s:'#conteudo .mp-dias',ti:'Planejar por atividade',tx:'Cada linha tem data, projeto, descrição e horas — sem escolher tickets. Dá para arrastar entre dias, duplicar, reordenar e excluir. A semana aceita até 300 atividades (dá para ratear o tempo em pedaços pequenos); no limite, o painel avisa antes de acrescentar.'},
     {s:'#conteudo [data-mp-rotina]',ti:'Rotinas e cópia',tx:'Crie rotinas que se repetem em vários dias úteis e copie a semana anterior inteira — a base do plano em segundos.'},
     {s:'#conteudo [data-mp-enviar]',ti:'Enviar para aprovação',tx:'O fluxo é Em elaboração → Enviar → Aprovado (ou Devolvido com motivo). Plano aprovado fica bloqueado; reabrir cria uma nova versão que precisa de nova aprovação. Quando o gestor decide, a decisão — com o motivo — também chega no seu 📥 Inbox e no Teams.'},
     {s:'#conteudo [data-mp-enviar]',ti:'🚧 Planejar antes de apontar',tx:'Quando os gestores ligam a trava do planejamento (⚙️ Configurações › 📋 Meu Planejamento), apontar horas num dia que não está no seu plano ENVIADO avisa — ou bloqueia — em todos os lugares que gravam horas (⏱ Apontar, convites, Gestão, 📞 Ligações…). Planeje a semana, envie, e o dia fica liberado; fim de semana, feriado e ausência nunca travam. O card 📋 Seu planejamento da Início diz se a regra está ligada.',quando:'Vale quando a regra está ligada pelos gestores.'},
