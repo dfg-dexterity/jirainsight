@@ -76,6 +76,7 @@ import { coletaAtividade } from './atividade.js';
 import { ehUtilBR, addDias, diaSemana, rpVendEntre } from './rentab.js';
 import { buscaAbertos } from '../vencimentos.js';
 import { carregaCatalogoProjetos } from './projetos.js';
+import { planItensLe } from './planItens.js';
 
 export const SEMANAL_V = 1;
 export const SEMANAL_MAX = 104;        // fotos guardadas (2 anos de sextas)
@@ -519,8 +520,9 @@ export async function lePlanos(seg, sb) {
   let itens = [];
   const ids = planos.map((p) => p.id).filter(Boolean);
   if (ids.length) {
-    const ri = await sbRows(await fetch(`${S.base}/rest/v1/${T_ITENS}?planejamento_id=in.(${ids.join(',')})&select=planejamento_id,data,projeto,horas_planejadas`, { headers: S.headers }), 'itens');
-    itens = (Array.isArray(ri) ? ri : []).map((i) => ({ planId: i.planejamento_id, data: i.data, projeto: i.projeto, horas: Number(i.horas_planejadas) || 0 }));
+    // Em páginas (api/_lib/planItens.js): o time inteiro numa semana passa das 1000 linhas que o Supabase devolve de uma vez (GitHub #273).
+    const ri = await planItensLe({ base: S.base, headers: S.headers, tabela: T_ITENS, ids, select: 'planejamento_id,data,projeto,horas_planejadas' });
+    itens = ri.map((i) => ({ planId: i.planejamento_id, data: i.data, projeto: i.projeto, horas: Number(i.horas_planejadas) || 0 }));
   }
   return { planos, itens };
 }

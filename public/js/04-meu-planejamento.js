@@ -85,6 +85,15 @@ const mpH=(n)=>{ const v=Math.round((Number(n)||0)*100)/100; return String(v.toF
 const mpPct=(n)=> (n==null?'—':`${Math.round(n)}%`);
 // Rascunho local (itens em edição) + salvamento com debounce e trava otimista.
 function mpItens(){ const mp=estado.minhasemana; if(!Array.isArray(mp.rasc)) mp.rasc=[]; return mp.rasc; }
+// Teto de atividades por semana — o MESMO do servidor (PLAN_MAX_ITENS em api/_lib/planItens.js; era 80 até 2026-12-14, GitHub #273).
+// Conferido ANTES de acrescentar (formulário, duplicar, rotina, copiar a semana anterior): passar do teto deixava o rascunho com
+// "alterações pendentes" que o servidor recusava a cada gravação.
+const MP_MAX_ITENS=300;
+function mpCabe(n){
+  const tem=mpItens().length; if(tem+n<=MP_MAX_ITENS) return true;
+  toast(`O plano da semana aceita até ${MP_MAX_ITENS} atividades — este já tem ${tem}${n>1?` e você está acrescentando ${n}`:''}. Junte atividades parecidas ou remova alguma.`,'warn');
+  return false;
+}
 function mpCarregaRascunho(w){
   const mp=estado.minhasemana; const p=mpPlano(w);
   if(mp.rascW===w && Array.isArray(mp.rasc)) return;
@@ -1130,6 +1139,7 @@ document.addEventListener('click', async (e)=>{
   if(t.hasAttribute('data-mp-dupconf')){ const ix=+t.getAttribute('data-mp-dupconf'); const it=mpItens()[ix]; if(!it) return;
     const dias=[...document.querySelectorAll('[data-mp-dupdia]:checked')].map(x=>x.getAttribute('data-mp-dupdia'));
     if(!dias.length){ toast('Escolha pelo menos um dia.','warn'); return; }
+    if(!mpCabe(dias.length)) return;
     dias.forEach(d=>{ mpItens().push({...it, data:d}); });
     mpAgendaSalvar(); fechaModal(); renderMinhaSemana();
     toast(`Atividade duplicada para ${dias.length} dia(s).`,'ok'); return; }
@@ -1141,6 +1151,7 @@ document.addEventListener('click', async (e)=>{
     const cat=((document.getElementById('mp-rot-cat')||{}).value||'').trim();
     const dias=[...document.querySelectorAll('[data-mp-rotdia]:checked')].map(x=>x.getAttribute('data-mp-rotdia'));
     if(!proj||!desc||!(h>0)||!dias.length){ toast('Preencha projeto, descrição, horas e pelo menos um dia.','warn'); return; }
+    if(!mpCabe(dias.length)) return;
     dias.forEach(d=>{ mpItens().push({data:d, projeto:proj, descricao:desc, categoria:cat, horas:h, observacao:'', ordem:99}); });
     mpAgendaSalvar(); fechaModal(); renderMinhaSemana();
     toast(`Rotina criada em ${dias.length} dia(s).`,'ok'); return; }
@@ -1149,6 +1160,7 @@ document.addEventListener('click', async (e)=>{
     const j=await mpApi({acao:'ver', semana:wAnt});
     const its=(j&&j.ok&&j.plano&&j.plano.itens)||[];
     if(!its.length){ toast('A semana anterior não tem planejamento no modelo novo.','warn'); return; }
+    if(!mpCabe(its.length)) return;
     its.forEach(i=>{ mpItens().push({data:mtsSoma(i.data,7), projeto:i.projeto, descricao:i.descricao,
       categoria:i.categoria||'', horas:Number(i.horas)||0, observacao:i.observacao||'', ordem:i.ordem||0}); });
     mpAgendaSalvar(); renderMinhaSemana();
@@ -1245,7 +1257,7 @@ document.addEventListener('submit',(e)=>{
   if(!item.descricao){ toast('Descreva a atividade.','warn'); return; }
   if(!(item.horas>0)){ toast('Horas planejadas devem ser maiores que zero.','warn'); return; }
   if(idxS!==''&&idxS!=null){ const ix=+idxS; if(mpItens()[ix]) mpItens()[ix]={...mpItens()[ix], ...item, data:mpItens()[ix].data}; }
-  else mpItens().push(item);
+  else { if(!mpCabe(1)) return; mpItens().push(item); }
   mp.form=null; mpAgendaSalvar(); renderMinhaSemana();
 });
 

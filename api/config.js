@@ -121,6 +121,7 @@ import { leKpis, recorteKpi, kpiChaves, kpiChaveDe, kpiHorizonte, fotosKpi, KPIS
 import { leFotosRentab, RE_ID_PLANO, RPDIA_MAX, RPSEM_MAX } from './_lib/rentabFoto.js';
 import { leDisc, leIdsDisc, discRecs, recorteDisc, discChaves, discAlvo, DISC_HOJE_DESDE, DISC_PLAN_ATE, DISC_MAX } from './_lib/disciplina.js';
 import { planDecisoesDe, planVistosMescla, planTextoTeams, planNomeDe, PLAN_AVISO, RE_CHAVE_DECISAO } from './_lib/planAviso.js';
+import { planItensLe, PLAN_MAX_ITENS } from './_lib/planItens.js';
 import {
   portalProjetoPayload, projetosPublicados, contratoDoProjeto, adminProjetos, adminConfig,
   adminItensLista, adminItemEscreve, adminDecisao, adminSugestoes, portalCacheLimpa,
@@ -225,9 +226,9 @@ async function planDe(base, headers, accountId, semana) {
     `${T_PLAN}?account_id=eq.${encodeURIComponent(accountId)}&semana_inicio=eq.${semana}&select=*`));
   return rows[0] || null;
 }
+// Itens de um plano — em páginas (api/_lib/planItens.js): o "Max rows" do Supabase corta a resposta sem avisar.
 async function planItensDe(base, headers, planId) {
-  return sbRows(await sbFetch(base, headers,
-    `${T_ITENS}?planejamento_id=eq.${planId}&select=id,data,projeto,descricao,categoria,horas_planejadas,observacao,ordem&order=data.asc,ordem.asc`));
+  return planItensLe({ base, headers, tabela: T_ITENS, ids: [planId], select: 'id,data,projeto,descricao,categoria,horas_planejadas,observacao,ordem' });
 }
 async function planHist(base, headers, reg) {
   await sbFetch(base, headers, T_HIST, {
@@ -315,7 +316,8 @@ async function planejamento(req, res, base, headers) {
     const semana = planSegunda(b.semana);
     if (!semana) return json(res, 400, { ok: false, erro: 'Semana inválida.' });
     const itens = Array.isArray(b.itens) ? b.itens : [];
-    if (itens.length > 80) return json(res, 400, { ok: false, erro: 'Máximo de 80 atividades por semana.' });
+    // Teto em api/_lib/planItens.js (era 80 até 2026-12-14 — GitHub #273); o painel avisa antes (MP_MAX_ITENS no 04).
+    if (itens.length > PLAN_MAX_ITENS) return json(res, 400, { ok: false, max: PLAN_MAX_ITENS, erro: `O plano da semana aceita até ${PLAN_MAX_ITENS} atividades (este tem ${itens.length}). Junte atividades parecidas ou remova alguma.` });
     for (const it of itens) {
       const e = planErroItem(it, semana);
       if (e) return json(res, 400, { ok: false, erro: e });
@@ -418,11 +420,8 @@ async function planejamento(req, res, base, headers) {
     const rows = await sbRows(await sbFetch(base, headers,
       `${T_PLAN}?semana_inicio=gte.${de}&semana_inicio=lte.${ate}&select=*&order=semana_inicio.asc`));
     const ids = rows.map((p) => p.id);
-    let itens = [];
-    if (ids.length) {
-      itens = await sbRows(await sbFetch(base, headers,
-        `${T_ITENS}?planejamento_id=in.(${ids.join(',')})&select=planejamento_id,data,projeto,descricao,categoria,horas_planejadas&order=data.asc`));
-    }
+    // Em páginas: o time inteiro em várias semanas passa fácil das 1000 linhas que o Supabase devolve de uma vez (GitHub #273).
+    const itens = await planItensLe({ base, headers, tabela: T_ITENS, ids, select: 'planejamento_id,data,projeto,descricao,categoria,horas_planejadas' });
     const porPlan = {};
     itens.forEach((i) => { (porPlan[i.planejamento_id] = porPlan[i.planejamento_id] || []).push(i); });
     return json(res, 200, { ok: true, planos: rows.map((p) => planPublico(p, porPlan[p.id] || [])) });
