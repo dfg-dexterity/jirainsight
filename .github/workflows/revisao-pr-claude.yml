@@ -1,0 +1,101 @@
+name: Revisão de PR (Claude)
+
+# Revisão automática de PR com o Claude, no lugar da revisão do Vercel Agent (que é cobrada por
+# token + taxa do Vercel e não deixa escolher o modelo).
+#
+# Quando roda:
+#   • PR aberto ou que sai de rascunho (rascunho não é revisado);
+#   • de novo, sob demanda: ponha o rótulo "revisar-claude" no PR (o rótulo é tirado no fim,
+#     para poder pôr de novo depois de novos commits). Commits novos NÃO disparam sozinhos —
+#     é isso que segura o custo.
+#
+# Credencial (secret do repositório, um dos dois):
+#   • CLAUDE_CODE_OAUTH_TOKEN — usa a assinatura Pro/Max (gerado no Mac com `claude setup-token`);
+#   • ANTHROPIC_API_KEY — cobra por token na API da Anthropic.
+#   Sem nenhum dos dois (ou em PR de fork, que não recebe secrets) o job só avisa e termina verde.
+#
+# Custo: modelo Sonnet (MODELO abaixo), no máximo 12 turnos, e --setting-sources user para NÃO
+# carregar o CLAUDE.md deste repositório (~320 KB) em cada turno — a revisão olha o diff e o
+# código em volta, não as notas de entrega.
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, labeled]
+
+concurrency:
+  group: revisao-claude-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  MODELO: claude-sonnet-5-5
+  ROTULO: revisar-claude
+
+jobs:
+  revisar:
+    if: >-
+      github.event.pull_request.draft == false &&
+      (github.event.action != 'labeled' || github.event.label.name == 'revisar-claude')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - name: Confere a credencial
+        id: cred
+        env:
+          TK_OAUTH: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          TK_API: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          if [ -n "$TK_OAUTH" ] || [ -n "$TK_API" ]; then
+            echo "ok=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Sem CLAUDE_CODE_OAUTH_TOKEN nem ANTHROPIC_API_KEY nos secrets — revisão pulada."
+            echo "ok=0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.cred.outputs.ok == '1'
+        with:
+          fetch-depth: 1
+
+      - uses: anthropics/claude-code-action@v1
+        if: steps.cred.outputs.ok == '1'
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PR NUMBER: ${{ github.event.pull_request.number }}
+
+            Revise este pull request. O branch do PR já está no diretório atual.
+            Comece por `gh pr diff ${{ github.event.pull_request.number }}` e leia só o código
+            em volta do que mudou quando precisar de contexto.
+
+            Procure apenas problemas que importam:
+            - bugs e regressões (lógica, condição de corrida, dado faltando tratado como zero, erro engolido);
+            - segurança (token/segredo exposto, dado de outra pessoa vazando, injeção, XSS por innerHTML);
+            - desempenho (leitura repetida ao Jira/Supabase, laço caro, chamada sem limite);
+            - quebra de contrato entre a tela (public/js) e o servidor (api/).
+            Ignore estilo, nomes e formatação.
+
+            Escreva em português do Brasil, curto e direto.
+            Para cada problema, um comentário inline com
+            `mcp__github_inline_comment__create_inline_comment` (com `confirmed: true`):
+            o que está errado, o cenário que quebra e a correção sugerida.
+            No fim, UM comentário geral com `gh pr comment` resumindo (até 6 linhas).
+            Se não achar nada relevante, só esse comentário geral dizendo isso.
+            Só poste comentários no GitHub; não devolva a revisão como mensagem.
+          claude_args: |
+            --model ${{ env.MODELO }}
+            --max-turns 12
+            --setting-sources user
+            --allowedTools "mcp__github_inline_comment__create_inline_comment,Bash(gh pr comment:*),Bash(gh pr diff:*),Bash(gh pr view:*),Read,Grep,Glob"
+
+      - name: Tira o rótulo
+        if: always() && github.event.action == 'labeled'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh pr edit "${{ github.event.pull_request.number }}" --repo "${{ github.repository }}" --remove-label "$ROTULO" || true
