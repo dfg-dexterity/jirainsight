@@ -707,6 +707,12 @@
   .tela-apontar .aph-filtro{width:100%;min-height:42px}
   .tela-apontar .aph-chave{flex:1 1 120px;min-height:42px}
   .tela-apontar .aph-p-outra .chip{min-height:40px}
+  /* 🧩 #276: abas Épico × ↳ Sub-tarefa de…, ✕ tirar do épico e o cartão de confirmação — alvos de dedo em qualquer tela que
+     abra o painel (Apontar, Gestão, ficha 🔍); o seletor do tipo a 16 px (o iOS não dá zoom) e os botões do cartão em linha cheia */
+  .aph-painel .aph-modos .chip,.aph-painel .aph-p-tira .chip,.aph-painel .aph-oferta,.aph-conf .btn,.aph-conf .aph-k{min-height:44px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center}
+  .aph-conf .aph-conf-tipo{min-height:44px;font-size:16px;width:100%;box-sizing:border-box}
+  .aph-conf .aph-conf-acoes .btn{flex:1 1 100%}
+  .aph-painel .aph-modos .chip{flex:1 1 0}
 }
 @media (max-width:600px){
   /* 🚧 trava do planejamento: caixa justa e botões de dedo */

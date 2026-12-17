@@ -355,6 +355,9 @@
   #conteudo .tela-agenda .ag-ct-faixa{gap:10px}
   #conteudo .tela-chamadas .chm-row{align-items:center}
   #conteudo .tela-apontar .apc-faixa .chip,#conteudo .tela-apontar .apc-k,#conteudo .tela-apontar .apc-fecha{min-height:44px;min-width:44px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center}
+  /* 🧩 #276: abas do painel, ✕ tirar do épico e o cartão de confirmação da sub-tarefa (Apontar, Gestão e ficha 🔍) */
+  .aph-painel .aph-modos .chip,.aph-painel .aph-p-tira .chip,.aph-painel .aph-oferta,.aph-conf .btn,.aph-conf .aph-k{min-height:44px;min-width:44px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center}
+  .aph-conf .aph-conf-tipo{min-height:44px;font-size:16px;box-sizing:border-box}
 }
 @media (pointer:coarse){
 @media (min-width:601px) and (max-width:760px){
@@ -405,6 +408,9 @@
   #conteudo .tela-agenda .ag-ct-faixa{gap:10px}
   #conteudo .tela-chamadas .chm-row{align-items:center}
   #conteudo .tela-apontar .apc-faixa .chip,#conteudo .tela-apontar .apc-k,#conteudo .tela-apontar .apc-fecha{min-height:44px;min-width:44px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center}
+  /* 🧩 #276: abas do painel, ✕ tirar do épico e o cartão de confirmação da sub-tarefa (Apontar, Gestão e ficha 🔍) */
+  .aph-painel .aph-modos .chip,.aph-painel .aph-p-tira .chip,.aph-painel .aph-oferta,.aph-conf .btn,.aph-conf .aph-k{min-height:44px;min-width:44px;box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center}
+  .aph-conf .aph-conf-tipo{min-height:44px;font-size:16px;box-sizing:border-box}
 }}
 @media screen and (hover:none) and (pointer:coarse) and (min-width:1024px){
   @container conteudo (max-width:820px){

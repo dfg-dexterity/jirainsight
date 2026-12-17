@@ -1119,6 +1119,31 @@
   #gx-det-hier .ap-fb{font-size:12px;margin-top:4px}
   .rc-resumo .aph-linha,.kb-card .aph-linha{flex-wrap:nowrap;overflow:hidden}
   .rc-resumo .aph-linha .aph-res,.kb-card .aph-linha .aph-res{flex:1 1 auto}
+  /* 🧩 #276 (2026-12-17): as abas do painel (Épico × ↳ Sub-tarefa de…), o "✕ tirar do épico" e o cartão de confirmação da
+     conversão em sub-tarefa (dentro do próprio painel — com ele aberto, filtro, lista e "outra chave" saem de cena) */
+  .aph-modos{display:flex;gap:6px;flex-wrap:wrap}
+  .aph-p-tira{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .chip.aph-tira.aph-tira-conf{border-color:var(--err);color:var(--err);font-weight:700}
+  .ap-fb .aph-oferta{margin-left:6px}
+  .aph-conf{display:flex;flex-direction:column;gap:7px;border:1px solid var(--cerceta);border-radius:8px;background:var(--cartao);
+    padding:9px 11px;font-size:12.5px;color:var(--grafite);min-width:0}
+  .aph-conf[hidden]{display:none}
+  .aph-painel.aph-conf-on>.aph-filtro,.aph-painel.aph-conf-on>.aph-lista,.aph-painel.aph-conf-on>.aph-p-outra,
+  .aph-painel.aph-conf-on>.aph-p-tira{display:none}
+  .aph-conf-tit{font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+  .aph-conf-muda,.aph-conf-av,.aph-conf-bloq ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px}
+  .aph-conf-muda li,.aph-conf-av li,.aph-conf-bloq li{overflow-wrap:anywhere}
+  .aph-conf-rot{display:inline-block;min-width:46px;font-size:10px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted)}
+  .aph-conf-fica{color:var(--musgo)}
+  .aph-conf-av{font-size:12px;color:var(--muted)}
+  .aph-conf-bloq{border-left:3px solid var(--err);border-radius:6px;background:var(--cartao2);padding:7px 10px}
+  .aph-conf-bloq ul{margin-top:4px}
+  .aph-conf-ks{display:flex;gap:4px 10px;flex-wrap:wrap;margin-top:3px}
+  .aph-conf-st{line-height:1.4}
+  .aph-conf-aviso{color:var(--amarelo)}
+  .aph-conf-acoes{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+  .aph-conf-tipo{font-family:var(--corpo);font-size:13px;padding:4px 8px;border:1px solid var(--linha);border-radius:7px;
+    background:var(--cartao);color:var(--grafite);max-width:100%}
   /* 💬 comentar: seletor de @menções dentro do painel (linha própria) */
   .ap-com-menc{display:flex;gap:6px;align-items:center;flex-wrap:wrap;flex-basis:100%;margin-top:2px}
   .ap-com-menc .ap-com-add{font-family:var(--corpo);font-size:12px;padding:5px 8px;border:1px solid var(--linha);
