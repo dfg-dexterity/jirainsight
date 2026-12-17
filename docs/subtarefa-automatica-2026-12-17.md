@@ -98,8 +98,10 @@ POST /api/transicao { epico:true, semPai:true, issues:[…] }      ← "tirar do
   (404 na rota do Mover), `recusa` (400, com o texto do Jira, ≤ 300), `jira-fora` (5xx), `rede`, `nao-confirmado`, `token`.
 - **`precisaToken`** (regra do PR #250): 401 do Jira **antes** de o Mover ser aceito (leituras ou o próprio POST recusado) = 401
   `{precisaToken, tokenInvalido}` — nada foi gravado. **Depois** de aceito (consulta da fila, releitura) = `pendente`, **nunca**
-  `precisaToken` (a repetição submeteria de novo). `andamento` não escreve: 401 nele = `precisaToken`.
-- `converter` que submete roda dentro de `comMarca(L, …)`; no `feito` limpa `venc:`, `atividade:` e `epicos:`.
+  `precisaToken` (a repetição submeteria de novo). `andamento` não escreve: 401 nele = `precisaToken`. 5xx no 1º POST do Mover e
+  recusa na 2ª tentativa (401 inclusive) = `nao-confirmado` (revisão: o 1º pode estar movendo).
+- `converter` que submete roda dentro de `comMarca(L, …)`; no `feito` limpa `venc:`, `atividade:` e `epicos:`; o `andamento` que
+  devolve `feito` toca a marca de listas de novo (`marcaToca`).
 - **"Tirar do épico"** (`stSemPai`): `PUT {fields:{parent:null}}`; 400 → `PUT {update:{parent:[{set:{none:true}}]}}`; recusa que cita
   sub-tarefa = "sub-tarefa não fica sem pai" (`hierarquia:true`). Sem `semPai` o ramo `{epico:true}` continua **igual**.
 
@@ -118,10 +120,12 @@ POST /api/transicao { epico:true, semPai:true, issues:[…] }      ← "tirar do
   `APH_CONV_MAX_MS`); passou disso: "O Jira ainda não terminou. Não repita: confira em instantes pelo ↻" + `[data-aph-conv-conferir]`.
 - **Incerto**: resposta ilegível, 5xx ou rede **depois** de enviar = o confirmar não volta; só "↻ Conferir no Jira", que com o
   `taskId` consulta `andamento` e **sem** ele usa `conferir` — só leitura, nunca outro Mover (já é sub-tarefa do pai pedido = sucesso).
-  Os códigos `rede`, `jira-fora` e `nao-confirmado` (o servidor não sabe se o Jira moveu) também oferecem o conferir.
+  Os códigos `rede`, `jira-fora` e `nao-confirmado` (o servidor não sabe se o Jira moveu) também são incerto (revisão): fechar/reabrir
+  o painel e trocar de aba não o largam; o "Fechar" só aparece depois de um conferir que prova o estado final.
 - O estado vive no módulo (`_aphConv`), não no DOM: painel fechado ou tela trocada no meio = a consulta continua e o resultado sai
-  por toast + `aphRedesenha()`. Sucesso em segundo plano **não redesenha o ⏱ Apontar por baixo de quem está digitando** (`apEditando`)
-  — a memória já tem o novo e o próximo desenho mostra; a ficha aberta repinta só o bloco 🧩.
+  por toast + `aphRedesenha()`. Sucesso — em segundo plano ou com o cartão à vista — **não redesenha o ⏱ Apontar por baixo de quem
+  está digitando noutra linha** (`apEditando`, medido sem o próprio painel, que sai) — a memória já tem o novo e o próximo desenho
+  mostra; a ficha aberta repinta só o bloco 🧩. A conversão é de quem a pediu (`a` = accountId): identidade trocada para a consulta.
 - **Sucesso**: `aphDepoisDeVincular([k], P, info, {conv:{n:-1, sub:true, t, ic, st}})` aplica tipo, nível, ícone e status em TODAS
   as fontes e nos nós `pais[k]`; o `_aphVinculos` guarda o `conv` e o `aphReaplica` o reaplica em lista velha que chegue em 4 min.
   Depois: `logAcao({acao:'subtarefa', t, de, para}, false)` + **uma** `salvaCfg()`, toast "K agora é sub-tarefa de P",
@@ -139,11 +143,14 @@ POST /api/transicao { epico:true, semPai:true, issues:[…] }      ← "tirar do
 ## Regras que ficam
 
 1. A conversão é `stConverte` e o **sucesso só existe pela releitura** do ticket — nunca pelo status da fila.
-2. `precisaToken` **nunca depois** de o Mover ser aceito.
+2. `precisaToken` **nunca depois** de o Mover ser aceito — nem depois de um POST do Mover de resultado incerto (5xx na 1ª tentativa:
+   a recusa da 2ª, 401 inclusive, vai como `nao-confirmado`).
 3. O corpo do Mover sai **só** de `stMontaPayload` — se o Jira real pedir outro formato, muda ali.
 4. Tela nova com 🧩 reusa o painel (`[data-aph-host]` / `[data-aph-pai]`), nunca chama a rota direto.
 5. Mudança de tipo/nível nas cópias em memória **só** por `aphDepoisDeVincular(…, {conv})`.
-6. Escolher nunca grava; o confirmar trava antes de qualquer await; o que já saiu só se confere, nunca se repete.
+6. Escolher nunca grava; o confirmar trava antes de qualquer await; o que já saiu só se confere, nunca se repete — e a dúvida dita pelo
+   servidor (`rede`/`jira-fora`/`nao-confirmado`) é o mesmo incerto: fechar o painel ou trocar de aba não o largam.
+7. A conversão é de quem a pediu (`_aphConv[k].a`): identidade trocada para a consulta e ignora resposta atrasada (`aphConvZera`).
 
 ## Testes (scratchpad `subtarefa-plano/`; contagens REAIS)
 
@@ -162,9 +169,39 @@ POST /api/transicao { epico:true, semPai:true, issues:[…] }      ← "tirar do
 
 - **Sai** o R157 (entregue).
 - **Entram**: R369 (promover sub-tarefa a tarefa — o caminho de volta), R370 (levar as sub-tarefas junto e converter vários de uma
-  vez), R371 (sub-tarefa de tarefa de outro projeto e plano B pelo 🔗 Transferir quando o Jira recusa o Mover), R372 (criar a
-  sub-tarefa já debaixo de uma tarefa pelo 🧩 — a mesma necessidade do R323 por outra porta).
-- Relidos sem mudança: R235–R238 (hierarquia nas outras telas), R192, R154 e R323.
+  vez), R371 (sub-tarefa de tarefa de outro projeto e plano B pelo 🔗 Transferir quando o Jira recusa o Mover).
+- **Reescrito**: R323 (sugestão de Diego Gozer, GitHub #214 — criar sub-tarefa de um ticket que já existe) ganha a frase do
+  desdobramento: o 🧩 de qualquer ticket já transforma uma tarefa existente em sub-tarefa; a entrada natural para CRIAR a sub-tarefa é
+  um "＋ nova sub-tarefa" no mesmo painel. (A entrega tinha criado um R372 com isso — duplicava o R323 e saiu na revisão.)
+- Relidos sem mudança: R235–R238 (hierarquia nas outras telas), R192 e R154.
+
+## Revisão independente (mesmo dia, 1 defeito + 5 menores corrigidos)
+
+1. **Defeito — a dúvida do servidor virava erro "certo".** `{ok:false, codigo:'rede'|'jira-fora'|'nao-confirmado'}` (HTTP 200) do
+   `converter` e do `andamento` ia para a fase `erro`, que não está em `APH_CONV_VOO`: fechar e reabrir o painel ou trocar de aba
+   largava o estado e o "↳ Transformar" voltava — um 2º Mover. Agora é **incerto**: só "↻ Conferir no Jira" (com `taskId` consulta o
+   `andamento`; sem ele, o `conferir` só lê); o texto do servidor aparece no cartão; o "Fechar" só aparece depois de um conferir que
+   prova o estado final (o `andamento` que acha o fim já prova); sucesso ⇒ o caminho de sempre.
+2. **401 depois de um Mover incerto.** 5xx no 1º POST do Mover e 401 no 2º virava `precisaToken` — o painel repetiria o `converter`
+   inteiro com o 1º talvez movendo. Agora qualquer recusa da 2ª tentativa depois de um 5xx é `nao-confirmado` (dúvida); só o 401 antes
+   de QUALQUER POST do Mover pede o token.
+3. **Motivo da falha do Mover.** `failedAccessibleIssues` do Jira é `{<id do ticket>: [motivos]}`; o `stLeProgresso` lia as chaves e o
+   erro dizia o número do ticket. Agora lê os motivos (a fila falsa do teste passou ao formato real).
+4. **Identidade trocada no meio.** O estado guarda `a` (accountId de quem pediu); identidade diferente (aqui ou noutra aba) para a
+   consulta, ignora a resposta atrasada (nada de `logAcao`/`salvaCfg`/redesenho em nome de outra pessoa) e o `idTrocou` (13) chama
+   `aphConvZera`.
+5. **Marca de listas no fim do Mover.** O `andamento` que devolve `feito` toca a marca de listas (`marcaToca`, `api/_lib/marcas.js`):
+   o `converter` já tocava no começo (e no fim, se passou de 10 s), mas o fim achado pelo `andamento` até 90 s depois deixava o cache
+   de listas das outras instâncias mostrando a tarefa antiga.
+6. **Sucesso com o cartão à vista.** O `aphConvSucesso` sempre redesenhava a lista quando o cartão estava à vista — e o `apEditando`
+   é sempre verdadeiro com o painel aberto. Agora o painel da conversão sai primeiro e, se a pessoa está mexendo noutra linha, a lista
+   não é redesenhada por baixo dela (a memória já tem o novo; o próximo desenho mostra).
+
+Testes (contagens REAIS): `subtarefa-servidor-test` **33** (S28–S33 novos — 5xx+401, 5xx+400, a guarda do 401 no 1º POST,
+`stLeProgresso` puro, a marca no `andamento` com um Supabase falso e a guarda de que conferir/bloqueio não tocam a marca; no commit
+anterior falham 5: S17 — a fila falsa passou ao formato real —, S28, S29, S31 e S32) · `revisao-subtarefa-tela-test` **54**
+(Playwright, mesma fixture com as opções novas `andErro`/`andAtrasoMs`; no commit anterior 26 asserções falham e 3 blocos abortam) ·
+`subtarefa-tela-test` 99, `plan80-tela` 26 e `grupo-tempo-tela` 77 seguem verdes · `npm run check` verde.
 
 ## Não verificado
 

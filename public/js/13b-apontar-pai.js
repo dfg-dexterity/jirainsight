@@ -18,8 +18,10 @@
 // "Épico" (o de sempre, + "✕ tirar de E") e "↳ Sub-tarefa de…" (lista as tarefas/histórias do mesmo projeto). Escolher no
 // modo sub-tarefa NUNCA grava: abre o cartão de confirmação (`.aph-conf`) com o que muda (lido do servidor — `conferir`) e
 // só o botão "↳ Transformar em sub-tarefa" faz o "Mover" do Jira (`converter`, depois `andamento`). Regras: a trava do envio
-// é síncrona e por ticket (`_aphConv[k].emVoo`, antes de qualquer await); resposta ilegível/5xx/rede DEPOIS de enviar =
-// incerto (o confirmar não volta; só "conferir", que é só LEITURA); o estado vive no módulo (`_aphConv`), não no DOM — o
+// é síncrona e por ticket (`_aphConv[k].emVoo`, antes de qualquer await); resposta ilegível/5xx/rede DEPOIS de enviar — e a
+// dúvida dita pelo servidor (`rede`/`jira-fora`/`nao-confirmado`) — = incerto (o confirmar não volta; só "conferir", que é só
+// LEITURA; fechar o painel ou trocar de aba não o largam); identidade trocada = a conversão da outra pessoa sai (`aphConvZera`,
+// chamado pelo idTrocou); o estado vive no módulo (`_aphConv`), não no DOM — o
 // painel fechado no meio não para a consulta e o resultado sai por toast + aphRedesenha(); a mudança de tipo/nível nas
 // cópias em memória só por aphDepoisDeVincular(…, {conv}) (o _aphVinculos a reaplica em lista velha).
 // =====================================================================================================================
@@ -38,7 +40,7 @@ const _aphConv={};                                    // #276: K → estado da c
 const _aphTiraT={};                                   // #276: K → timer que desarma o "Confirmar: tirar de E?"
 const APH_CONV_POLL_MS=2000, APH_CONV_MAX_MS=90*1000; // #276: consulta o "Mover" a cada 2 s, até 90 s
 const APH_CONV_VOO=['enviando','andamento','incerto','demorou'];   // fases em que o pedido JÁ saiu: o confirmar não volta
-const APH_CONV_DUVIDA=['nao-confirmado','rede','jira-fora'];       // recusas em que o servidor não sabe se o Jira moveu: "conferir" no cartão
+const APH_CONV_DUVIDA=['nao-confirmado','rede','jira-fora'];       // respostas em que o servidor não sabe se o Jira moveu: viram INCERTO (só "conferir")
 
 function aphDados(){ const ap=estado.apontar; return (ap&&ap.porData&&ap.porData[chaveVenc()])||null; }
 function aphAgrupaLigado(){
@@ -504,12 +506,27 @@ function aphRedesenha(){
 }
 
 // ---- 🧩 #276 — tarefa vira SUB-TAREFA de outra tarefa (conferir → confirmar → "Mover" do Jira → acompanhar) ----
-// Estado por ticket em `_aphConv[k]` = {k, pai, fase, tipoId, conf, seq, emVoo, taskId, t0, msg, codigo, timer, consultando, podeFechar}.
+// Estado por ticket em `_aphConv[k]` = {k, pai, a, fase, tipoId, conf, seq, emVoo, taskId, t0, msg, erroSrv, codigo, timer, consultando, podeFechar}.
 // Fases: conferindo · conf · erro-leitura (nada saiu; dá para refazer) → enviando · andamento · incerto · demorou (o pedido JÁ saiu:
-// o confirmar nunca volta, só "conferir") → erro (o servidor disse o que recusou) | sucesso (o estado some).
+// o confirmar nunca volta, só "conferir") → erro (o servidor disse o que recusou — recusa CERTA) | sucesso (o estado some).
+// Revisão de 2026-12-17: (1) `rede`/`jira-fora`/`nao-confirmado` (APH_CONV_DUVIDA, HTTP 200) também são INCERTO — antes viravam `erro`, que
+// o painel fechado/reaberto ou a troca de aba largavam, e o confirmar voltava (2º Mover); o incerto só sai pelo "Fechar", que aparece depois
+// de um "conferir" que prova o estado final (`podeFechar`), ou pelo sucesso. (2) `a` = quem pediu (accountId): identidade trocada (aqui ou
+// noutra aba) para a consulta e ignora resposta atrasada — nada de logAcao/salvaCfg nem redesenho em nome de outra pessoa (`aphConvZera`).
 function aphConvEmVoo(k){ const st=_aphConv[k]; return !!(st && APH_CONV_VOO.includes(st.fase)); }
 // Larga uma confirmação que ainda não saiu (painel fechado, troca de aba, outro candidato). O que já saiu continua.
 function aphConvLarga(k){ const st=_aphConv[k]; if(!st || aphConvEmVoo(k)) return; clearTimeout(st.timer); delete _aphConv[k]; }
+// Quem está identificado agora (accountId; sem ele, o e-mail). '' = ninguém.
+function aphConvQuem(){ const id=idApontar(); return id?String(id.accountId||String(id.email||'').trim().toLowerCase()):''; }
+// A conversão é de outra identidade (trocou aqui ou noutra aba): descarta o estado e limpa o cartão. true = descartou.
+function aphConvOutraPessoa(k, st){
+  if(!st || st.a===aphConvQuem()) return false;
+  clearTimeout(st.timer); if(_aphConv[k]===st) delete _aphConv[k];
+  aphConvAreas(k).forEach(a=>aphConvPintaArea(a, null));
+  return true;
+}
+// Chamada pelo idTrocou (13): toda conversão de outra pessoa sai (trocar só o token da mesma pessoa não muda o accountId: segue).
+function aphConvZera(){ Object.keys(_aphConv).forEach(k=>{ aphConvOutraPessoa(k, _aphConv[k]); }); }
 function aphConvAreas(k){ return [...document.querySelectorAll('.aph-painel')].filter(a=>a.isConnected && a.dataset.k===k && a.querySelector('.aph-conf')); }
 function aphConvPinta(k, foco){ const st=_aphConv[k]; const as=aphConvAreas(k); as.forEach(a=>aphConvPintaArea(a, st, foco)); return as.length; }
 function aphConvPintaArea(area, st, foco){
@@ -564,12 +581,18 @@ function aphConvCardHTML(st, k){
   else if(st.fase==='andamento') fim=`<div class="aph-conf-st small" role="status">⏳ O Jira está movendo o ticket… pode levar alguns segundos.</div>`;
   else if(st.fase==='demorou') fim=`<div class="aph-conf-st small aph-conf-aviso" role="status">O Jira ainda não terminou. <b>Não repita</b>: confira em instantes pelo ↻.${st.msg?` ${esc(st.msg)}`:''}</div>
     <div class="aph-conf-acoes">${conferir}${abreJira}</div>`;
-  else if(st.fase==='incerto') fim=`<div class="aph-conf-st small aph-conf-aviso" role="status">Não tive a resposta do Jira — não sei se ${esc(k)} já foi movido. <b>Não repita</b>: confira.${st.msg?` ${esc(st.msg)}`:''}</div>
+  else if(st.fase==='incerto'){
+    // o servidor respondeu em dúvida (rede/jira-fora/nao-confirmado): o texto dele vem primeiro; sem resposta legível, o aviso genérico
+    const srv=st.erroSrv?`<div class="ap-fb err" role="alert">${esc(st.erroSrv)}</div>`:'';
+    const linha=st.podeFechar
+      ? (st.msg?esc(st.msg):`O pedido terminou e ${esc(k)} não aparece como sub-tarefa de ${esc(P)} — confira no Jira; se continuar assim, feche e tente de novo.`)
+      : `${st.erroSrv?`Não sei se ${esc(k)} já foi movido.`:`Não tive a resposta do Jira — não sei se ${esc(k)} já foi movido.`} <b>Não repita</b>: confira.${st.msg?` ${esc(st.msg)}`:''}`;
+    fim=`${srv}<div class="aph-conf-st small aph-conf-aviso" role="status">${linha}</div>
     <div class="aph-conf-acoes">${conferir}${abreJira}${st.podeFechar?cancela('Fechar'):''}</div>`;
-  else if(st.fase==='erro'){
-    const duvida=APH_CONV_DUVIDA.includes(st.codigo);   // o servidor não sabe se o Jira moveu: confira antes de tentar de novo
-    fim=`<div class="ap-fb err" role="alert">${esc(st.msg||'O Jira não transformou o ticket.')}${duvida?'':' Nada mudou.'}</div>
-    <div class="aph-conf-acoes">${duvida?conferir:''}${abreJira}${cancela('Fechar')}</div>`;
+  }
+  else if(st.fase==='erro'){   // só recusa CERTA chega aqui (a dúvida é `incerto`)
+    fim=`<div class="ap-fb err" role="alert">${esc(st.msg||'O Jira não transformou o ticket.')} Nada mudou.</div>
+    <div class="aph-conf-acoes">${abreJira}${cancela('Fechar')}</div>`;
   }
   return `${tit}${muda}${avHTML}${fim}`;
 }
@@ -591,7 +614,7 @@ function aphConvAbre(k, paiKey, area){
   if(P===k){ if(fb){ fb.hidden=false; fb.className='ap-fb err'; fb.textContent='Um ticket não pode ser sub-tarefa de si mesmo.'; } return; }
   if(fb){ fb.hidden=true; fb.textContent=''; }
   aphConvLarga(k);
-  _aphConv[k]={k, pai:P, fase:'conferindo', tipoId:'', conf:null, seq:0};
+  _aphConv[k]={k, pai:P, a:aphConvQuem(), fase:'conferindo', tipoId:'', conf:null, seq:0};
   aphConvConfere(k);
 }
 async function aphConvConfere(k, foco){
@@ -601,6 +624,7 @@ async function aphConvConfere(k, foco){
   if(!idApontar()){ delete _aphConv[k]; aphConvPinta(k); abreIdentidade('transformar o ticket em sub-tarefa'); return; }
   const {j, http, rede}=await aphConvPost(k, Object.assign({acao:'conferir', pai:st.pai}, st.tipoId?{tipoId:st.tipoId}:{}));
   if(_aphConv[k]!==st || st.seq!==seq || st.fase!=='conferindo') return;   // largada, trocada ou outra conferência mais nova
+  if(aphConvOutraPessoa(k, st)) return;   // trocou a identidade no meio
   if(j && j.ok===true && j.acao==='conferir'){ st.conf=j; st.fase='conf'; if(j.tipo&&j.tipo.id) st.tipoId=String(j.tipo.id); }
   else { st.fase='erro-leitura'; st.msg=(j&&j.erro)||(rede?'Erro de rede ao conferir no Jira.':`Não consegui conferir agora${http?` (HTTP ${http})`:''}.`); }
   aphConvPinta(k, foco||'ok');
@@ -611,7 +635,8 @@ function aphConvExecuta(k){
   if(!st){ aphConvPinta(k); return; }   // a confirmação foi largada (outro painel do mesmo ticket): o cartão sai
   if(st.emVoo || st.fase!=='conf' || !st.conf || !st.conf.pode) return;
   if(!idApontar()){ abreIdentidade('transformar o ticket em sub-tarefa'); return; }
-  st.emVoo=true; st.fase='enviando'; st.t0=Date.now(); st.msg=''; st.codigo='';
+  if(aphConvOutraPessoa(k, st)) return;   // conferido por outra identidade (troca noutra aba): a pessoa escolhe de novo
+  st.emVoo=true; st.fase='enviando'; st.t0=Date.now(); st.msg=''; st.codigo=''; st.erroSrv='';
   aphConvPinta(k);
   aphConvEnvia(k, st);
 }
@@ -619,10 +644,17 @@ async function aphConvEnvia(k, st){
   const tipoId=st.tipoId||(st.conf&&st.conf.tipo&&st.conf.tipo.id)||'';
   const {j, http, rede}=await aphConvPost(k, Object.assign({acao:'converter', pai:st.pai}, tipoId?{tipoId:String(tipoId)}:{}));
   if(_aphConv[k]!==st) return;
+  if(aphConvOutraPessoa(k, st)) return;   // resposta que chegou depois de trocar a identidade: ignorada (nada em nome da outra pessoa)
   if(j && j.ok===true && j.feito) return aphConvSucesso(k, st, j);
   if(j && j.ok===true && j.pendente && j.taskId){ st.taskId=String(j.taskId); st.fase='andamento'; aphConvPinta(k); aphConvAgenda(k, st); return; }
-  // recusa CERTA (o servidor respondeu e disse o que houve: nada foi gravado, ou o Jira recusou o Mover) × incerto (5xx, ilegível, rede)
+  // recusa CERTA (o servidor respondeu e disse o que houve: nada foi gravado, ou o Jira recusou o Mover) × incerto (5xx, ilegível, rede) —
+  // e a DÚVIDA dita pelo servidor (rede/jira-fora/nao-confirmado: o Jira pode ter movido) também é incerto (revisão de 2026-12-17)
   const certo=!rede && http>0 && http<500 && j && (j.ok===false || j.erro);
+  if(certo && APH_CONV_DUVIDA.includes(String(j.codigo||''))){
+    st.fase='incerto'; st.codigo=String(j.codigo); st.erroSrv=String(j.erro||''); st.msg='';
+    if(!aphConvPinta(k, 'ok')) toast(`Não sei se ${k} virou sub-tarefa: ${st.erroSrv||'o Jira não confirmou'}. Não repita: abra o 🧩 do ticket e confira.`,'warn');
+    return;
+  }
   if(certo){
     st.fase='erro'; st.codigo=String(j.codigo||''); st.msg=j.erro||'O Jira recusou.';
     if(j.codigo==='bloqueado' && Array.isArray(j.bloqueios) && j.bloqueios.length){ st.conf=Object.assign({}, st.conf, {bloqueios:j.bloqueios, pode:false}); st.fase='conf'; st.emVoo=false; }
@@ -644,11 +676,20 @@ function aphConvAgenda(k, st){
 // Uma consulta ao "Mover" (só leitura: repetir é seguro). `manual` = o "↻ Conferir" — não reagenda.
 async function aphConvAndamento(k, st, manual){
   if(_aphConv[k]!==st || st.consultando || !st.taskId) return;
+  if(aphConvOutraPessoa(k, st)) return;   // trocou a identidade: para de consultar (nunca com o token de outra pessoa)
   st.consultando=true; if(manual){ st.msg='Conferindo…'; aphConvPinta(k); }
   const {j, http}=await aphConvPost(k, {acao:'andamento', pai:st.pai, taskId:st.taskId});
   st.consultando=false;
   if(_aphConv[k]!==st) return;
+  if(aphConvOutraPessoa(k, st)) return;   // resposta atrasada de outra identidade: ignorada
   if(j && j.ok===true && j.feito) return aphConvSucesso(k, st, j);
+  if(j && j.ok===false && http===200 && APH_CONV_DUVIDA.includes(String(j.codigo||''))){
+    // o Mover terminou (ou sumiu) e a releitura não achou a sub-tarefa: é a conferência que PROVA o estado final — continua incerto (o painel
+    // fechado não o larga), com o texto do servidor e o "Fechar" para voltar ao normal
+    clearTimeout(st.timer); st.fase='incerto'; st.codigo=String(j.codigo); st.erroSrv=String(j.erro||''); st.msg=''; st.podeFechar=true;
+    if(!aphConvPinta(k)) toast(`Não sei se ${k} virou sub-tarefa: ${st.erroSrv||'o Jira não confirmou'}. Abra o 🧩 do ticket e confira.`,'warn');
+    return;
+  }
   if(j && j.ok===false && http===200){   // o servidor leu o fim do Mover e a releitura decidiu
     clearTimeout(st.timer); st.fase='erro'; st.codigo=String(j.codigo||''); st.msg=j.erro||'O Jira não moveu o ticket.';
     if(!aphConvPinta(k)) toast(`Não transformei ${k} em sub-tarefa: ${st.msg}`,'err');
@@ -662,11 +703,13 @@ async function aphConvAndamento(k, st, manual){
 // manda outro Mover. Já é sub-tarefa do pai pedido = sucesso; ainda não é = diz e libera o "Fechar".
 async function aphConvConferir(k){
   const st=_aphConv[k]; if(!st || st.consultando) return;
+  if(aphConvOutraPessoa(k, st)) return;
   if(st.taskId) return aphConvAndamento(k, st, true);
   st.consultando=true; st.msg='Conferindo…'; aphConvPinta(k);
   const {j}=await aphConvPost(k, Object.assign({acao:'conferir', pai:st.pai}, st.tipoId?{tipoId:st.tipoId}:{}));
   st.consultando=false;
   if(_aphConv[k]!==st) return;
+  if(aphConvOutraPessoa(k, st)) return;
   if(j && j.ok===true && j.acao==='conferir'){
     const ja=(j.bloqueios||[]).some(b=>b&&b.codigo==='ja-filho');
     if(ja){ const de=j.de||{}; return aphConvSucesso(k, st, {ok:true, feito:true, ja:true, issue:k, pai:st.pai, tipo:{nome:de.t||'', ic:de.ic||''}, status:{nome:de.st||''}}, j.para); }
@@ -682,7 +725,6 @@ function aphConvCancela(k){
   aphConvAreas(k).forEach(a=>{ aphConvPintaArea(a, null); const f=a.querySelector('.aph-filtro'); if(f && !matchMedia('(pointer:coarse)').matches) f.focus(); });
 }
 function aphConvSucesso(k, st, j, para){
-  const visto=aphConvAreas(k).length>0;   // a pessoa está olhando o cartão desta conversão
   clearTimeout(st.timer); delete _aphConv[k]; delete _aphModo[k];
   const tipoAnt=(st.conf&&st.conf.de&&st.conf.de.t)||'';
   const info=para||(st.conf&&st.conf.para)||null;
@@ -692,10 +734,15 @@ function aphConvSucesso(k, st, j, para){
   salvaCfg();
   toast(`${k} agora é sub-tarefa de ${st.pai}${info&&info.r?` — ${info.r}`:''}.`,'ok');
   invalidaCacheDados();
-  // terminou em segundo plano (painel fechado) com a pessoa digitando/mexendo noutra linha do ⏱ Apontar: a lista não é redesenhada por
-  // baixo dela — a memória já tem o novo e o próximo desenho mostra; a ficha aberta é repintada (só o bloco 🧩)
-  if(!visto && estado.vista==='apontar' && typeof apEditando==='function' && apEditando()){ if(typeof gxFichaHierPinta==='function') gxFichaHierPinta(); }
-  else aphRedesenha();
+  // No ⏱ Apontar o painel desta conversão terminou o trabalho e sai (só ele: as outras linhas não são tocadas). Com a pessoa digitando/
+  // mexendo noutra linha (apEditando, já sem este painel — com ele aberto o apEditando é sempre verdadeiro) a lista NÃO é redesenhada por
+  // baixo dela, com o cartão visto ou não (revisão de 2026-12-17): a memória já tem o novo e o próximo desenho mostra; a ficha aberta
+  // repinta só o bloco 🧩.
+  if(estado.vista==='apontar' && typeof apEditando==='function'){
+    document.querySelectorAll('#conteudo .aph-painel').forEach(a=>{ if(a.dataset.k===k) a.remove(); });
+    if(apEditando()){ if(typeof gxFichaHierPinta==='function') gxFichaHierPinta(); return; }
+  }
+  aphRedesenha();
 }
 
 // ---- 🧩 #276 — ✕ tirar do épico (o ticket fica sem pai) ----

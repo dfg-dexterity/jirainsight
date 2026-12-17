@@ -20,8 +20,11 @@
 //                                                           | 200 {ok:false, codigo, erro[, bloqueios]} (nada mudou — ou o Jira recusou)
 //   {subtarefa:{acao:'andamento', pai, taskId}, issue}    → as mesmas três formas (uma consulta à fila + releitura quando terminou)
 //   pai inválido, pai = o próprio ticket, ação desconhecida, tipoId/taskId fora do formato = 400 {erro}.
-//   401 do Jira ANTES do POST do Mover (leituras ou o próprio POST recusado) = 401 {precisaToken, tokenInvalido} (nada foi gravado — regra do PR #250).
+//   401 do Jira ANTES de QUALQUER POST do Mover (leituras ou o 1º POST recusado) = 401 {precisaToken, tokenInvalido} (nada foi gravado — regra do PR #250).
+//   Depois de um POST do Mover de resultado incerto (5xx na 1ª tentativa), a recusa da 2ª — 401 inclusive — = {ok:false, codigo:'nao-confirmado'}
+//   (revisão de 2026-12-17: o 1º pode estar movendo; precisaToken faria o painel repetir o `converter` inteiro).
 //   401 DEPOIS de o Mover ser aceito (consulta da fila / releitura) = {ok:true, pendente:true, taskId}: NUNCA precisaToken (a repetição submeteria de novo).
+//   `rede` · `jira-fora` · `nao-confirmado` no `converter`/`andamento` = DÚVIDA (o Jira pode ter movido): a tela trata como incerto e só confere.
 //   `andamento` não escreve nada: 401 nele = precisaToken (repetir é seguro).
 //
 // REGRAS
@@ -183,15 +186,18 @@ export function stMontaPayload({ projKey, tipoId, paiKey, issueKey, statusMap, t
 }
 
 // Resposta de GET /bulk/queue/{taskId} → {fim, ok, erro}. Status desconhecido = ainda em andamento.
+// `failedAccessibleIssues` = {<id do ticket>: [<motivo>, …]} (o Jira) — o texto do erro sai dos MOTIVOS (valores), nunca das chaves (ids);
+// revisão de 2026-12-17: lia as chaves e o "erro" virava o número do ticket.
 export function stLeProgresso(j, issueId) {
   const s = String((j && j.status) || '').toUpperCase();
-  const falhas = j && j.failedAccessibleIssues && typeof j.failedAccessibleIssues === 'object' ? j.failedAccessibleIssues : {};
-  const msgs = Object.keys(falhas).filter(Boolean);
+  const falhas = j && j.failedAccessibleIssues && typeof j.failedAccessibleIssues === 'object' && !Array.isArray(j.failedAccessibleIssues) ? j.failedAccessibleIssues : {};
+  const nFalhas = Object.keys(falhas).length;
+  const msgs = [...new Set(Object.values(falhas).flat().filter((m) => typeof m === 'string' && m.trim()).map((m) => m.trim()))];
   const invalidos = Number(j && j.invalidOrInaccessibleIssueCount) || 0;
   const texto = () => [...msgs, ...(invalidos > 0 ? ['o ticket é inválido ou você não tem acesso a ele'] : [])].join(' · ').slice(0, MAX_ERRO);
   if (s === 'COMPLETE') {
     const feitos = (Array.isArray(j.processedAccessibleIssues) ? j.processedAccessibleIssues : []).map(String);
-    const ok = (!!issueId && feitos.includes(String(issueId))) || (msgs.length === 0 && invalidos === 0);
+    const ok = (!!issueId && feitos.includes(String(issueId))) || (nFalhas === 0 && invalidos === 0);
     return { fim: true, ok, erro: ok ? '' : (texto() || 'o Jira não moveu o ticket') };
   }
   if (FIM_ERRO.has(s)) return { fim: true, ok: false, erro: texto() || `o Jira encerrou a tarefa (${s})` };
@@ -317,11 +323,18 @@ export async function stConverte({ issue, pai, tipoId, headers, base, orcamentoM
   const executa = async () => {
     // 1) submete (2ª tentativa sem inferir a classificação, se a 1ª der 500 ou citar classificação)
     let taskId = '';
+    let incerto = 0;   // HTTP (5xx) de um POST do Mover cujo resultado não se sabe: o Jira pode ter aceitado o pedido
     for (let tentativa = 1; tentativa <= 2; tentativa += 1) {
       const corpo = stMontaPayload({ projKey: L.pai.proj, tipoId: C.tipo.id, paiKey: pai, issueKey: issue, statusMap, tentativa });
       let r;
       try { r = await F(`${base}/rest/api/3/bulk/issues/move`, { method: 'POST', headers, body: JSON.stringify(corpo) }); }
       catch (e) { return { ok: false, codigo: 'rede', erro: 'Não consegui falar com o Jira agora — confira no Jira antes de tentar de novo.' }; }
+      // Revisão de 2026-12-17: depois de um POST de resultado incerto (5xx), NENHUMA recusa da 2ª tentativa é certa — o 1º pode estar
+      // movendo. 401 aqui NÃO vira precisaToken (o painel repetiria o `converter` inteiro): vai como dúvida (`nao-confirmado`, a tela confere).
+      if (incerto && !r.ok) {
+        const e = stErroPt(r.status, await r.text().catch(() => ''));
+        return { ok: false, codigo: 'nao-confirmado', erro: `O Jira não respondeu ao 1º pedido de mover (${incerto}) e recusou o 2º (${e.erro}) — não sei se ${issue} foi movido: confira no Jira antes de tentar de novo.`.slice(0, MAX_ERRO + 200) };
+      }
       if (r.status === 401) return { ok: false, tokenInvalido: true, codigo: 'token', erro: 'Sem permissão — token inválido ou expirado.' };
       if (r.ok) {
         const j = await r.json().catch(() => null);
@@ -336,7 +349,7 @@ export async function stConverte({ issue, pai, tipoId, headers, base, orcamentoM
       }
       const t = await r.text().catch(() => '');
       const classif = r.status >= 500 || (r.status === 400 && /classifica/i.test(t));
-      if (tentativa === 1 && classif && ST_DEPS.agora() - t0 < orcamentoMs) continue;
+      if (tentativa === 1 && classif && ST_DEPS.agora() - t0 < orcamentoMs) { if (r.status >= 500) incerto = r.status; continue; }
       return { ok: false, ...stErroPt(r.status, t) };
     }
     // 2) espera ativa: consulta a fila até o orçamento; o fim (ou a fila que sumiu) vai para a releitura

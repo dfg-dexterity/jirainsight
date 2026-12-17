@@ -157,6 +157,9 @@ export default async function handler(req, res) {
     if (b.subtarefa && typeof b.subtarefa === 'object' && !Array.isArray(b.subtarefa)) {
       const r = await stRota({ issue, st: b.subtarefa, headers, base, envolve: (p) => comMarca(L, p) });
       if (r.feito) { cacheClear('venc:'); cacheClear('atividade:'); cacheClear('epicos:'); }
+      // 🏷 o `converter` já toca a marca (comMarca: no começo e, se passou de 10 s, no fim); o `andamento` que ACHA o fim do Mover (até 90 s
+      // depois) toca de novo — senão o cache de listas das outras instâncias mostraria o ticket ainda como tarefa (revisão de 2026-12-17)
+      if (r.feito && !r.ja && String(b.subtarefa.acao || '') === 'andamento') await marcaToca(L);
       const { http, tokenInvalido, ...corpo } = r;
       if (tokenInvalido) return respostaTokenInvalido(res, corpo.erro);
       return json(res, http || 200, corpo);
