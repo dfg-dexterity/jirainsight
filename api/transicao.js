@@ -18,8 +18,16 @@
 //       devolve { ok, acao:'conferir', limpou, concluido, item } (toda escrita de bloqueio devolve também `concluido`: o ticket está concluído)
 //   { atribuir:true, issue, accountId, email, token } -> transfere o responsável (accountId vazio/null = sem responsável)
 //   { excluir:true, issue, email, token }             -> EXCLUI o ticket (irreversível; permissão "Excluir itens")
+//   { epico:true, issues, paiKey, email, token }      -> 🧩 define o pai (épico/tarefa) de vários tickets (fields.parent)
+//     + semPai:true (2026-12-17, #276) -> TIRA do épico/pai (fields.parent:null; 400 → update.parent set none); paiKey é ignorado; resposta com paiKey:'' e semPai:true
+//   { subtarefa:{acao:'conferir', pai[, tipoId]}, issue, email, token }  -> 🧩 (#276) pode virar sub-tarefa de `pai`? {ok, acao, pode, bloqueios, avisos, tipos, tipo, status, de, para}
+//   { subtarefa:{acao:'converter', pai[, tipoId]}, issue, email, token } -> faz o "Mover" do Jira e CONFIRMA relendo o ticket:
+//     {ok, feito[, ja], issue, pai, tipo, status} | {ok, pendente, taskId} | {ok:false, codigo, erro[, bloqueios]}
+//   { subtarefa:{acao:'andamento', pai, taskId}, issue, email, token } -> uma consulta à fila do "Mover" + releitura; as mesmas três formas
+//     (contrato e regras no cabeçalho de api/_lib/subtarefa.js)
 import { jiraBase, cacheClear, cacheGet, cacheSetTTL, json } from './_lib/util.js';
 import { bqEscreve } from './_lib/bloqueios.js';
+import { stRota, stSemPai } from './_lib/subtarefa.js';
 import { identidade, sessaoDoPedido, credJira, respostaTokenInvalido } from './_lib/sessao.js';
 import { comMarca, marcaToca, medeResposta } from './_lib/marcas.js';
 
@@ -140,6 +148,44 @@ export default async function handler(req, res) {
       if (n401 && !oks.length) return respostaTokenInvalido(res, 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.');   // nenhum passou e o Jira disse 401: o token venceu
       return json(res, 200, {
         ok: falhas.length === 0, rotulados: oks.length, total: issues.length, labels, remover,
+        ...(falhas.length ? { falhas: falhas.slice(0, 10) } : {}),
+      });
+    }
+    // ---- 🧩 Modo sub-tarefa (GitHub #276, 2026-12-17): tarefa → sub-tarefa de outra tarefa pelo "Mover" do Jira ----
+    // A conversão mora em api/_lib/subtarefa.js (fonte ÚNICA): confere, submete o Mover, acompanha a fila e só diz "feito" RELENDO o ticket.
+    // 401 antes de o Mover ser aceito = precisaToken (nada gravado); depois, nunca (a tela consulta `andamento`).
+    if (b.subtarefa && typeof b.subtarefa === 'object' && !Array.isArray(b.subtarefa)) {
+      const r = await stRota({ issue, st: b.subtarefa, headers, base, envolve: (p) => comMarca(L, p) });
+      if (r.feito) { cacheClear('venc:'); cacheClear('atividade:'); cacheClear('epicos:'); }
+      const { http, tokenInvalido, ...corpo } = r;
+      if (tokenInvalido) return respostaTokenInvalido(res, corpo.erro);
+      return json(res, http || 200, corpo);
+    }
+    // ---- 🧩 Tirar do épico (LOTE, #276): {epico:true, semPai:true, issues} — o ticket fica sem pai (fields.parent:null) ----
+    // Sem `semPai` o ramo épico abaixo segue como sempre foi.
+    if (b.epico && b.semPai === true) {
+      const issues = [...new Set((Array.isArray(b.issues) ? b.issues : [])
+        .map((k) => String(k || '').trim().toUpperCase()).filter((k) => RE_ISSUE.test(k)))].slice(0, 100);
+      if (!issues.length) return json(res, 400, { erro: 'Nenhum ticket válido para tirar do épico.' });
+      const oks = []; const falhas = []; let n401 = 0;
+      const mt = marcaToca(L);   // 🏷 em paralelo com as escritas do lote
+      const tira = async (k) => {
+        try {
+          const r = await stSemPai(k, headers, base);
+          if (r.ok) oks.push(k);
+          else if (r.status === 401 || r.status === 403) { if (r.status === 401) n401 += 1; falhas.push({ k, erro: 'sem permissão' }); }
+          else if (r.status === 404) falhas.push({ k, erro: 'não encontrado' });
+          else falhas.push({ k, erro: r.status === 400 ? r.erro : `Jira ${r.status}: ${String(r.erro || '').slice(0, 200)}`, ...(r.hierarquia ? { hierarquia: true } : {}) });   // 400: já vem em português (hierarquia) ou "Jira 400: …"
+        } catch (e) { falhas.push({ k, erro: String(e && e.message ? e.message : e).slice(0, 160) }); }
+      };
+      for (let i = 0; i < issues.length; i += 6) await Promise.all(issues.slice(i, i + 6).map(tira));   // 6 por vez
+      await mt;
+      cacheClear('venc:');
+      cacheClear('atividade:');
+      cacheClear('epicos:');
+      if (n401 && !oks.length) return respostaTokenInvalido(res, 'Sem permissão — token inválido/expirado ou sem acesso ao projeto.');
+      return json(res, 200, {
+        ok: falhas.length === 0, ajustados: oks.length, oks, total: issues.length, paiKey: '', semPai: true,
         ...(falhas.length ? { falhas: falhas.slice(0, 10) } : {}),
       });
     }
