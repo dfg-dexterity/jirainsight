@@ -13,7 +13,7 @@ const LG_IDA='jirainsight_lg_ida';         // o que a ida ao authorize guarda: {
 const LG_VOLTA='jirainsight_lg_volta';     // o que o <script> do <head> tira do fragmento: { code, state, error, desc }
 const LG_TTL_MS=30*60*1000;                // uma ida que demora mais que isso para voltar não vale (o code da Microsoft vive minutos)
 const LG_LINK_TOKEN='https://id.atlassian.com/manage-profile/security/api-tokens';
-const lg={ cfg:null, cfgP:null, ovP:null, ocupado:false };
+const lg={ cfg:null, cfgP:null, ovP:null, ocupado:false, tmP:null, tmAuth:false };
 
 // ---------- configuração do login (consultada ao abrir o modal de identidade — nunca no boot) ----------
 // `{ativo, autorizar, clientId, tenant}`; falha (rede, 5xx) devolve `{ativo:false, falhou:true}` SEM guardar: a próxima abertura tenta de novo.
@@ -34,6 +34,53 @@ function lgB64u(bytes){ let s=''; bytes.forEach(b=>{ s+=String.fromCharCode(b); 
 function lgAleatorio(n){ const b=new Uint8Array(n); crypto.getRandomValues(b); return lgB64u(b); }
 async function lgDesafio(verifier){ const h=await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(verifier))); return lgB64u(new Uint8Array(h)); }
 
+// ---------- 🪟 dentro do Microsoft Teams (2026-12-22): o app abre como aba (`?teams=1`, marcada no sessionStorage pelo <head>) ----------
+// A Microsoft recusa abrir dentro de iframe: o authorize vai para a JANELA do Teams (`/teams/entrar.html`), que devolve só {code,state};
+// o verifier e o nonce ficam nesta aba, e a troca é a de sempre (`lgVolta`). O SDK do Teams só é baixado dentro do Teams.
+function lgNoTeams(){ try{ return sessionStorage.getItem('jirainsight_teams')==='1'; }catch(e){ return false; } }
+function lgTeamsSdk(){
+  if(lg.tmP) return lg.tmP;
+  lg.tmP=new Promise((ok,falha)=>{
+    if(window.microsoftTeams) return ok();
+    const s=document.createElement('script'); s.src='/teams/teams-js.min.js';
+    s.onload=()=>ok(); s.onerror=()=>{ s.remove(); falha(new Error('sdk')); };
+    document.head.appendChild(s);
+  }).then(()=>{
+    const mt=window.microsoftTeams; if(!mt) throw new Error('sdk');
+    let t=0;
+    return Promise.race([ mt.app.initialize(), new Promise((_,f)=>{ t=setTimeout(()=>f(new Error('tempo')),8000); }) ]).then(()=>{ clearTimeout(t); return mt; });
+  }).catch(e=>{ lg.tmP=null; throw e; });
+  return lg.tmP;
+}
+async function lgEntrarTeams(p){
+  if(lg.tmAuth) return false;   // uma janela de login por vez
+  lg.tmAuth=true;
+  try{
+    let res=null, mt=null;
+    // `?teams=1` aberto fora do Teams (link copiado para o navegador): sem o host, a página inteira pode ir ao authorize como sempre.
+    try{ mt=await lgTeamsSdk(); }
+    catch(e){ if(window.self===window.top){ try{ sessionStorage.removeItem('jirainsight_teams'); }catch(e2){} return 'semTeams'; } }
+    try{
+      if(!mt) throw new Error('sdk');
+      const bruto=await mt.authentication.authenticate({ url:location.origin+'/teams/entrar.html?state='+encodeURIComponent(p.state)+'&nonce='+encodeURIComponent(p.nonce)+'&cc='+encodeURIComponent(p.challenge), width:600, height:640 });
+      res=JSON.parse(bruto);
+      if(!(res&&res.code&&res.state)) throw new Error('resposta');
+    }catch(e){
+      try{ sessionStorage.removeItem(LG_IDA); }catch(e2){}
+      const m=String((e&&e.message)||e||'');
+      if(/CancelledByUser|access_denied/i.test(m)) toast('O login com a Microsoft foi cancelado — nada foi alterado.','warn');
+      else if(/FailedToOpenWindow/i.test(m)) toast('O Teams não abriu a janela de login. Tente de novo.','err');
+      else toast('Não foi possível entrar com a Microsoft pelo Teams. Tente de novo.','err');
+      return false;
+    }
+    try{ sessionStorage.setItem(LG_VOLTA, JSON.stringify({ code:String(res.code), state:String(res.state), error:'', desc:'' })); }
+    catch(e){ toast('Não consegui concluir o login: o navegador bloqueou o armazenamento temporário.','err'); return false; }
+    const ok=await lgVolta();
+    if(ok){ try{ fechaModal(); }catch(e){} }
+    return ok;
+  }finally{ lg.tmAuth=false; }
+}
+
 // ---------- ida: o botão "Entrar com a Microsoft" ----------
 async function lgEntrar(motivo){
   if(!(window.crypto&&crypto.subtle&&crypto.getRandomValues)){ toast('Este navegador não permite o login seguro nesta conexão (é preciso HTTPS).','err'); return false; }
@@ -44,6 +91,7 @@ async function lgEntrar(motivo){
   // o que a volta precisa fica só no sessionStorage desta aba (some ao fechar a aba); o verifier nunca sai daqui antes da troca
   try{ sessionStorage.setItem(LG_IDA, JSON.stringify({ state, nonce, verifier, url:location.pathname+location.search, motivo:(typeof motivo==='string'?motivo:'').slice(0,120), em:Date.now() })); }
   catch(e){ toast('Não consegui preparar o login: o navegador bloqueou o armazenamento temporário (modo privado?).','err'); return false; }
+  if(lgNoTeams()){ const r=await lgEntrarTeams({ state, nonce, challenge }); if(r!=='semTeams') return r; }
   const q={ response_type:'code', client_id:c.clientId, redirect_uri:location.origin+'/', response_mode:'fragment', scope:'openid profile email', state, nonce, code_challenge:challenge, code_challenge_method:'S256' };
   const qs=Object.keys(q).map(k=>k+'='+encodeURIComponent(q[k])).join('&');
   location.assign(c.autorizar+(c.autorizar.indexOf('?')>=0?'&':'?')+qs);
@@ -246,3 +294,5 @@ document.addEventListener('keydown', (e)=>{
 });
 // A volta do login roda DEPOIS de todos os scripts (os adiados executam antes do DOMContentLoaded) — a identidade nova já vale no 1º desenho.
 if(document.readyState!=='complete') document.addEventListener('DOMContentLoaded', ()=>{ lgVolta(); }); else setTimeout(()=>{ lgVolta(); },0);   // (scripts adiados executam com readyState 'interactive', ANTES do DOMContentLoaded)
+// 🪟 No Teams: avisa o host que a aba carregou e aquece o SDK (o clique em "Entrar" não pode esperar o download).
+if(lgNoTeams()) lgTeamsSdk().then(mt=>mt.app.notifySuccess()).catch(()=>{});
