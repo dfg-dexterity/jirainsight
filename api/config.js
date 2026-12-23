@@ -1928,7 +1928,7 @@ export function portalHorasContrato(c) {
 
 // ===========================================================================
 // 🔑 LOGIN (2026-11-28) — sub-rota ?auth, sem função nova. Sempre `no-store`; não existe no host do portal (a cerca do handler).
-//   GET  ?auth=cfg                                   → { ok, entra:{ ativo, tenant, clientId, autorizar } } (sem segredo)
+//   GET  ?auth=cfg                                   → { ok, entra:{ ativo, tenant, clientId, autorizar }, teamsApps:[id] } (sem segredo)
 //   POST ?auth=1 {acao:'entra', code, verifier, nonce, redirect} → sessão do Hub (a lógica mora em api/_lib/sessao.js e entra.js)
 //   POST ?auth=1 {acao:'eu'} (+ Authorization ou x-jira-*)       → { ok, accountId, email, nome, via, temToken }
 // ===========================================================================
@@ -1937,13 +1937,19 @@ function ipDe(req) {
   const f = String(h['x-forwarded-for'] || '').split(',')[0].trim();
   return f || String(h['x-real-ip'] || '') || String((req.socket && req.socket.remoteAddress) || '') || 'desconhecido';
 }
+// 🪟 Ids do app do Teams que podem receber o resultado da janela de login (/teams/entrar.html), além do id do manifesto (que a
+// própria janela conhece). Publicado no catálogo da empresa, o Teams pode informar o id do catálogo: ele vai em TEAMS_APP_IDS (vírgula).
+function teamsAppsExtras() {
+  return String(process.env.TEAMS_APP_IDS || '').split(',').map((s) => s.trim().toLowerCase())
+    .filter((s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)).slice(0, 10);
+}
 async function authRota(req, res) {
   res.setHeader('Cache-Control', 'no-store');
   const q = String((req.query && req.query.auth) || '');
   if (req.method === 'GET' && q === 'cfg') {
     const c = entraCfg();
     return json(res, 200, { ok: true, entra: { ativo: c.ativo, tenant: c.ativo ? c.tenant : '', clientId: c.ativo ? c.clientId : '',
-      autorizar: c.ativo ? `${c.autoridade}/${c.tenant}/oauth2/v2.0/authorize` : '' } });
+      autorizar: c.ativo ? `${c.autoridade}/${c.tenant}/oauth2/v2.0/authorize` : '' }, teamsApps: teamsAppsExtras() });
   }
   if (req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use POST' });
   const raw = await lerBody(req);

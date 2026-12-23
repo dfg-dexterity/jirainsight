@@ -7,7 +7,7 @@
 // Env: PLAYWRIGHT (caminho do módulo) · CHROMIUM (executável).
 import { createRequire } from 'node:module';
 import { readFileSync, writeFileSync, copyFileSync } from 'node:fs';
-import { crc32 } from 'node:zlib';
+import * as zlib from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,7 +21,7 @@ const MARCA = path.join(RAIZ, 'public/icons/marca/dexterity-hub-mark-dark.svg');
 const DOS_DATA = ((2026 - 1980) << 9) | (1 << 5) | 1;   // 2026-01-01 00:00 — fixa, para o zip ser reproduzível
 
 const CRC_TAB = Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0; });
-const crc = (buf) => (crc32 ? crc32(buf) >>> 0   // zlib.crc32 só existe a partir do Node 20.15 / 22.2
+const crc = (buf) => (typeof zlib.crc32 === "function" ? zlib.crc32(buf) >>> 0   // zlib.crc32 só existe a partir do Node 20.15 / 22.2
   : (buf.reduce((c, b) => CRC_TAB[(c ^ b) & 255] ^ (c >>> 8), 0xffffffff) ^ 0xffffffff) >>> 0);
 
 function montaZip(arquivos) {

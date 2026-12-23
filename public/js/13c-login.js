@@ -52,6 +52,8 @@ function lgTeamsSdk(){
   }).catch(e=>{ lg.tmP=null; throw e; });
   return lg.tmP;
 }
+// `p.ida` = o mesmo objeto do `jirainsight_lg_ida`, guardado AQUI até a volta: as abas do Hub no Teams (Início, Hoje, Apontar) dividem o
+// sessionStorage, e uma segunda tentativa noutra aba não pode trocar o state/verifier desta (revisão de 2026-12-22).
 async function lgEntrarTeams(p){
   if(lg.tmAuth) return false;   // uma janela de login por vez
   lg.tmAuth=true;
@@ -66,14 +68,14 @@ async function lgEntrarTeams(p){
       res=JSON.parse(bruto);
       if(!(res&&res.code&&res.state)) throw new Error('resposta');
     }catch(e){
-      try{ sessionStorage.removeItem(LG_IDA); }catch(e2){}
       const m=String((e&&e.message)||e||'');
       if(/CancelledByUser|access_denied/i.test(m)) toast('O login com a Microsoft foi cancelado — nada foi alterado.','warn');
       else if(/FailedToOpenWindow/i.test(m)) toast('O Teams não abriu a janela de login. Tente de novo.','err');
+      else if(/(^|\W)app(\W|$)/.test(m)) toast('A janela de login não reconheceu este app do Teams. Avise o administrador do Hub.','err');
       else toast('Não foi possível entrar com a Microsoft pelo Teams. Tente de novo.','err');
       return false;
     }
-    try{ sessionStorage.setItem(LG_VOLTA, JSON.stringify({ code:String(res.code), state:String(res.state), error:'', desc:'' })); }
+    try{ sessionStorage.setItem(LG_IDA, JSON.stringify(p.ida)); sessionStorage.setItem(LG_VOLTA, JSON.stringify({ code:String(res.code), state:String(res.state), error:'', desc:'' })); }
     catch(e){ toast('Não consegui concluir o login: o navegador bloqueou o armazenamento temporário.','err'); return false; }
     const ok=await lgVolta();
     if(ok){ try{ fechaModal(); }catch(e){} }
@@ -88,10 +90,12 @@ async function lgEntrar(motivo){
   if(!c.ativo){ toast(c.falhou?'Não consegui falar com o servidor agora — tente de novo em instantes.':'O login com a Microsoft não está ligado neste painel.','warn'); return false; }
   const verifier=lgAleatorio(48), state=lgAleatorio(24), nonce=lgAleatorio(24);
   let challenge=''; try{ challenge=await lgDesafio(verifier); }catch(e){ toast('Não consegui preparar o login seguro neste navegador.','err'); return false; }
+  const ida={ state, nonce, verifier, url:location.pathname+location.search, motivo:(typeof motivo==='string'?motivo:'').slice(0,120), em:Date.now() };
+  // No Teams a janela de login devolve o code a ESTA aba, que guarda o pedido em memória e só o grava na volta (lgEntrarTeams).
+  if(lgNoTeams()){ if(lg.tmAuth) return false; const r=await lgEntrarTeams({ state, nonce, challenge, ida }); if(r!=='semTeams') return r; }
   // o que a volta precisa fica só no sessionStorage desta aba (some ao fechar a aba); o verifier nunca sai daqui antes da troca
-  try{ sessionStorage.setItem(LG_IDA, JSON.stringify({ state, nonce, verifier, url:location.pathname+location.search, motivo:(typeof motivo==='string'?motivo:'').slice(0,120), em:Date.now() })); }
+  try{ sessionStorage.setItem(LG_IDA, JSON.stringify(ida)); }
   catch(e){ toast('Não consegui preparar o login: o navegador bloqueou o armazenamento temporário (modo privado?).','err'); return false; }
-  if(lgNoTeams()){ const r=await lgEntrarTeams({ state, nonce, challenge }); if(r!=='semTeams') return r; }
   const q={ response_type:'code', client_id:c.clientId, redirect_uri:location.origin+'/', response_mode:'fragment', scope:'openid profile email', state, nonce, code_challenge:challenge, code_challenge_method:'S256' };
   const qs=Object.keys(q).map(k=>k+'='+encodeURIComponent(q[k])).join('&');
   location.assign(c.autorizar+(c.autorizar.indexOf('?')>=0?'&':'?')+qs);
