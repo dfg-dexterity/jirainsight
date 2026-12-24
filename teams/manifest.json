@@ -1,0 +1,51 @@
+{
+  "$schema": "https://developer.microsoft.com/json-schemas/teams/v1.24/MicrosoftTeams.schema.json",
+  "manifestVersion": "1.24",
+  "version": "1.0.0",
+  "id": "fcbfc4ae-51ae-461b-9f85-e8f580f945ef",
+  "developer": {
+    "name": "Dexterity IT Solutions",
+    "websiteUrl": "https://www.dexterityit.com.br",
+    "privacyUrl": "https://www.dexterityit.com.br",
+    "termsOfUseUrl": "https://www.dexterityit.com.br"
+  },
+  "name": {
+    "short": "Dexterity Hub",
+    "full": "Dexterity Hub"
+  },
+  "description": {
+    "short": "Horas, tickets, agenda e planejamento do time da Dexterity.",
+    "full": "Painel do time da Dexterity: horas apontadas, tickets do Jira, agenda e planejamento do dia e da semana. O app usa a identificação do Jira de cada pessoa; nada é gravado sem ela."
+  },
+  "icons": {
+    "color": "color.png",
+    "outline": "outline.png"
+  },
+  "accentColor": "#009994",
+  "staticTabs": [
+    {
+      "entityId": "inicio",
+      "name": "Início",
+      "contentUrl": "https://jirainsight.vercel.app/?teams=1",
+      "websiteUrl": "https://jirainsight.vercel.app/",
+      "scopes": ["personal"]
+    },
+    {
+      "entityId": "hoje",
+      "name": "Hoje",
+      "contentUrl": "https://jirainsight.vercel.app/?teams=1&v=hoje",
+      "websiteUrl": "https://jirainsight.vercel.app/?v=hoje",
+      "scopes": ["personal"]
+    },
+    {
+      "entityId": "apontar",
+      "name": "Apontar",
+      "contentUrl": "https://jirainsight.vercel.app/?teams=1&v=apontar",
+      "websiteUrl": "https://jirainsight.vercel.app/?v=apontar",
+      "scopes": ["personal"]
+    }
+  ],
+  "permissions": ["identity"],
+  "validDomains": ["jirainsight.vercel.app"],
+  "showLoadingIndicator": false
+}

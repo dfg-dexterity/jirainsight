@@ -55,12 +55,20 @@
   try{ if(/(^|&)ct=/.test(location.hash.slice(1))){ sessionStorage.setItem('jirainsight_ct_frag', location.hash.slice(1));
     history.replaceState(null,'',location.pathname+location.search); } }catch(e){}
 </script>
+<!-- 🪟 Microsoft Teams (2026-12-22): `?teams=1` marca a aba (a URL perde o parâmetro depois); na JANELA de login do Teams, a volta do
+     authorize (#code=…&state=…) vai para /teams/entrar.html, que devolve o code à aba (o verifier nunca sai dela). -->
+<script>
+  try{ if(/[?&]teams=1(&|$)/.test(location.search)) sessionStorage.setItem('jirainsight_teams','1');
+    var _th=location.hash.slice(1), _tp=Number(sessionStorage.getItem('jirainsight_teams_popup'))||0;
+    if(_tp&&/(^|&)(code|error)=/.test(_th)&&/(^|&)state=/.test(_th)){ sessionStorage.removeItem('jirainsight_teams_popup');
+      if(Date.now()-_tp<1800000){ window._lgTeamsPopup=true; history.replaceState(null,'',location.pathname+location.search); location.replace('/teams/entrar.html#'+_th); } } }catch(e){}
+</script>
 <!-- 🔑 Login com a Microsoft: a volta do authorize chega em /#code=…&state=… (ou #error=…&state=…). O fragmento sai da URL AQUI, antes de
      qualquer script (inclusive os da Vercel), vai para o sessionStorage (`jirainsight_lg_volta`, uso único) e a URL de onde a pessoa saiu
      é restaurada (só caminho + query da MESMA origem) — quem confere o state e troca o code é o 13c-login.js (lgVolta). -->
 <script>
   try{ var _lh=location.hash.slice(1);
-    if(/(^|&)(code|error)=/.test(_lh)&&/(^|&)state=/.test(_lh)){ var _lp=new URLSearchParams(_lh);
+    if(!window._lgTeamsPopup&&/(^|&)(code|error)=/.test(_lh)&&/(^|&)state=/.test(_lh)){ var _lp=new URLSearchParams(_lh);
       sessionStorage.setItem('jirainsight_lg_volta', JSON.stringify({ code:_lp.get('code')||'', state:_lp.get('state')||'', error:_lp.get('error')||'', desc:(_lp.get('error_description')||'').slice(0,200) }));
       var _li=null; try{ _li=JSON.parse(sessionStorage.getItem('jirainsight_lg_ida')||'null'); }catch(e2){}
       var _lu=(_li&&typeof _li.url==='string')?_li.url:'';
@@ -386,7 +394,7 @@
 <script defer src="/js/03-agenda-reunioes.js?v=51debd81bc"></script>
 <script defer src="/js/03b-agenda-cancelar.js?v=5e3a096cfd"></script>
 <script defer src="/js/04-meu-planejamento.js?v=5404fc9958"></script>
-<script defer src="/js/05-novidades-roadmap.js?v=263f7429b2"></script>
+<script defer src="/js/05-novidades-roadmap.js?v=9493cd1a9a"></script>
 <script defer src="/js/06-prioridades.js?v=f5223ad826"></script>
 <script defer src="/js/07-graficos-cards.js?v=cd28d5329f"></script>
 <script defer src="/js/08-inicio.js?v=1443c5cbe5"></script>
@@ -397,7 +405,7 @@
 <script defer src="/js/12-tickets.js?v=45c5d25eb0"></script>
 <script defer src="/js/12b-busca-tickets.js?v=8f41e9889c"></script>
 <script defer src="/js/13-apontar.js?v=0488e1643b"></script>
-<script defer src="/js/13c-login.js?v=dd77edd4b8"></script>
+<script defer src="/js/13c-login.js?v=13f0e30e05"></script>
 <script defer src="/js/13b-apontar-pai.js?v=d5d024749f"></script>
 <script defer src="/js/13d-apontar-continuar.js?v=ab2a9cae56"></script>
 <script defer src="/js/14-planejar.js?v=619b7c52f4"></script>
@@ -439,7 +447,7 @@
 <script defer src="/js/23b-transferir.js?v=a32280852d"></script>
 <script defer src="/js/24-reunioes-vincular-reclassificar.js?v=1919c8f9f3"></script>
 <script defer src="/js/24b-hoje.js?v=a2e450e7c4"></script>
-<script defer src="/js/25-ajuda-guias.js?v=ee3f6a1877"></script>
+<script defer src="/js/25-ajuda-guias.js?v=7e4dfe479c"></script>
 <script defer src="/js/25b-reportar.js?v=1a1dc5ea9d"></script>
 <script defer src="/js/25c-ajuda-painel.js?v=0ee9260683"></script>
 <script defer src="/js/26-navegacao.js?v=a23446b592"></script>
