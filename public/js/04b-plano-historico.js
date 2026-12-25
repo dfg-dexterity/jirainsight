@@ -3,12 +3,13 @@
 // Regras: (a) leitura que chega troca SÓ #mph-lista — o formulário nunca é redesenhado por leitura; (b) o que a pessoa escreve mora em
 // _mphF[chave] junto com o `rid` do envio: fechar e reabrir não perde o texto, e repetir o envio com o mesmo `rid` não duplica;
 // (c) leitura que falha é erro com "tentar de novo", nunca "sem registros"; (d) todo retorno de await confere a pessoa (`a`) antes de mexer em algo;
-// (e) nada na `cfg`. No carregamento este arquivo só declara e registra ouvintes. Rotas: POST /api/config?plan=1 {acao:'historico'|'responder'}.
-const MPH_MAX=800, MPH_POR_DECISAO=5;
+// (e) nada na `cfg`; (f) reenviar pede confirmação DENTRO do modal (dois cliques): `window.confirm` pode ser bloqueado no iframe do Teams;
+// (g) o reenvio só vale para a decisão e a versão do plano que a pessoa viu — decisão nova encerra o formulário, edição de outra aba manda abrir o plano. No carregamento este arquivo só declara e registra ouvintes. Rotas: POST /api/config?plan=1 {acao:'historico'|'responder'}.
+const MPH_MAX=800, MPH_POR_DECISAO=5, MPH_ARMA_MS=10000, MPH_DUPLO_MS=400;
 const MPH_TIPOS={ enviado:['📨','Enviado para aprovação'], reenviado:['📨','Reenviado'], envio_retirado:['↩','Envio retirado'], reaberto:['🔓','Reaberto (nova versão)'],
   aprovado:['✅','Aprovado'], devolvido:['↩','Devolvido para ajustes'], resposta:['💬','Resposta ao gestor'], outro:['•','Registro'] };
 let _mph=null;        // o modal aberto: {a, acc, nome, semana, f, dados, erro, carregando, seq, novas}
-let _mphF={};         // formulários por decisão (chave): {a, chave, semana, status, em, por, comentario, txt, rid, enviando, fim, falta, base, fb}
+let _mphF={};         // formulários por decisão (chave): {a, chave, semana, status, em, por, comentario, txt, rid, enviando, fim, falta (respondida, só falta reenviar), editado, armado, armadoEm, base, fb}
 let _mphFDe='';       // de quem são os formulários guardados
 let _mphSeq=0;
 
@@ -31,7 +32,7 @@ function mphGestor(por){ return !por||por==='gestor'?'o gestor':por; }
 async function mphApi(corpo){
   let status=0;
   try{ const r=await fetch('/api/config?plan=1',{ method:'POST', headers:mpHeaders(), body:JSON.stringify(corpo) }); status=r.status; return { status, j:await r.json() }; }
-  catch(e){ return { status, j:null }; }
+  catch(e){ return { status, j:null, offline:!!(e&&e.message===OFFLINE_FRASE) }; }   // offline = o embrulho do fetch (01) nem deixou sair
 }
 // Erro CERTO = o servidor respondeu que não fez. Sem JSON, 5xx ou formato estranho = não dá para saber.
 function mphErroCerto(r){ return !!(r.j&&r.j.ok===false&&r.j.erro&&r.status>=200&&r.status<500); }
@@ -56,8 +57,9 @@ function mphAbreResposta(chave){
 function mphZera(){ if(_mphFDe&&mphEu()===_mphFDe) return; const aberto=mphAberto(); _mphF={}; _mphFDe=''; _mph=null; if(aberto) fechaModal(); }
 // O formulário de uma decisão ({chave, semana, status, em, por, comentario}); reabrir devolve o mesmo, com o texto e o `rid`.
 function mphForm(d){
-  const F=_mphF[d.chave]=_mphF[d.chave]||{ a:mphEu(), chave:d.chave, semana:d.semana, status:d.status, em:d.em, por:d.por||'', comentario:d.comentario||'', txt:'', rid:'', enviando:'', fim:false, falta:false, incerto:false, base:'', fb:null };
-  if(!F.enviando){ F.fim=false; F.falta=false; if(!F.incerto) F.fb=null; if(!F.rid) F.rid=mphUuid(); }
+  const F=_mphF[d.chave]=_mphF[d.chave]||{ a:mphEu(), chave:d.chave, semana:d.semana, status:d.status, em:d.em, por:d.por||'', comentario:d.comentario||'', txt:'', rid:'', enviando:'', fim:false, falta:false, editado:false, armado:false, armadoEm:0, incerto:false, base:'', fb:null };
+  mphDesarma(F);
+  if(!F.enviando){ F.fim=false; if(!F.incerto&&!F.falta) F.fb=null; if(!F.rid) F.rid=mphUuid(); }   // `falta` sobrevive: a resposta já foi, reabrir não pode pedir outra
   return F;
 }
 
@@ -70,7 +72,7 @@ async function mphCarrega(){
   if(mphEu()!==M.a){ fechaModal(); return; }
   M.carregando=false; const j=r.j;
   if(j&&j.ok&&Array.isArray(j.planos)){ M.dados=j; M.novas.forEach(n=>mphJunta(j,n)); if(!M.nome&&j.pessoa&&j.pessoa.nome&&!j.meu) M.nome=j.pessoa.nome; }
-  else M.erro=(r.status&&j&&j.erro)||'Não consegui ler o histórico agora.';
+  else M.erro=r.offline?'📡 Sem conexão — tente quando a internet voltar.':(r.status&&j&&j.erro)||'Não consegui ler o histórico agora.';
   mphListaPinta(); mphFormSinc();
 }
 // Acrescenta a resposta recém-enviada ao histórico em memória (uma vez, pelo id).
@@ -122,11 +124,11 @@ function mphFormPinta(foco){   // só por ação da pessoa (abrir, responder, re
   const dev=F.status==='devolvido';
   cx.innerHTML=`<div class="mph-dec"><b>${dev?'↩ Devolvido':'✅ Aprovado'}</b> por <b>${esc(F.por||'gestor')}</b> em ${esc(mphQuando(F.em,true))}${F.comentario?`<div class="mph-q">${esc(F.comentario)}</div>`:''}</div>
     ${F.falta?'':`<label class="mph-lbl" for="mph-txt">Sua resposta <span class="mp-dim" id="mph-cont"></span></label>
-      <textarea id="mph-txt" class="alx-coment" maxlength="${MPH_MAX}" placeholder="Escreva o que ${esc(mphGestor(F.por))} precisa saber"></textarea>`}
+      <textarea id="mph-txt" class="alx-coment" maxlength="${MPH_MAX}" placeholder="Escreva o que ${escA(mphGestor(F.por))} precisa saber"></textarea>`}
     <div class="mp-form-acoes">${F.falta?'':'<button class="mp-btn mp-btn-p" data-mph-enviar="1">Enviar resposta</button>'}
-      ${dev?`<button class="mp-btn${F.falta?' mp-btn-p':''}" data-mph-reenviar="1">${F.falta?'Reenviar o plano':'Responder e reenviar o plano'}</button>`:''}
-      <button class="mp-btn" data-mph-plano="${escA(F.semana)}">Abrir o plano →</button></div>
-    ${dev?'<div class="mp-dim" id="mph-dica"></div>':''}
+      ${dev&&!F.editado?`<button class="mp-btn${F.falta?' mp-btn-p':''}" data-mph-reenviar="1" aria-describedby="mph-dica">${F.falta?'Reenviar o plano':'Responder e reenviar o plano'}</button>`:''}
+      <button class="mp-btn${F.editado?' mp-btn-p':''}" data-mph-plano="${escA(F.semana)}">Abrir o plano →</button></div>
+    ${dev&&!F.editado?'<div class="mp-dim" id="mph-dica" aria-live="polite"></div>':''}
     <div class="ap-fb" id="mph-fb" role="status" hidden></div>`;
   const campo=document.getElementById('mph-txt'); if(campo) campo.value=F.txt;
   mphFormSinc();
@@ -137,13 +139,24 @@ function mphFormSinc(){
   if(!mphAberto()||!_mph.f) return; const F=_mph.f; const q=(s)=>document.querySelector(`#mph-form ${s}`);
   const campo=q('#mph-txt'); if(campo){ if(campo.value!==F.txt) campo.value=F.txt; campo.readOnly=!!F.enviando||F.fim; }
   const cont=q('#mph-cont'); if(cont) cont.textContent=`${F.txt.length}/${MPH_MAX}`;
-  const sujo=mphPlanoSujo();
+  const sujo=mphPlanoSujo(); if(sujo||F.enviando||F.fim) mphDesarma(F);
   const bE=q('[data-mph-enviar]'); if(bE){ bE.disabled=!!F.enviando||F.fim; bE.textContent=F.enviando==='enviar'?'Enviando…':'Enviar resposta'; }
-  const bR=q('[data-mph-reenviar]'); if(bR){ bR.disabled=!!F.enviando||F.fim||sujo; bR.textContent=F.enviando==='reenviar'?'Enviando…':(F.falta?'Reenviar o plano':'Responder e reenviar o plano'); }
-  const dica=q('#mph-dica'); if(dica) dica.textContent=sujo?'Há alterações do plano sendo salvas — abra o plano para reenviar.':'Reenviar manda o plano como está salvo. Para mudar as atividades, abra o plano.';
+  const bR=q('[data-mph-reenviar]'); if(bR){ bR.disabled=!!F.enviando||F.fim||sujo; bR.classList.toggle('mph-armado',F.armado); bR.textContent=F.enviando==='reenviar'?'Enviando…':F.armado?'Confirmar o reenvio':(F.falta?'Reenviar o plano':'Responder e reenviar o plano'); }
+  const dica=q('#mph-dica'); if(dica){ dica.classList.toggle('mph-armado',F.armado); const m=sujo?'Há alterações do plano sendo salvas — abra o plano para reenviar.'
+      :F.armado?`Confirma? ${F.falta?'O plano':'A resposta é enviada e o plano'} da semana ${fmtBR(F.semana).slice(0,5)} vai para aprovação como está salvo e fica bloqueado para edição até a decisão. Para seguir, use “Confirmar o reenvio” em até ${MPH_ARMA_MS/1000} segundos (Esc desiste).`
+      :'Reenviar manda o plano como está salvo. Para mudar as atividades, abra o plano.';
+    if(dica.textContent!==m) dica.textContent=m; }
   const fb=q('#mph-fb'); if(fb){ fb.hidden=!F.fb; fb.className=`ap-fb ${F.fb?F.fb.t:''}`; fb.textContent=F.fb?F.fb.m:''; }
 }
 function mphPlanoSujo(){ const mp=estado.minhasemana||{}; return !!(mp.sujo||mp.salvando); }
+// Confirmação do reenvio: o 1º clique arma por MPH_ARMA_MS, o 2º envia. Clique duplo ou Enter segurado não confirmam (cada clique cedo demais adia).
+let _mphArmaT=null;
+function mphArma(F){ F.armado=true; F.armadoEm=Date.now(); F.fb=null; clearTimeout(_mphArmaT); _mphArmaT=setTimeout(()=>{ mphDesarma(F); if(mphMostra(F)) mphFormSinc(); }, MPH_ARMA_MS); mphFormSinc(); }
+function mphDesarma(F){ if(!F.armado) return; F.armado=false; clearTimeout(_mphArmaT); }
+// O 04 acabou de gravar o plano por esta aba: o que a pessoa editou aqui ela viu, então a base do reenvio pendente acompanha.
+function mphPlanoSalvo(w, antes, depois){ Object.values(_mphF).forEach(F=>{ if(F.semana===w&&antes&&depois&&(F.editado||(F.base&&F.base===antes.atualizadoEm))){ F.base=depois.atualizadoEm||''; F.editado=false; } }); }
+// O plano `p` ainda está na decisão que o formulário mostra?
+function mphMesmaDecisao(F, p){ return !!p&&p.status===F.status&&Date.parse(F.status==='devolvido'?p.devolvidoEm:p.aprovadoEm)===Date.parse(F.em); }
 // O resultado aparece no formulário; com o modal já fechado (ou noutra decisão), num aviso.
 function mphDiz(F, t, m){ F.fb={t,m}; if(mphMostra(F)) mphFormSinc(); else toast(m, t); }
 
@@ -155,8 +168,10 @@ async function mphEnvia(reenviar){
   if(reenviar){
     if(F.status!=='devolvido') return;
     if(mphPlanoSujo()){ mphFormSinc(); return; }
-    if(!window.confirm(`${F.falta?'Reenviar':'Enviar a resposta e reenviar'} o plano da semana ${fmtBR(F.semana).slice(0,5)} para aprovação? Ele vai como está salvo e fica bloqueado para edição até a decisão.`)) return;
+    if(!F.armado){ mphArma(F); return; }
+    if(Date.now()-F.armadoEm<MPH_DUPLO_MS){ F.armadoEm=Date.now(); return; }
   }
+  mphDesarma(F);
   F.enviando=reenviar?'reenviar':'enviar'; F.fb=null; mphFormSinc();
   try{
     const segue=F.falta||await mphResponde(F, texto, reenviar);
@@ -168,8 +183,11 @@ async function mphResponde(F, texto, reenviar){
   const r=await mphApi({acao:'responder', chave:F.chave, texto, rid:F.rid}); const j=r.j;
   if(mphEu()!==F.a){ if(mphMostra(F)) fechaModal(); return false; }
   if(j&&j.ok&&j.resposta){
-    F.incerto=false; F.rid=mphUuid(); F.base=(j.plano&&j.plano.atualizadoEm)||'';
+    F.incerto=false; F.rid=mphUuid();
+    const visto=((estado.minhasemana.meu||{})[F.semana]||{}).plano;   // a versão que esta aba já mostrou; se outra aba editou depois, o reenvio dá conflito e a pessoa abre o plano
+    F.base=(mphMesmaDecisao(F,visto)&&visto.atualizadoEm)||(j.plano&&j.plano.atualizadoEm)||'';
     mphAplica(F, j);
+    if(j.mudou){ if(!j.outroTexto) F.txt=''; mphMudou(F, j.plano, `Sua resposta${j.outroTexto?` (“${j.resposta.texto}”)`:''} já tinha sido registrada.`); return false; }
     if(j.outroTexto){ mphDiz(F,'warn',`A primeira versão desta resposta já tinha sido enviada: “${j.resposta.texto}”. O texto do campo ainda não foi${reenviar?', e o plano não foi reenviado':''} — envie de novo se quiser mandá-lo também.`); return false; }
     F.txt='';
     if(reenviar) return true;
@@ -183,8 +201,12 @@ async function mphResponde(F, texto, reenviar){
     F.incerto=false;
     if(j.mudou||j.limite) F.fim=true;
     if(r.status===409) F.rid=mphUuid();
-    mphDiz(F, F.fim?'warn':'err', F.fim?`${j.erro} Esta resposta não foi enviada.`:j.erro);
+    mphDiz(F, F.fim?'warn':'err', F.fim?`${j.erro} ${j.limite||j.registrada===false?'Esta resposta não foi enviada.':'Confira no histórico abaixo se a resposta chegou.'}`:j.erro);
     if(j.mudou){ mphReleMeu(F.semana); if(mphMostra(F)) mphCarrega(); }
+    return false;
+  }
+  if(r.offline){   // certo: nada saiu agora (uma tentativa anterior sem confirmação continua em dúvida)
+    mphDiz(F,'err',F.incerto?'📡 Sem conexão — esta tentativa não saiu, e a anterior segue sem confirmação. Tente quando a internet voltar: repetir é seguro, a resposta não duplica.':OFFLINE_FRASE);
     return false;
   }
   F.incerto=true;
@@ -199,15 +221,38 @@ async function mphReenvia(F){
   if((j&&j.ok)||(p&&p.status==='enviado')){   // "não está em edição" com o plano já enviado = a tentativa anterior tinha valido
     if(p&&p.itens){ mp.meu=mp.meu||{}; mp.meu[F.semana]={plano:p}; } else if(mp.meu) delete mp.meu[F.semana];
     if(mp.rascW===F.semana&&!mphPlanoSujo()) mp.rascW='';
-    F.falta=false; F.fb=null; mpTiraDecisoes(p);
+    F.falta=false; F.editado=false; F.fb=null; mpTiraDecisoes(p);
     if(mphMostra(F)) fechaModal();
     toast('Resposta enviada e plano reenviado para aprovação.','ok'); mphRepinta(); return;
   }
+  if(p&&!mphMesmaDecisao(F,p)){ F.falta=false; mphMudou(F, p, 'Sua resposta está registrada, e o plano não foi reenviado agora.'); return; }
   F.falta=true;
-  if(p&&p.status==='devolvido') F.base=p.atualizadoEm||''; else if(p) F.fim=true;
-  F.fb={t:'err', m:mphErroCerto(r)?`A resposta foi enviada, mas o plano NÃO foi reenviado${F.fim?'':' (continua devolvido)'}: ${j.erro}`
+  if(j&&j.conflito&&p){   // mesma decisão, plano editado fora daqui: a base nova NÃO é adotada — a pessoa precisa ver o plano antes
+    F.editado=true; mphGuardaPlano(F.semana, p);
+    F.fb={t:'warn', m:'A resposta foi enviada, mas o plano NÃO foi reenviado (continua devolvido): ele foi editado em outra aba ou aparelho. Abra o plano, confira e envie para aprovação por lá.'};
+  } else F.fb={t:'err', m:r.offline?'A resposta foi enviada, mas o plano NÃO foi reenviado: 📡 sem conexão. Tente reenviar quando a internet voltar — a resposta não vai de novo.'
+    :mphErroCerto(r)?`A resposta foi enviada, mas o plano NÃO foi reenviado (continua devolvido): ${j.erro}`
     :'A resposta foi enviada, mas o plano NÃO foi reenviado: não consegui confirmar. Tente reenviar o plano — a resposta não vai de novo.'};
-  if(mphMostra(F)) mphFormPinta(false); else toast(F.fb.m,'err');
+  if(estado.vista==='inbox') renderInbox();   // com `falta`, o 💬 Responder da linha segue ligado mesmo na 5ª resposta
+  if(mphMostra(F)) mphFormPinta(false); else toast(F.fb.m,F.fb.t);
+}
+// A versão que o servidor devolveu passa a ser a desta aba (o rascunho com alteração por salvar não é tocado).
+function mphGuardaPlano(sem, p){ const mp=estado.minhasemana; if(mphPlanoSujo()) return; if(p&&p.itens){ mp.meu=mp.meu||{}; mp.meu[sem]={plano:p}; } else if(mp.meu) delete mp.meu[sem]; if(mp.rascW===sem) mp.rascW=''; }
+// O plano saiu da decisão deste formulário (reenviado, decidido de novo…): o formulário acaba aqui. Devolvido de novo = abre o da decisão NOVA, com o
+// motivo novo à vista; nos outros casos fica só o aviso. O plano, o Inbox e o histórico são relidos.
+function mphMudou(F, p, antes){
+  mphDesarma(F); F.fim=true; F.falta=false; const mostra=mphMostra(F);
+  const de=p&&p.status==='devolvido'&&p.devolvidoEm&&!mphMesmaDecisao(F,p);
+  const m=`${antes} ${de?'O gestor devolveu o plano de novo: veja o novo motivo antes de responder ou reenviar.':`O plano mudou depois desta decisão (situação agora: ${MP_STATUS[p&&p.status]||'outra'}).`}`;
+  F.fb={t:'warn', m};
+  if(p) mphGuardaPlano(F.semana, p);
+  if(mostra&&de){
+    const N=mphForm({chave:`${p.id}|${p.devolvidoEm}`, semana:F.semana, status:'devolvido', em:p.devolvidoEm, por:String(p.devolvidoPor||'').split('<')[0].trim()||'gestor', comentario:p.comentarioGestor||''});
+    if(!N.txt) N.txt=F.txt;   // o que ainda não foi enviado continua no campo
+    N.fb={t:'warn', m}; _mph.f=N;
+  }
+  if(mostra){ mphFormPinta(false); mphCarrega(); } else toast(m,'warn');
+  mphReleMeu(F.semana);
 }
 // Reflete a resposta gravada: a linha do Inbox, a lista aberta e, no plano aprovado, o "visto".
 function mphAplica(F, j){
@@ -236,7 +281,7 @@ function mphReleMeu(sem){
 
 // ---- trechos usados pelo 📥 Inbox (19) ----
 function mphInboxBotoesHTML(d){
-  const cheio=typeof d.respostas==='number'&&d.respostas>=MPH_POR_DECISAO;
+  const cheio=typeof d.respostas==='number'&&d.respostas>=MPH_POR_DECISAO&&!(_mphF[d.chave]&&_mphF[d.chave].falta);   // falta só reenviar: o formulário segue útil
   return `<button class="btn" data-mph-resp="${escA(d.chave)}"${cheio?` disabled title="Você já respondeu ${MPH_POR_DECISAO} vezes a esta decisão"`:''}>💬 Responder</button>
         <button class="btn" data-mph-abre="1" data-mph-sem="${escA(d.semana)}" aria-label="Histórico deste plano" data-tip="Histórico deste plano: envios, decisões e respostas">🕓</button>`;
 }
@@ -289,4 +334,6 @@ document.addEventListener('click',(e)=>{
   else if(tem('retry')) mphCarrega();
   else if(tem('plano')){ const mp=estado.minhasemana; mp.w=val('plano'); mp.aba='plano'; mp.form=null; fechaModal(); vaiPara('minhasemana'); }
 });
-document.addEventListener('input',(e)=>{ if(e.target&&e.target.id==='mph-txt'&&_mph&&_mph.f&&!_mph.f.enviando){ _mph.f.txt=e.target.value; mphFormSinc(); } });
+document.addEventListener('input',(e)=>{ if(e.target&&e.target.id==='mph-txt'&&_mph&&_mph.f&&!_mph.f.enviando){ _mph.f.txt=e.target.value; mphDesarma(_mph.f); mphFormSinc(); } });
+// Esc com o reenvio armado só desarma (antes do Esc global, que fecharia o modal).
+document.addEventListener('keydown',(e)=>{ if(e.key!=='Escape'||!mphAberto()||!_mph.f||!_mph.f.armado) return; e.preventDefault(); e.stopImmediatePropagation(); mphDesarma(_mph.f); mphFormSinc(); }, true);

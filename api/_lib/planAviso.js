@@ -11,7 +11,8 @@
 //                        executado_por:"Nome <e-mail>", executado_em, comentario:<texto 1–800>, snapshot:{ rid:<uuid v4 do NAVEGADOR> } }
 //     O `rid` torna o envio idempotente. A resposta nunca altera o plano e pertence à última decisão anterior a ela.
 //   evento (o que as rotas devolvem, nunca a linha crua) = { id, tipo ∈ PLAN_HIST_TIPOS | 'outro', versao, em, por:"Nome" (sem e-mail; '' = dono sem nome),
-//                        lado:'gestor'|'dono', texto, de, para[, sintetico:true] } — `sintetico` = decisão atual sem linha no histórico, montada do plano.
+//                        lado:'gestor'|'dono', texto, de, para[, sintetico:true] } — `sintetico` = decisão sem linha no histórico (o registro falhou), montada da linha do plano
+//     (planDecisoesDaLinha), que guarda a última aprovação e a última devolução. As leituras do gestor (planConversaDe, planRespostasRecentes) completam igual.
 import crypto from 'node:crypto';
 
 export const PLAN_AVISO = { APROV_DIAS: 7, DEV_DIAS: 21, MAX: 12, COMENT_TEAMS: 300, VISTOS_MAX: 40, VISTOS_DIAS: 60 };
@@ -97,9 +98,11 @@ export const PLAN_HIST = { PLANOS: 26, EVENTOS: 800, RESP_MAX: 800, RESP_POR_DEC
 export const RE_RID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 export const PLAN_HIST_TIPOS = ['enviado', 'reenviado', 'envio_retirado', 'reaberto', 'aprovado', 'devolvido', 'resposta'];
 
-// Texto da resposta: quebras normalizadas, sem caracteres de controle, no máximo uma linha em branco seguida. NÃO corta (a rota recusa acima do teto).
+// Caracteres que não aparecem (largura zero, marcas de direção, BOM): sem tirá-los, um texto "vazio" passaria por resposta.
+const RE_INVISIVEL = /[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g;
+// Texto da resposta: quebras normalizadas, sem caracteres de controle nem invisíveis, no máximo uma linha em branco seguida. NÃO corta (a rota recusa acima do teto).
 export function planRespTexto(s) {
-  return String(s == null ? '' : s).replace(/\r\n?/g, '\n').replace(/\t/g, ' ').replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  return String(s == null ? '' : s).replace(RE_INVISIVEL, '').replace(/\r\n?/g, '\n').replace(/\t/g, ' ').replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 // Nome do DONO do plano: como planNomeDe, mas sem nome (conta que só tem e-mail) vira '' — "gestor" seria a pessoa errada.
 export function planNomeDono(s) {
@@ -124,6 +127,20 @@ export function planDecisaoAtual(p) {
   if (!em || !Number.isFinite(ms(em))) return null;
   return { chave: `${p.id}|${em}`, status: p.status, em, por: planNomeDe(apr ? p.aprovado_por : p.devolvido_por), comentario: String(p.comentario_gestor || '').slice(0, 800) };
 }
+// As decisões guardadas na PRÓPRIA linha do plano (a última aprovação e a última devolução), no formato das linhas do histórico: é o que resta quando o
+// registro falhou (`hist:false`). `comentario_gestor` é da mais nova das duas; o da outra não está mais em lugar nenhum (fica vazio).
+export function planDecisoesDaLinha(p) {
+  if (!p || !p.id) return [];
+  const l = [['aprovado', p.aprovado_em, p.aprovado_por], ['devolvido', p.devolvido_em, p.devolvido_por]].filter(([, em]) => Number.isFinite(ms(em))).sort((a, b) => ms(a[1]) - ms(b[1]));
+  // A versão: sair de "aprovado" (reabrir) soma 1, então uma aprovação que não é mais a situação atual é da versão anterior — e a devolução antes dela também.
+  const v = Number(p.versao) || 1; const vApr = p.status === 'aprovado' ? v : Math.max(1, v - 1);
+  return l.map(([acao, em, por], i) => ({ id: '', planejamento_id: p.id, versao: acao === 'aprovado' || (l[i + 1] || [])[0] === 'aprovado' ? vApr : v, acao, status_anterior: 'enviado', status_novo: acao,
+    executado_por: por || '', executado_em: String(em), comentario: i === l.length - 1 ? String(p.comentario_gestor || '') : '' }));
+}
+// As que faltam em `rows` (linhas do histórico daquele plano).
+function decisoesQueFaltam(p, rows) {
+  return planDecisoesDaLinha(p).filter((d) => !rows.some((h) => h && h.acao === d.acao && Math.abs(ms(h.executado_em) - ms(d.executado_em)) <= PLAN_HIST.FOLGA_MS));
+}
 export function planEventoDe(h) {
   const tipo = PLAN_HIST_TIPOS.includes(h && h.acao) ? h.acao : 'outro';
   const gestor = tipo === 'aprovado' || tipo === 'devolvido';
@@ -134,15 +151,12 @@ export function planEventoDe(h) {
 // planos = linhas de jirainsight_plan_semana; hist = linhas de jirainsight_plan_hist (qualquer ordem). Semanas da mais nova para a mais antiga; eventos em ordem de tempo.
 export function planHistoricoDe(planos, hist, { meu } = {}) {
   const porPlano = {};
-  (Array.isArray(hist) ? hist : []).forEach((h) => { if (h && h.planejamento_id) (porPlano[h.planejamento_id] = porPlano[h.planejamento_id] || []).push(planEventoDe(h)); });
+  (Array.isArray(hist) ? hist : []).forEach((h) => { if (h && h.planejamento_id) (porPlano[h.planejamento_id] = porPlano[h.planejamento_id] || []).push(h); });
   const asc = (a, b) => ms(a.em) - ms(b.em);
   return (Array.isArray(planos) ? planos : []).filter((p) => p && p.id).map((p) => {
-    const eventos = (porPlano[p.id] || []).filter((e) => Number.isFinite(ms(e.em))).sort(asc);
+    const linhas = porPlano[p.id] || [];
+    const eventos = [...linhas.map(planEventoDe), ...decisoesQueFaltam(p, linhas).map((d) => ({ ...planEventoDe(d), sintetico: true }))].filter((e) => Number.isFinite(ms(e.em))).sort(asc);
     const decisao = planDecisaoAtual(p);
-    if (decisao && !eventos.some((e) => e.tipo === decisao.status && Math.abs(ms(e.em) - ms(decisao.em)) <= PLAN_HIST.FOLGA_MS)) {
-      eventos.push({ id: '', tipo: decisao.status, versao: Number(p.versao) || 1, em: decisao.em, por: decisao.por, lado: 'gestor', texto: decisao.comentario, de: 'enviado', para: decisao.status, sintetico: true });
-      eventos.sort(asc);
-    }
     const nResp = decisao ? eventos.filter((e) => e.tipo === 'resposta' && ms(e.em) >= ms(decisao.em) - PLAN_HIST.FOLGA_MS).length : 0;
     return { id: p.id, semana: String(p.semana_inicio || '').slice(0, 10), status: p.status, versao: Number(p.versao) || 1, total: Number(p.total_planejado) || 0,
       eventos, decisao, respostas: nResp, podeResponder: !!(meu && decisao && nResp < PLAN_HIST.RESP_POR_DECISAO) };
@@ -159,9 +173,10 @@ export function planDecisoesComRespostas(decisoes, respRows) {
     return { ...d, respostas: rs.length, ultimaResposta: ult ? { em: String(ult.executado_em), texto: String(ult.comentario || '').slice(0, 200) } : null };
   });
 }
-// rows = linhas aprovado|devolvido|resposta de UM plano: a última decisão e o que foi respondido depois dela.
-export function planConversaDe(rows) {
-  const l = (Array.isArray(rows) ? rows : []).filter((h) => h && Number.isFinite(ms(h.executado_em))).sort((a, b) => ms(a.executado_em) - ms(b.executado_em));
+// rows = linhas aprovado|devolvido|resposta de UM plano (`p` = a linha dele, para a decisão que não chegou ao histórico): a última decisão e o que foi respondido depois dela.
+export function planConversaDe(rows, p) {
+  const lidas = Array.isArray(rows) ? rows : [];
+  const l = [...lidas, ...decisoesQueFaltam(p, lidas)].filter((h) => h && Number.isFinite(ms(h.executado_em))).sort((a, b) => ms(a.executado_em) - ms(b.executado_em));
   let iDec = -1; l.forEach((h, i) => { if (h.acao === 'aprovado' || h.acao === 'devolvido') iDec = i; });
   if (iDec < 0) return { decisao: null, respostas: [] };
   const d = l[iDec];
@@ -175,6 +190,7 @@ export function planRespostasRecentes(respRows, planos, decRows, { meuEmail, vis
   const pl = {}; (Array.isArray(planos) ? planos : []).forEach((p) => { if (p && p.id) pl[p.id] = p; });
   const decs = {};
   (Array.isArray(decRows) ? decRows : []).forEach((h) => { if (h && h.planejamento_id && (h.acao === 'aprovado' || h.acao === 'devolvido')) (decs[h.planejamento_id] = decs[h.planejamento_id] || []).push(h); });
+  Object.values(pl).forEach((p) => { decs[p.id] = [...(decs[p.id] || []), ...decisoesQueFaltam(p, decs[p.id] || [])]; });   // decisão cujo registro falhou: vem da linha do plano
   Object.values(decs).forEach((l) => l.sort((a, b) => ms(a.executado_em) - ms(b.executado_em)));
   const out = [];
   for (const h of Array.isArray(respRows) ? respRows : []) {
@@ -191,11 +207,12 @@ export function planRespostasRecentes(respRows, planos, decRows, { meuEmail, vis
   out.sort((a, b) => ms(b.em) - ms(a.em));
   return out.slice(0, PLAN_HIST.RESP_LISTA);
 }
-// Link em markdown vira só o rótulo; o que sobrar de "](" (link dentro de link) é desmontado.
-const semLink = (s) => String(s || '').replace(/\[([^\]]*)\]\(([^)]*)\)/g, '$1').replace(/\]\(/g, '] (');
+// Texto de fora na mensagem do Teams: link em markdown vira só o rótulo; o que sobrar ("](" de link dentro de link, "][" e "]:" de link por referência) é
+// desmontado; "<" e ">" viram ‹ › (nem HTML nem <https://…>).
+const semLink = (s) => String(s || '').replace(/</g, '‹').replace(/>/g, '›').replace(/\[([^\]]*)\]\(([^)]*)\)/g, '$1').replace(/\](?=[([:])/g, '] ');
 // Mensagem do Teams para o gestor que decidiu. `de` pode vir com e-mail: planNomeDe tira.
 export function planTextoResposta({ de, dd, status, texto, url }) {
-  const nome = planNomeDono(de) || 'A pessoa'; const sobre = status === 'aprovado' ? 'à aprovação' : 'à devolução';
+  const nome = semLink(planNomeDono(de)) || 'A pessoa'; const sobre = status === 'aprovado' ? 'à aprovação' : 'à devolução';
   return { titulo: '💬 Resposta sobre um plano da semana',
     texto: `**${nome}** respondeu ${sobre} do plano da semana ${dd}:\n\n"${corta(semLink(texto), PLAN_HIST.RESP_TEAMS)}"\n\n[Abrir as aprovações](${url})` };
 }

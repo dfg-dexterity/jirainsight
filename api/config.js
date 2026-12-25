@@ -392,21 +392,25 @@ async function planResponderRota(req, res, base, headers, quem, b, agora) {
   try { p = (await sbRows(await sbFetch(base, headers, `${T_PLAN}?id=eq.${encodeURIComponent(planoId)}&account_id=eq.${encodeURIComponent(quem.accountId)}&select=*`)))[0]; } catch (e) { return naoConferi(); }
   if (!p) return json(res, 404, { ok: false, erro: 'Plano não encontrado entre os seus planos.' });
   const dec = planDecisaoAtual(p);
+  const lerResps = async () => sbRows(await sbFetch(base, headers, `${T_HIST}?planejamento_id=eq.${encodeURIComponent(p.id)}&acao=eq.resposta&select=id,executado_em,comentario,snapshot&order=executado_em.desc&limit=200`));
+  const jaGravada = (h, extra) => json(res, 200, { ok: true, ja: true, ...extra, ...(h.comentario !== texto ? { outroTexto: true } : {}), resposta: { id: h.id, em: h.executado_em, texto: h.comentario },
+    plano: planSemEmail(p), aviso: { teams: null, push: null, tempoEsgotado: false } });
   if (!dec || Date.parse(dec.em) !== Date.parse(quando)) {
-    return json(res, 200, { ok: false, mudou: true, erro: 'O plano mudou depois desta decisão (foi reenviado, reaberto ou decidido de novo). Atualize o Inbox.', plano: planSemEmail(p) });
+    // Antes de dizer "mudou": este envio pode já ter sido gravado e só a resposta dele ter se perdido (ja + mudou).
+    let minha;
+    try { minha = (await lerResps()).find((h) => h.snapshot && h.snapshot.rid === rid); } catch (e) { return naoConferi(); }
+    if (minha) return jaGravada(minha, { mudou: true });
+    return json(res, 200, { ok: false, mudou: true, registrada: false, erro: 'O plano mudou depois desta decisão (foi reenviado, reaberto ou decidido de novo). Atualize o Inbox.', plano: planSemEmail(p) });
   }
   const quemStr = `${quem.nome || ''} <${quem.email || ''}>`.trim();
   let linha = null; let duvida = false;
   // Cada resposta ocupa uma das 5 vagas da decisão (planRespVaga = a chave primária). 409 = outro pedido ocupou a vaga agora: lê de novo e decide.
   for (let i = 0; i <= PLAN_HIST.RESP_POR_DECISAO + 1 && !linha; i++) {
     let resps;
-    try { resps = await sbRows(await sbFetch(base, headers, `${T_HIST}?planejamento_id=eq.${encodeURIComponent(p.id)}&acao=eq.resposta&select=id,executado_em,comentario,snapshot&order=executado_em.desc&limit=200`)); } catch (e) { return i ? naoGravei() : naoConferi(); }
+    try { resps = await lerResps(); } catch (e) { return i ? naoGravei() : naoConferi(); }
     const mesma = resps.find((h) => h.snapshot && h.snapshot.rid === rid);
     if (mesma && duvida) { linha = mesma; break; }   // o banco gravou e só a confirmação se perdeu: segue e avisa
-    if (mesma) {
-      return json(res, 200, { ok: true, ja: true, ...(mesma.comentario !== texto ? { outroTexto: true } : {}), resposta: { id: mesma.id, em: mesma.executado_em, texto: mesma.comentario },
-        plano: planSemEmail(p), aviso: { teams: null, push: null, tempoEsgotado: false } });
-    }
+    if (mesma) return jaGravada(mesma);
     if (duvida) return naoGravei();
     const usadas = new Set(resps.map((h) => h.id));
     const daDecisao = resps.filter((h) => Date.parse(h.executado_em) >= Date.parse(dec.em) - PLAN_HIST.FOLGA_MS).length;
@@ -428,14 +432,14 @@ async function planResponderRota(req, res, base, headers, quem, b, agora) {
 }
 // O que as pendências do gestor ganham. Cada leitura que falha vira `null` — as pendências respondem como sempre.
 const COLS_CONVERSA = 'planejamento_id,versao,acao,executado_por,executado_em,comentario';
-async function planConversasDe(base, headers, ids) {
-  const porPlano = {};
+async function planConversasDe(base, headers, planos) {   // planos = linhas cruas de jirainsight_plan_semana
+  const ids = planos.map((p) => p.id); const porPlano = {};
   for (let i = 0; i < ids.length; i += 100) {
     const rows = await sbRows(await sbFetch(base, headers, `${T_HIST}?planejamento_id=in.(${ids.slice(i, i + 100).map(encodeURIComponent).join(',')})&acao=in.(aprovado,devolvido,resposta)`
       + `&select=${COLS_CONVERSA}&order=executado_em.desc&limit=${PLAN_HIST.EVENTOS}`));
     rows.forEach((h) => { (porPlano[h.planejamento_id] = porPlano[h.planejamento_id] || []).push(h); });
   }
-  return Object.fromEntries(ids.map((id) => [id, planConversaDe(porPlano[id])]));
+  return Object.fromEntries(planos.map((p) => [p.id, planConversaDe(porPlano[p.id], p)]));
 }
 async function planRespostasDoTime(base, headers, quem) {
   const desde = new Date(Date.now() - PLAN_HIST.RESP_DIAS * 86400000).toISOString();
@@ -444,7 +448,7 @@ async function planRespostasDoTime(base, headers, quem) {
   if (!resp.length) return [];
   const ids = [...new Set(resp.map((h) => h.planejamento_id))].map(encodeURIComponent).join(',');
   const [planos, decs] = await Promise.all([
-    sbFetch(base, headers, `${T_PLAN}?id=in.(${ids})&select=id,account_id,usuario_nome,semana_inicio,status`).then(sbRows),
+    sbFetch(base, headers, `${T_PLAN}?id=in.(${ids})&select=id,account_id,usuario_nome,semana_inicio,status,versao,aprovado_em,aprovado_por,devolvido_em,devolvido_por`).then(sbRows),
     sbFetch(base, headers, `${T_HIST}?planejamento_id=in.(${ids})&acao=in.(aprovado,devolvido)&select=${COLS_CONVERSA}&order=executado_em.desc&limit=${PLAN_HIST.EVENTOS}`).then(sbRows),
   ]);
   return planRespostasRecentes(resp, planos, decs, { meuEmail: quem.email });
@@ -631,7 +635,7 @@ async function planejamento(req, res, base, headers) {
   if (acao === 'pendencias') {
     const rows = await sbRows(await sbFetch(base, headers, `${T_PLAN}?status=eq.enviado&select=*&order=enviado_em.asc`));
     const extras = Promise.all([
-      planConversasDe(base, headers, rows.map((p) => p.id)).catch(() => null),
+      planConversasDe(base, headers, rows).catch(() => null),
       planRespostasDoTime(base, headers, quem).catch(() => null),
     ]);
     const out = [];
