@@ -42,6 +42,7 @@ Os tokens de serviço ficam só nas variáveis de ambiente do servidor — nunca
 ```
 api/
   _lib/util.js     datas (America/Sao_Paulo), cache, fetch do Jira/Clockwork, heurística faturável
+  _lib/rede.js     ⚡ pedidos ao Jira e ao Clockwork pela conta de serviço: prazo, 429/Retry-After, orçamento por rota, paralelismo com limite e leitura dividida (`pedeJson`, `emParalelo`, `emVoo`, `erroHttp`)
   _lib/agenda.js   📅 token do Graph, 🔒 trava do ticket de reunião (Supabase, pela chave comum iCalUId) e ⏰ alerta de fim do dia ao organizador
   _lib/kpi.js      📊 fotos de KPI (cálculo puro: financeiro, horas, saúde, time; formato v1, `kpis_<segunda>` e `kpim_<AAAA-MM>`) — a fase `kpis` do cron
                    (api/teams.js) grava e o `GET /api/config?kpis=1` lê com recorte por papel; paridade com a 🏦 Controladoria no `npm run check`
@@ -51,6 +52,7 @@ api/
   _lib/lembretes.js  ⏰ lembretes por pessoa (tabela `LEMB_TIPOS`, preferências `lemb_<accountId>`, dedupe `lbdia_<dia>`, marca antes do envio) — fases `lembretes` e `resumoPessoal` do cron e `?lemb=1`
   _lib/meuTempo.js  ⏳ contas puras do resumo semanal do Meu tempo (`mtpQualidade`, porte literal do 09b, preso pelo gate de paridade `check-meutempo-paridade`)
   _lib/botLink.js  🔗 links assinados do bot do Teams (R117/R308, formato v1 no cabeçalho: `{t:'pv'|'cv'}`, HMAC, 30 min, uso único) para `/bot.html`; sem segredo os cartões saem sem botões
+  _lib/botClique.js  🖱 botões do bot que respondem no próprio chat (R334, `POST /api/teams {botclique}`): só com `TEAMS_BOT_SUBMIT=1` e `"botoes":"chat"` mandado pelo fluxo; tabela de estados no cabeçalho
   _lib/botRelato.js  🧾 relato do chat ("hoje fiz …", R085): separa as atividades com a mesma análise do 🧾 e guarda em `botrel_<accountId>` (2 h); nada é criado pelo bot
   tempo.js atividade.js vencimentos.js projetos.js usuarios.js   (leitura)
   config.js resumo.js teams.js                                   (config/IA/cron/bot do Teams)
@@ -95,6 +97,7 @@ o PR se alguém quebrar a ordem — por isso dá para dividir sem medo.
 | `02b-cronograma.js` | 📅 Marcos e Cronograma (R04): Gantt em cascata dos épicos com planejado × real, marcos, previsão pelo ritmo, dependências "blocks", detalhe do épico (burn-up, horas por mês, composição) e CSV |
 | `03-agenda-reunioes.js` | 📅 Agenda do Outlook → ticket de reunião, 🔁 séries recorrentes, 🎫 Controle de tickets separado por responsabilidade (`agClasse`, `agIgnorado`, `agAguardando`), convites de apontamento aos internos + ➕ a quem não está no convite (`agPessoasConvite`, `agExtraCandidatos`), `renderAgenda` |
 | `04-meu-planejamento.js` | 📋 Meu Planejamento (plano semanal, aprovação, relatórios planejado × realizado, drag-and-drop) |
+| `04b-plano-historico.js` | 🕓 **Histórico das decisões do plano** e 💬 **resposta ao gestor** (R307, 2026-12-25, prefixo `mph`): um modal só (`mphAbre`), aberto pelo 📥 Inbox, pelo 📋 Meu Planejamento, pelas Aprovações e pela análise da pessoa. Fala com `POST /api/config?plan=1 {acao:'historico'\|'responder'}`; as contas moram em `api/_lib/planAviso.js` e as linhas em `jirainsight_plan_hist` |
 | `05-novidades-roadmap.js` | ✨ `NOVIDADES`/`NOV_VER` e 🗺️ `ROADMAP`/`ROADMAP_REV` — **os dados que toda entrega atualiza** |
 | `06-prioridades.js` | 🎯 Prioridades do time + Modo reunião |
 | `07-graficos-cards.js` | gráficos SVG (sparkline, área, donut, treemap, `tsChart` interativo) e cards base |

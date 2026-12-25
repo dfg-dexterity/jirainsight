@@ -5,7 +5,8 @@
 import {
   rangeFor, normalizaJanela, cacheGet, cacheSetTTL, jiraBase, json,
 } from './_lib/util.js';
-import { medeResposta, cacheLe, cacheGrava } from './_lib/marcas.js';
+import { medeResposta, cacheOuCalcula, ctlDaRota } from './_lib/marcas.js';
+import { erroHttp } from './_lib/rede.js';
 import { coletaAtividade } from './_lib/atividade.js';
 
 // GET /api/atividade?fluxo=1 — Fluxo de atividade do Jira (feed Atom do activity stream).
@@ -53,28 +54,28 @@ export default async function handler(req, res) {
     const janela = normalizaJanela((req.query && req.query.janela) || '7d');
     const ck = `atividade:${janela}`;
     // ?nocache=1 força a leitura fresca (o resultado novo ainda alimenta o cache).
-    const cached = await cacheLe(ctx, ck, !!(req.query && req.query.nocache === '1'));
-    if (cached) return json(res, 200, cached);
-
-    const r = rangeFor(janela);
-    const col = await coletaAtividade(r);
-
-    const payload = {
-      meta: {
-        ...r,
-        totalIssues: col.totalIssues,
-        paginas: col.paginas,
-        truncado: col.truncado,
-        concluidasTotal: col.concluidasTotal,
-        concluidasPorProjeto: col.concluidasPorProjeto,
-      },
-      pessoas: col.pessoas,
-      projetos: col.projetos,
-      resumos: col.resumos,
-      eventos: col.eventos,
-    };
-    return json(res, 200, await cacheGrava(ctx, ck, payload));
+    const payload = await cacheOuCalcula(ctx, ck, !!(req.query && req.query.nocache === '1'), async () => {
+      const r = rangeFor(janela);
+      // O `ctl` vai num objeto à parte: o `meta` espalha o `r`, e ele não pode vazar para o JSON.
+      const col = await coletaAtividade({ ...r, ctl: ctlDaRota(ctx, 'ROTA_ORCAMENTO_MS', 50000) });
+      return {
+        meta: {
+          ...r,
+          totalIssues: col.totalIssues,
+          paginas: col.paginas,
+          truncado: col.truncado,
+          concluidasTotal: col.concluidasTotal,
+          concluidasPorProjeto: col.concluidasPorProjeto,
+        },
+        pessoas: col.pessoas,
+        projetos: col.projetos,
+        resumos: col.resumos,
+        eventos: col.eventos,
+      };
+    });
+    return json(res, 200, payload);
   } catch (err) {
-    return json(res, 500, { erro: String(err && err.message ? err.message : err) });
+    const { status, corpo } = erroHttp(err);
+    return json(res, status, corpo);
   }
 }

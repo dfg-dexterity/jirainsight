@@ -10,7 +10,8 @@
 import {
   cacheGet, cacheSetTTL, jiraSearchAll, jiraBase, jiraAuthHeader, json, configCompartilhada,
 } from './_lib/util.js';
-import { medeResposta, cacheLe, cacheGrava } from './_lib/marcas.js';
+import { medeResposta, cacheLe, cacheGrava, cacheOuCalcula, ctlDaRota } from './_lib/marcas.js';
+import { dentroDoOrcamento, erroHttp } from './_lib/rede.js';
 
 import { bqLista, bqEstado, bqComentarios, bqCampoFlag, bqNoIdx, bqFlagLigado } from './_lib/bloqueios.js';
 
@@ -260,13 +261,14 @@ function filtroProjetosJql(projetos) {
 }
 // `ordem`: 'desc' (padrão, o Analytics quer os recém-mexidos) ou 'asc' — os PARADOS primeiro, que é
 // o que o relatório semanal precisa quando o teto de páginas corta a lista.
-export async function buscaAbertos({ projetos, inicioId, maxPages, ordem } = {}) {
+// `ctl` (opcional) = orçamento e medidor da rota (api/_lib/rede.js).
+export async function buscaAbertos({ projetos, inicioId, maxPages, ordem, ctl } = {}) {
   const fieldsA = ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'priority',
     'timespent', 'updated', 'created', 'timeoriginalestimate', 'parent', 'labels', 'description'];
   if (inicioId) fieldsA.push(inicioId);
   const rA = await jiraSearchAll({
     jql: `${filtroProjetosJql(projetos)}statusCategory != Done ORDER BY updated ${ordem === 'asc' ? 'ASC' : 'DESC'}`,
-    fields: fieldsA, pageSize: 100, maxPages: maxPages || 8,
+    fields: fieldsA, pageSize: 100, maxPages: maxPages || 8, ctl,
   });
   const abertos = rA.issues.map((it) => {
     const f = it.fields || {};
@@ -306,64 +308,71 @@ async function baseAnalytics(q, res, ctx) {
   // INTEIRA (8 páginas do Jira) por engano — nunca cair na busca completa por causa de uma chave malformada.
   if (projBruto && !projetos.length) return json(res, 400, { erro: 'projetos: nenhuma chave válida (ex.: ACME,BETA).' });
   const ck = `venc:analytics:${dias}:${projetos.join(',')}`;
-  {
-    const cached = await cacheLe(ctx, ck, q.nocache === '1');
-    if (cached) return json(res, 200, cached);
-  }
-  const inicioId = await descobreCampoInicio();
-  const projJql = filtroProjetosJql(projetos);
-
-  const rA = await buscaAbertos({ projetos, inicioId });
-  const abertos = rA.abertos;
-
-  const rC = await jiraSearchAll({
-    jql: `${projJql}statusCategory = Done AND resolved >= -${dias}d ORDER BY resolved DESC`,
-    fields: ['summary', 'issuetype', 'assignee', 'resolution', 'resolutiondate', 'project', 'timespent', 'attachment'],
-    pageSize: 100, maxPages: 3,
-  });
-  const concluidos = rC.issues.map((it) => {
-    const f = it.fields || {};
-    const ass = f.assignee || {};
-    return {
-      k: it.key,
-      resumo: f.summary || '',
-      p: (f.project && f.project.key) || String(it.key).split('-')[0],
-      t: (f.issuetype && f.issuetype.name) || '',
-      sub: !!(f.issuetype && f.issuetype.subtask),
-      resp: ass.displayName || '',
-      respId: ass.accountId || '',
-      resol: (f.resolution && f.resolution.name) || '',
-      resolvido: String(f.resolutiondate || '').slice(0, 10),
-      seg: Number(f.timespent || 0),
-      anexos: Array.isArray(f.attachment) ? f.attachment.length : 0,
+  const payload = await cacheOuCalcula(ctx, ck, q.nocache === '1', async () => {
+    const { orc, med } = ctlDaRota(ctx, 'ROTA_ORCAMENTO_MS', 50000);   // abaixo dos 60 s da função (vercel.json)
+    // As três buscas saem juntas. Falhou uma, a leitura inteira falha (nada pela metade no cache) e as outras não pedem mais páginas.
+    let parou = false;
+    const ctl = { med, orc: { ...orc, resta: () => (parou ? 0 : orc.resta()) } };
+    const projJql = filtroProjetosJql(projetos);
+    const leAbertos = async () => {
+      const inicioId = await dentroDoOrcamento(descobreCampoInicio(), orc);
+      return { inicioId, ...(await buscaAbertos({ projetos, inicioId, ctl })) };
     };
-  });
+    let rA; let rC; let rR;
+    try {
+      [rA, rC, rR] = await Promise.all([
+        leAbertos(),
+        jiraSearchAll({
+          jql: `${projJql}statusCategory = Done AND resolved >= -${dias}d ORDER BY resolved DESC`,
+          fields: ['summary', 'issuetype', 'assignee', 'resolution', 'resolutiondate', 'project', 'timespent', 'attachment'],
+          pageSize: 100, maxPages: 3, ctl,
+        }),
+        jiraSearchAll({
+          jql: `${projJql}statusCategory != Done AND resolution IS NOT EMPTY ORDER BY updated DESC`,
+          fields: ['summary', 'status', 'assignee', 'project', 'resolution'],
+          pageSize: 100, maxPages: 1, ctl,
+        }),
+      ]);
+    } catch (e) { parou = true; throw e; }
 
-  const rR = await jiraSearchAll({
-    jql: `${projJql}statusCategory != Done AND resolution IS NOT EMPTY ORDER BY updated DESC`,
-    fields: ['summary', 'status', 'assignee', 'project', 'resolution'],
-    pageSize: 100, maxPages: 1,
-  });
-  const reabertos = rR.issues.map((it) => {
-    const f = it.fields || {};
+    const concluidos = rC.issues.map((it) => {
+      const f = it.fields || {};
+      const ass = f.assignee || {};
+      return {
+        k: it.key,
+        resumo: f.summary || '',
+        p: (f.project && f.project.key) || String(it.key).split('-')[0],
+        t: (f.issuetype && f.issuetype.name) || '',
+        sub: !!(f.issuetype && f.issuetype.subtask),
+        resp: ass.displayName || '',
+        respId: ass.accountId || '',
+        resol: (f.resolution && f.resolution.name) || '',
+        resolvido: String(f.resolutiondate || '').slice(0, 10),
+        seg: Number(f.timespent || 0),
+        anexos: Array.isArray(f.attachment) ? f.attachment.length : 0,
+      };
+    });
+    const reabertos = rR.issues.map((it) => {
+      const f = it.fields || {};
+      return {
+        k: it.key,
+        resumo: f.summary || '',
+        p: (f.project && f.project.key) || String(it.key).split('-')[0],
+        status: (f.status && f.status.name) || '',
+        resp: (f.assignee && f.assignee.displayName) || '',
+        resol: (f.resolution && f.resolution.name) || '',
+      };
+    });
+
     return {
-      k: it.key,
-      resumo: f.summary || '',
-      p: (f.project && f.project.key) || String(it.key).split('-')[0],
-      status: (f.status && f.status.name) || '',
-      resp: (f.assignee && f.assignee.displayName) || '',
-      resol: (f.resolution && f.resolution.name) || '',
+      meta: {
+        dias, hoje: hojeSP(), geradoEm: new Date().toISOString(), temInicio: !!rA.inicioId,
+        truncado: { abertos: rA.truncado, concluidos: !!rC.truncado, reabertos: !!rR.truncado },
+      },
+      abertos: rA.abertos, concluidos, reabertos,
     };
-  });
-
-  const payload = {
-    meta: {
-      dias, hoje: hojeSP(), geradoEm: new Date().toISOString(), temInicio: !!inicioId,
-      truncado: { abertos: rA.truncado, concluidos: !!rC.truncado, reabertos: !!rR.truncado },
-    },
-    abertos, concluidos, reabertos,
-  };
-  return json(res, 200, await cacheGrava(ctx, ck, payload, 5));
+  }, 5);
+  return json(res, 200, payload);
 }
 
 // ---------------------------------------------------------------------------
@@ -758,57 +767,57 @@ export default async function handler(req, res) {
     const ate = RE_DATA.test(q.ate || '') ? q.ate : hojeSP();
     const semVenc = q.incluirSemVenc === '1';          // também trazer chamados SEM data de vencimento
     const ck = `venc:${ate}:${semVenc ? 'sv' : 'nv'}`;
-    {
-      const cached = await cacheLe(ctx, ck, q.nocache === '1');
-      if (cached) return json(res, 200, cached);
-    }
+    const payload = await cacheOuCalcula(ctx, ck, q.nocache === '1', async () => {
+      const ctl = ctlDaRota(ctx, 'ROTA_ORCAMENTO_MS', 50000);   // abaixo dos 60 s da função (vercel.json)
+      // Vencidos/vencendo até a data; opcionalmente também os SEM vencimento (para programar).
+      const filtroVenc = semVenc ? `(duedate <= "${ate}" OR duedate IS EMPTY)` : `duedate <= "${ate}"`;
+      const { issues, truncado } = await jiraSearchAll({
+        jql: `${filtroVenc} AND statusCategory != Done ORDER BY duedate ASC`,
+        fields: ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'priority', 'timespent', 'updated', 'timeoriginalestimate', 'parent'],
+        pageSize: 100,
+        maxPages: 5,                       // até 500 chamados em aberto
+        ctl,
+      });
 
-    // Vencidos/vencendo até a data; opcionalmente também os SEM vencimento (para programar).
-    const filtroVenc = semVenc ? `(duedate <= "${ate}" OR duedate IS EMPTY)` : `duedate <= "${ate}"`;
-    const { issues, truncado } = await jiraSearchAll({
-      jql: `${filtroVenc} AND statusCategory != Done ORDER BY duedate ASC`,
-      fields: ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'priority', 'timespent', 'updated', 'timeoriginalestimate', 'parent'],
-      pageSize: 100,
-      maxPages: 5,                       // até 500 chamados em aberto
-    });
-
-    const projetos = {};                 // key -> {nome,categoria}
-    const tickets = issues.map((it) => {
-      const f = it.fields || {};
-      const proj = f.project || {};
-      const pk = proj.key || '—';
-      if (!projetos[pk]) {
-        projetos[pk] = {
-          nome: proj.name || pk,
-          categoria: (proj.projectCategory && proj.projectCategory.name) || 'Sem categoria',
+      const projetos = {};                 // key -> {nome,categoria}
+      const tickets = issues.map((it) => {
+        const f = it.fields || {};
+        const proj = f.project || {};
+        const pk = proj.key || '—';
+        if (!projetos[pk]) {
+          projetos[pk] = {
+            nome: proj.name || pk,
+            categoria: (proj.projectCategory && proj.projectCategory.name) || 'Sem categoria',
+          };
+        }
+        const ass = f.assignee || {};
+        return {
+          k: it.key,
+          resumo: f.summary || '',
+          p: pk,
+          t: (f.issuetype && f.issuetype.name) || '—',
+          tIcon: (f.issuetype && f.issuetype.iconUrl) || '',   // ícone do tipo (épico/tarefa/bug…) no Jira
+          status: (f.status && f.status.name) || '—',
+          venc: f.duedate || '',
+          respId: ass.accountId || '',
+          resp: ass.displayName || '',
+          prio: (f.priority && f.priority.name) || '',
+          prioIcon: (f.priority && f.priority.iconUrl) || '',  // ícone da prioridade no Jira
+          seg: Number(f.timespent || 0),   // segundos já apontados no ticket (total)
+          up: f.updated || '',             // última atividade (qualquer alteração no ticket)
+          est: Number(f.timeoriginalestimate || 0),  // estimativa original (segundos), se houver
+          pai: (f.parent && f.parent.key) || '',     // épico/pai (para o "Ajustar épicos" e a 🧩 cadeia do Apontar)
+          sub: !!(f.issuetype && f.issuetype.subtask),
+          n: nivelDe(f.issuetype),                   // nível na hierarquia do Jira: -1 sub-tarefa · 0 tarefa/história · 1 épico
         };
-      }
-      const ass = f.assignee || {};
-      return {
-        k: it.key,
-        resumo: f.summary || '',
-        p: pk,
-        t: (f.issuetype && f.issuetype.name) || '—',
-        tIcon: (f.issuetype && f.issuetype.iconUrl) || '',   // ícone do tipo (épico/tarefa/bug…) no Jira
-        status: (f.status && f.status.name) || '—',
-        venc: f.duedate || '',
-        respId: ass.accountId || '',
-        resp: ass.displayName || '',
-        prio: (f.priority && f.priority.name) || '',
-        prioIcon: (f.priority && f.priority.iconUrl) || '',  // ícone da prioridade no Jira
-        seg: Number(f.timespent || 0),   // segundos já apontados no ticket (total)
-        up: f.updated || '',             // última atividade (qualquer alteração no ticket)
-        est: Number(f.timeoriginalestimate || 0),  // estimativa original (segundos), se houver
-        pai: (f.parent && f.parent.key) || '',     // épico/pai (para o "Ajustar épicos" e a 🧩 cadeia do Apontar)
-        sub: !!(f.issuetype && f.issuetype.subtask),
-        n: nivelDe(f.issuetype),                   // nível na hierarquia do Jira: -1 sub-tarefa · 0 tarefa/história · 1 épico
-      };
-    });
-    const pais = await resolvePais(issues);    // 🧩 todos os ancestrais (até 4 níveis), para o caminho "Épico › História › este"
+      });
+      const pais = await dentroDoOrcamento(resolvePais(issues), ctl.orc);    // 🧩 todos os ancestrais (até 4 níveis), para o caminho "Épico › História › este"
 
-    const payload = { meta: { ate, hoje: hojeSP(), total: tickets.length, truncado, semVenc }, projetos, tickets, pais };
-    return json(res, 200, await cacheGrava(ctx, ck, payload, 5));   // TTL curto: tela de ação
+      return { meta: { ate, hoje: hojeSP(), total: tickets.length, truncado, semVenc }, projetos, tickets, pais };
+    }, 5);   // TTL curto: tela de ação
+    return json(res, 200, payload);
   } catch (err) {
-    return json(res, 500, { erro: String(err && err.message ? err.message : err) });
+    const { status, corpo } = erroHttp(err);
+    return json(res, status, corpo);
   }
 }

@@ -52,7 +52,8 @@ export const SISTEMA = [
 
 // Chamada única ao modelo com structured output. custom={system,schema,prompt}
 // permite reusar o cliente para outros prompts (ex.: qualidade dos tickets).
-export async function chamaClaude(apiKey, payload, custom) {
+// opc.timeoutMs (opcional) = prazo da chamada inteira, corpo da resposta incluído: passou, rejeita com TimeoutError. Sem opc, não há prazo.
+export async function chamaClaude(apiKey, payload, custom, opc) {
   const base = (process.env.ANTHROPIC_BASE_URL || 'https://api.anthropic.com').replace(/\/+$/, '');
   const corpo = {
     model: MODELO,
@@ -75,6 +76,7 @@ export async function chamaClaude(apiKey, payload, custom) {
       'anthropic-version': '2023-06-01',
     },
     body: JSON.stringify(corpo),
+    ...(opc && opc.timeoutMs > 0 ? { signal: AbortSignal.timeout(opc.timeoutMs) } : {}),
   });
   if (!r.ok) {
     const t = await r.text();

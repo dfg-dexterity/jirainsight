@@ -67,10 +67,23 @@ function tkbGaranteProjetos(){
   try{ garanteProjetos().then(()=>{ if(_tkb) tkbPinta(); }).catch(()=>{}); }catch(e){}
 }
 // 🌐 Todos os projetos: só quando o Analytics JÁ está em memória (nada é buscado por causa da busca).
+// R350: a lista é a MESMA (mesmos objetos, com o palheiro _h e as chaves de ordenação _nk/_nr guardados) enquanto a base do
+// Analytics não mudar. "Não mudou" é conferido item a item: a base pode virar outro array (lápide do tkPoda, releitura) OU ser
+// alterada no lugar (status otimista, ordem) — nos dois casos a lista é refeita. Campo novo no objeto = entra na comparação.
+// Não guarda referência à base; quem recebe a lista não a altera (nada de sort/splice nela).
+let _tkbGlob=null;
 function tkbGlobais(){
   const d=(estado.analytics&&estado.analytics.dados)||null;
-  if(!d||!Array.isArray(d.abertos)) return null;
-  return d.abertos.map(t=>({ k:t.k, resumo:t.resumo||'', status:t.status||'', tipo:t.t||'', p:t.p||'' }));
+  if(!d||!Array.isArray(d.abertos)){ _tkbGlob=null; return null; }
+  const src=d.abertos, v=_tkbGlob;
+  if(v&&v.length===src.length){
+    let i=0;
+    for(;i<src.length;i++){ const o=src[i], x=v[i];
+      if(x.k!==o.k||x.resumo!==(o.resumo||'')||x.status!==(o.status||'')||x.tipo!==(o.t||'')||x.p!==(o.p||'')) break; }
+    if(i===src.length) return v;
+  }
+  _tkbGlob=src.map(t=>({ k:t.k, resumo:t.resumo||'', status:t.status||'', tipo:t.t||'', p:t.p||'' }));
+  return _tkbGlob;
 }
 // 🕘 O que o painel já tem do período (inclui CONCLUÍDOS) — memoizado pelo período + tamanho das listas
 // (só o tamanho não bastava: trocar de período pode devolver listas do mesmo tamanho).
@@ -129,7 +142,7 @@ function tkbInfo(k){
 function tkbChave(s){ const m=String(s||'').trim().toUpperCase().match(RE_TKB_CHAVE); return m?m[1]:''; }
 // O "palheiro" de cada ticket é calculado UMA vez e guardado no próprio objeto (_h): digitar
 // vira comparação de strings, sem remontar nada — importa no 🌐, onde a lista tem centenas de itens.
-// O nome do projeto entra no palheiro e é refeito se o catálogo chegar depois (_hp).
+// O nome do projeto entra no palheiro e é refeito se o catálogo chegar depois (_hp). A lista 🌐 guarda os objetos (tkbGlobais).
 function tkbPalha(x, nomes){
   const nm=(nomes&&x.p&&nomes[x.p])||'';
   if(x._h!==undefined&&x._hp===nm) return x._h;
@@ -140,8 +153,9 @@ function tkbPalha(x, nomes){
 // (a API devolve por "atualizado há menos tempo", que é o melhor padrão com a busca vazia).
 function tkbOrdena(arr, t){
   if(!t) return arr;
-  const nota=(x)=>{ const k=normPal(x.k); if(k===t) return 0; if(k.startsWith(t)) return 1;
-    if(normPal(x.resumo).startsWith(t)) return 2; if(k.includes(t)) return 3; return 4; };
+  // chave e resumo normalizados ficam no objeto (_nk/_nr), como o palheiro: os dois não mudam no mesmo objeto
+  const nota=(x)=>{ const k=(x._nk!==undefined?x._nk:(x._nk=normPal(x.k))); if(k===t) return 0; if(k.startsWith(t)) return 1;
+    if((x._nr!==undefined?x._nr:(x._nr=normPal(x.resumo))).startsWith(t)) return 2; if(k.includes(t)) return 3; return 4; };
   return arr.map((x,i)=>({x,i,n:nota(x)})).sort((a,b)=>(a.n-b.n)||(a.i-b.i)).map(o=>o.x);
 }
 function tkbFiltra(arr, t, nomes){ return t?arr.filter(x=>tkbPalha(x,nomes).includes(t)):arr; }
@@ -181,7 +195,7 @@ function tkbPinta(){
   const cab=document.getElementById('tkb-cab'), lista=document.getElementById('tkb-lista'), rod=document.getElementById('tkb-rod');
   if(!cab||!lista||!rod) return;
   const t=normPal(_tkb.q), chave=tkbChave(_tkb.q);
-  const glob=tkbGlobais();
+  const glob=_tkb.proj?null:tkbGlobais();   // só o passo 1 usa; no 🌐 a lista vem pelo tkbTickets()
   const nomes=(typeof projNomes==='function')?projNomes():{};   // uma vez por pintura, não por ticket
   const linhaChave=(k)=>`<div class="tkb-l"><button class="pal-row" data-tkb-ir="${escA(k)}">
     🎫 Abrir a ficha de <span class="tkb-k">${esc(k)}</span><span class="pal-g">aberto ou concluído</span></button></div>`;
