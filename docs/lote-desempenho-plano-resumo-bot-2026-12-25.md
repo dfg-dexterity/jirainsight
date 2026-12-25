@@ -419,8 +419,8 @@ em `config` e `meutempo`.
 
 ### Não verificado e limites
 
-- Não verificado: a IA real (demora, qualidade, quantos parágrafos a validação recusa); o cartão do Teams com ✨ e itálico; o Supabase real; se
-  `ANTHROPIC_API_KEY` existe na Vercel.
+- Não verificado: a IA real (demora, qualidade, quantos parágrafos a validação recusa); o cartão do Teams com ✨ e itálico; o Supabase real.
+- `ANTHROPIC_API_KEY` existe na Vercel, em Production e Preview (conferido pelo nome em 25/12/2026; o valor não foi lido).
 - Afirmação sem número que contradiga os fatos ("as horas vêm subindo") escapa da validação.
 - Com mais de cerca de 30 pessoas, a IA pode não ser tentada; todos recebem o resumo sem parágrafo.
 - Desligar e religar o resumo do time mantém a escolha anterior da caixa ✨.
@@ -429,13 +429,16 @@ em `config` e `meutempo`.
 
 ## 6. Passos manuais
 
-| Tema | Passo | Como saber que deu certo |
-|---|---|---|
-| R295 | Olhar os registros da Vercel por 3 dias depois do deploy. Com respostas 503 `limite`, baixar `JIRA_PARALELO` para 4 e `CLOCKWORK_PARALELO` para 1 | nenhum 503 `limite` nem 504 `prazo` |
-| R295 | Conferir o recorte por projeto com dados reais (trecho da seção 1) | as duas somas são iguais |
-| R350 | No iPad ou iPhone com o app instalado, abrir o Timesheet do ano, a busca 🎫 em 🌐 e uma dica | a tela carrega inteira, a busca responde e o balão aparece |
-| R334 | Ajustar o fluxo pelo roteiro, criar `TEAMS_BOT_SUBMIT=1` e testar (antes, o JI-870, que já existe) | o cartão vira "🎫 Criado …" sem abrir o navegador |
-| R334 | Depois do teste, pedir a publicação da novidade | a novidade aparece no canal |
-| R307 | Devolver um plano de teste, responder pelo Inbox e conferir a mensagem do gestor e a aba Aprovações | a resposta aparece nos dois lugares |
-| R329 | Conferir se `ANTHROPIC_API_KEY` existe na Vercel | a ⚙️ Central não mostra o aviso de chave ausente |
-| R329 | Ligar o resumo do time (JI-860, que já existe) e, se quiser, a caixa ✨; usar 🧪 Enviar um exemplo e conferir a primeira sexta | a mensagem chega com a tendência e, se ligado, o parágrafo |
+Um ticket `[Manual step]` por passo, no projeto JI.
+
+| Ticket | Tema | Passo | Como saber que deu certo |
+|---|---|---|---|
+| JI-1018 | R295 | Olhar os registros da Vercel por 3 dias depois do deploy. Com respostas 503 `limite`, baixar `JIRA_PARALELO` para 4 e `CLOCKWORK_PARALELO` para 1 | nenhum 503 `limite` nem 504 `prazo` |
+| JI-1019 | R295 | Conferir o recorte por projeto com dados reais (trecho da seção 1) | as duas somas são iguais |
+| JI-1020 | R350 | No iPad ou iPhone com o app instalado, abrir o Timesheet do ano, a busca 🎫 em 🌐 e uma dica | a tela carrega inteira, a busca responde e o balão aparece |
+| JI-1021 | R334 | Ajustar o fluxo pelo roteiro, criar `TEAMS_BOT_SUBMIT=1` e testar (antes, o JI-870, que já existe); depois do teste, pedir a publicação da novidade | o cartão vira "🎫 Criado …" sem abrir o navegador |
+| JI-1022 | R307 | Devolver um plano de teste, responder pelo Inbox e conferir a mensagem do gestor e a aba Aprovações | a resposta aparece nos dois lugares |
+| JI-1023 | R329 | Ligar o resumo do time (JI-860, que já existe) e, se quiser, a caixa ✨; usar 🧪 Enviar um exemplo e conferir a primeira sexta | a mensagem chega com a tendência e, se ligado, o parágrafo |
+
+Conferido na Vercel em 25/12/2026, pelo nome das variáveis: `ANTHROPIC_API_KEY`, `TEAMS_BOT_SECRET` e `CRON_SECRET` já existem; `TEAMS_BOT_SUBMIT`
+ainda não (é o passo do JI-1021).
