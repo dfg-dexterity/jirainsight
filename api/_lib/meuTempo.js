@@ -110,26 +110,31 @@ export function mtpTendLinha(t) {
   return `**Tendência:** ${horas}${notas}`;
 }
 
+/** O resumo está saindo DEPOIS (recuperação de segunda: `ate` é o domingo)? Então a semana do resumo é "a semana passada" de quem lê, e a de antes dela é a "anterior". */
+const recuperada = (r) => r.ate > addDias(r.seg, 4);
+
 /**
  * A mensagem do resumo. r = mtpResumoSemana(...), ant = nota da semana anterior (ou null). → { teams:{titulo,texto}, push:{titulo,corpo,url,tag} }
  * extra (opcional) = { tend: mtpTendencia(...), ia: parágrafo JÁ aprovado por mtpIaValida }. Sem ele a mensagem é a de sempre; semana sem apontamento o ignora.
  * Push: sem link, e-mail, R$ nem nome de projeto (tela bloqueada) — e nunca leva tendência nem parágrafo.
  */
 export function mtpResumoMsg(r, nome, painel, ant, extra) {
-  const fim = r.ate > addDias(r.seg, 4) ? addDias(r.seg, 4) : r.ate;   // na recuperação de segunda `ate` é o domingo: o título mostra seg a sex
+  const depois = recuperada(r);
+  const fim = depois ? addDias(r.seg, 4) : r.ate;   // na recuperação de segunda `ate` é o domingo: o título mostra seg a sex
   const titulo = `⏳ Sua semana — ${ddmm(r.seg)} a ${ddmm(fim)}`;
   const n = primeiroNome(nome);
   const rodape = '_Para desligar este resumo: ⚙️ Central de configurações › ⏰ Meus lembretes._';
   const link = `[Ver o ⏳ Meu tempo](${semBarra(painel)}/?v=meutempo)`;
   const meta = fmtH(r.metaSeg);
   if (!r.nApont) {
-    const t = `Nenhum apontamento nesta semana (meta: ${meta}).`;
-    const tt = n ? `${n}, nenhum apontamento nesta semana (meta: ${meta}).` : t;   // depois da vírgula, minúscula
+    const qual = depois ? 'na semana passada' : 'nesta semana';
+    const t = `Nenhum apontamento ${qual} (meta: ${meta}).`;
+    const tt = n ? `${n}, nenhum apontamento ${qual} (meta: ${meta}).` : t;   // depois da vírgula, minúscula
     return { teams: { titulo, texto: `${tt}\n\n${link}\n\n${rodape}` }, push: { titulo: '⏳ Sua semana', corpo: t, url: '/?v=meutempo', tag: `lemb-resumo-${r.seg}` } };
   }
-  const linhas = [`${n ? `${n}, a sua semana:\n\n` : ''}**Horas:** ${fmtH(r.segundos)} de ${meta} (${r.pct}%) · ${r.diasCom} de ${r.diasUteis} dias com apontamento`];
+  const linhas = [`${n ? `${n}, a sua semana${depois ? ' passada' : ''}:\n\n` : ''}**Horas:** ${fmtH(r.segundos)} de ${meta} (${r.pct}%) · ${r.diasCom} de ${r.diasUteis} dias com apontamento`];
   if (r.topProj.length) linhas.push(`**Onde foi o tempo:** ${r.topProj.map((p) => `${p.k} ${fmtH(p.seg)} (${p.pct}%)`).join(' · ')}`);
-  linhas.push(`**Qualidade dos registros:** ${r.nota}/100${ant != null && ant !== '' && Number.isFinite(Number(ant)) ? ` (semana passada: ${Math.round(Number(ant))})` : ''}`);
+  linhas.push(`**Qualidade dos registros:** ${r.nota}/100${ant != null && ant !== '' && Number.isFinite(Number(ant)) ? ` (semana ${depois ? 'anterior' : 'passada'}: ${Math.round(Number(ant))})` : ''}`);
   const tendencia = extra && extra.tend ? mtpTendLinha(extra.tend) : '';
   if (tendencia) linhas.push(tendencia);
   if (r.recs.length) linhas.push(`**Para melhorar:** ${r.recs.join(' ')}`);
@@ -151,6 +156,7 @@ export const MTP_IA_SISTEMA = [
   '- Use SOMENTE os valores do JSON recebido, copiados exatamente como estão escritos (por exemplo "34h30", "86%", "71"). Não faça contas, não arredonde,',
   '  não converta, não escreva número por extenso e não cite datas.',
   '- Se um dado não veio, não fale dele.',
+  '- Se "semana.quando" vier, o resumo está saindo depois: chame a semana desse jeito, nunca de "esta semana".',
   '- 2 a 3 frases, no máximo 400 caracteres, texto corrido: sem listas, sem markdown, sem links, sem emojis, sem aspas.',
   '- Tom de colega, factual e construtivo: sem elogio vazio e sem cobrança. Não compare com outras pessoas, não mencione gestor, ranking nem avaliação.',
   '- Não repita a lista inteira: escolha os dois ou três fatos que mais dizem sobre a semana.',
@@ -161,28 +167,30 @@ export function mtpIaPrompt(fatos) { return `Números da semana (JSON):\n\n${JSO
 
 const RE_SIGLA = /^[A-Z][A-Z0-9]{1,11}$/;
 const QUANDO = ['há três semanas', 'há duas semanas', 'semana passada', 'esta semana'];
+const QUANDO_DEPOIS = ['três semanas antes', 'duas semanas antes', 'semana anterior', 'semana passada'];   // na recuperação de segunda
 const DIR_ROT = { sobe: 'subindo', cai: 'caindo', igual: 'estável' };
 const haQuanto = (d) => (d.seguidas === 3 ? 'três semanas seguidas' : d.seguidas === 2 ? 'duas semanas seguidas' : '');
 /**
  * O que vai à IA, tudo TEXTO já formatado como na mensagem (a IA copia, não calcula). Lista fechada de campos: nada digitado por pessoa entra; a sigla do
- * projeto só passa no formato de chave do Jira. opc.siglas === false troca a sigla pela ordem. Sem histórico, tendencia = null; semana sem dado não entra.
+ * projeto só passa no formato de chave do Jira. Recuperação de segunda: `semana.quando` diz de que semana se fala e a nota de antes vai em `semanaAnterior`. opc.siglas === false troca a sigla pela ordem. Sem histórico, tendencia = null; semana sem dado não entra.
  */
 export function mtpIaFatos(r, tend, ant, opc) {
   const semSigla = !!opc && opc.siglas === false;
   const antes = ant !== null && ant !== '' && Number.isFinite(Number(ant)) ? Math.round(Number(ant)) : null;   // undefined → NaN → null
   const dif = antes !== null && typeof r.nota === 'number' ? r.nota - antes : null;
   const mudou = dif === null ? '' : dif === 0 ? 'ficou igual' : `${dif > 0 ? 'subiu' : 'caiu'} ${Math.abs(dif)} ${Math.abs(dif) === 1 ? 'ponto' : 'pontos'}`;
+  const depois = recuperada(r); const quando = depois ? QUANDO_DEPOIS : QUANDO;
   const temHist = !!tend && tend.n >= 2 && tend.semanas[3].tem;
   return {
-    semana: { horas: fmtH(r.segundos), meta: fmtH(r.metaSeg), percentualDaMeta: `${r.pct}%`, diasComApontamento: String(r.diasCom), diasUteis: String(r.diasUteis) },
+    semana: { ...(depois ? { quando: 'semana passada' } : {}), horas: fmtH(r.segundos), meta: fmtH(r.metaSeg), percentualDaMeta: `${r.pct}%`, diasComApontamento: String(r.diasCom), diasUteis: String(r.diasUteis) },
     projetos: r.topProj.map((p, i) => ({
       ...(semSigla ? { ordem: ['principal', 'segundo', 'terceiro'][i] || '' } : RE_SIGLA.test(p.k) ? { sigla: p.k } : {}),
       horas: fmtH(p.seg), percentual: `${p.pct}%`,
     })),
-    qualidade: { nota: r.nota === null ? '' : String(r.nota), semanaPassada: antes === null ? '' : String(antes), mudou, avisos: [...r.problemas], dicas: [...r.recs] },
+    qualidade: { nota: r.nota === null ? '' : String(r.nota), [depois ? 'semanaAnterior' : 'semanaPassada']: antes === null ? '' : String(antes), mudou, avisos: [...r.problemas], dicas: [...r.recs] },
     tendencia: !temHist ? null : {
       semanas: tend.semanas.map((w, i) => (w.tem ? {
-        quando: QUANDO[i], horas: fmtH(w.s), ...(w.pct !== null ? { percentualDaMeta: `${w.pct}%` } : {}), ...(w.nota !== null ? { nota: String(w.nota) } : {}),
+        quando: quando[i], horas: fmtH(w.s), ...(w.pct !== null ? { percentualDaMeta: `${w.pct}%` } : {}), ...(w.nota !== null ? { nota: String(w.nota) } : {}),
       } : null)).filter(Boolean),
       horas: DIR_ROT[tend.horas.dir] || '', horasHa: haQuanto(tend.horas), nota: DIR_ROT[tend.nota.dir] || '', notaHa: haQuanto(tend.nota),
     },
@@ -206,6 +214,7 @@ const palavra = (alt) => new RegExp(`(?<!\\p{L})(?:${alt})(?!\\p{L})`, 'giu');
 const RE_IA_TOM = palavra('ranking|gestor|gestora|gestores|gestoras|gerentes?|chefes?|colegas?|reais');
 // Texto que fala com o sistema ou pede uma ação à pessoa, em vez de contar a semana dela.
 const RE_IA_ORDEM = palavra('ignore|ignorar|desconsidere|instruções|instrução|prompt|json|clique|acesse|senhas?|tokens?');
+const RE_IA_ESTA = palavra('[nd]?esta semana');   // no resumo que sai depois, "esta semana" seria a semana errada
 // Quantidade por extenso ("um/uma" fica de fora: é artigo). Só passa com a palavra seguinte igual à dos fatos ("duas semanas").
 const RE_IA_EXTENSO = palavra('zero|dois|duas|três|quatro|cinco|seis|sete|oito|nove|dez|onze|doze|treze|quatorze|catorze|quinze|dezesseis|dezessete|dezoito|dezenove|vinte|trinta|quarenta|cinquenta|sessenta|setenta|oitenta|noventa|cem|cento|duzent[oa]s|mil|metade|dobro|triplo|terços?|dúzias?|dezenas?|centenas?|meia\\s+hora');
 function extensoFora(t, fatos) {
@@ -233,9 +242,10 @@ export function mtpIaValida(texto, fatos) {
   if (!RE_IA_CHARS.test(t) || RE_IA_LINK.test(t) || RE_IA_LISTA.test(t)) return nao('formato');
   if (t.search(RE_IA_TOM) >= 0 || t.search(RE_IA_ORDEM) >= 0) return nao('tom');
   const pode = mtpIaPermitidos(fatos);
+  if (((fatos || {}).semana || {}).quando && t.search(RE_IA_ESTA) >= 0) return nao('tom');
   if (numerosDe(t).some((n) => !pode.has(n)) || extensoFora(t, fatos)) return nao('numero');
   const F = fatos || {}; const Q = F.qualidade || {};
-  const notas = new Set([Q.nota, Q.semanaPassada, ...((F.tendencia || {}).semanas || []).map((w) => w.nota)].filter(Boolean));
+  const notas = new Set([Q.nota, Q.semanaPassada, Q.semanaAnterior, ...((F.tendencia || {}).semanas || []).map((w) => w.nota)].filter(Boolean));
   for (const m of t.matchAll(/(\d+)\s?\/\s?100(?!\d)/g)) if (!notas.has(m[1])) return nao('numero');   // "86/100" com o % da meta no lugar da nota
   return { ok: true, texto: t, motivo: '' };
 }

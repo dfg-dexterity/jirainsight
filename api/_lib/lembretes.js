@@ -505,13 +505,13 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
     const tempo = await LEMB_DEPS.tempo(sem, ate, { comentarios: true });
     const wls = (tempo && Array.isArray(tempo.worklogs)) ? tempo.worklogs : [];
     const porPessoa = {}; wls.forEach((w) => { if (w && w.a) (porPessoa[w.a] = porPessoa[w.a] || []).push(w); });
-    const anterior = (await lembUltimoResumo(sb, sem).catch(() => null)) || { p: {} };
     const porSem = marcasPorSemana(recentes);
+    const daAnterior = objeto(porSem[addDias(sem, -7)]);   // só a semana IMEDIATAMENTE anterior: resumo mais velho não é "semana passada"
     const fila = []; let semMeta = 0;
     publico.forEach((p) => {
       const r = mtpResumoSemana({ a: p.a, worklogs: porPessoa[p.a] || [], projetos: (tempo && tempo.projetos) || {}, resumos: (tempo && tempo.resumos) || {}, cfg, seg: sem, ate });
       if (r.metaSeg <= 0) { semMeta += 1; return; }
-      const ant = (anterior.p[p.a] || {}).nota;
+      const ant = objeto(Object.hasOwn(daAnterior, p.a) ? daAnterior[p.a] : null).nota;
       fila.push({ p: { accountId: p.a, nome: p.nome, email: String(((pessoas || {})[p.a] || {}).email || '').toLowerCase() }, r, ant,
         tend: mtpTendencia(sem, atualDe(r), marcasDaPessoa(porSem, p.a)), ia: '' });
     });
@@ -524,7 +524,8 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
           if (!f.r.nApont || lembPrefsLimpa(objeto(prefs)[a]).resumo.ia === false) return;
           f.fatos = mtpIaFatos(f.r, f.tend, f.ant);
           const guardado = mtpIaValida(objeto(marcadas[a]).ia, f.fatos);   // reenvio: o parágrafo da 1ª tentativa vale se os números ainda são os mesmos
-          if (guardado.ok) { f.ia = guardado.texto; conta.reusadas += 1; } else pedir.push(f);
+          // na recuperação de segunda, o "semana passada" escrito na sexta falaria de outra semana
+          if (guardado.ok && !(f.fatos.semana.quando && /semana passada/i.test(guardado.texto))) { f.ia = guardado.texto; conta.reusadas += 1; } else pedir.push(f);
         });
         const sobra = LEMB_RESUMO_ORC_MS - (Date.now() - t0) - Math.ceil(fila.length / LEMB_RESUMO_LOTE) * LEMB_IA.GRUPO_EST_MS;
         const teto = Math.min(LEMB_IA.ONDA_MS, sobra);
