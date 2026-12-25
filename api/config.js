@@ -106,6 +106,8 @@ import crypto from 'node:crypto';
 import {
   json, jiraBase, jiraSearchAll, worklogsEnriquecidos, cacheGet, cacheSetTTL, jiraUsuariosAtivos,
 } from './_lib/util.js';
+import { ctlDaRota } from './_lib/marcas.js';
+import { emParalelo } from './_lib/rede.js';
 import { ajudaLeIndice, ajudaLeProc, ajudaLeBusca, ajudaRecorteIndice, ajudaSincroniza, RE_ARQ_AJUDA } from './_lib/ajuda.js';
 import { leFotos, papeisDe, recorteParaPapel, segundaDe, dataValida, meusProjetos } from './_lib/semanal.js';
 import { identidade, loginEntra, entraLimiteExcedido } from './_lib/sessao.js';
@@ -1010,17 +1012,18 @@ async function contratosDaConfig(base, headers) {
   return Array.isArray(data.contratos) ? data.contratos : [];
 }
 // Link antigo (?portal=<token>): o token do contrato é o próprio controle de acesso.
-async function portal(req, res, base, headers, token) {
+async function portal(req, res, base, headers, token, t0) {
   const contratos = await contratosDaConfig(base, headers);
   const c = contratos.find((x) => x && x.portalToken && x.portalToken === token);
   if (!c) return json(res, 200, { ok: false, erro: 'Link inválido ou expirado.' });
-  return await portalDados(req, res, c);
+  return await portalDados(req, res, c, undefined, t0);
 }
 // Monta o painel para UM contrato JÁ RESOLVIDO — pelo link antigo ou pela conta logada.
 // O escopo dos dados é sempre este contrato: nada aqui lê nome de cliente do pedido.
 // `extra` = campos que a conta logada acrescenta (tipo do contrato, projetos publicados do
 // 🌐 portal do projeto); o link antigo não passa nada e continua respondendo como sempre.
-async function portalDados(req, res, c, extra) {
+// `t0` = quando o pedido chegou (o orçamento de tempo das leituras conta dali).
+async function portalDados(req, res, c, extra, t0) {
   // Projetos do cliente (sanitizados para a JQL).
   const projetos = (c.projetos || []).filter((p) => /^[A-Za-z][A-Za-z0-9_]*$/.test(p));
   const ref = (req.query && /^\d{4}-\d{2}-\d{2}$/.test(req.query.ref || '')) ? req.query.ref : spHoje();
@@ -1050,12 +1053,30 @@ async function portalDados(req, res, c, extra) {
   // continua a mesma (zerada) para a página, que ainda cai no AMS quando nada foi publicado.
   if (extra && extra.tipo === 'projeto') return json(res, 200, out);
 
+  // As três leituras saem JUNTAS e são processadas na ordem de sempre; a que falhar preenche o campo `erro` dela, sem derrubar as outras.
+  // As horas vêm só dos projetos do contrato (o Jira só é consultado para eles, com a rede de segurança do ticket movido — util.js).
+  const ctl = ctlDaRota({ t0 }, 'ROTA_ORCAMENTO_MS', 50000);   // abaixo dos 60 s da função (vercel.json)
+  const projJql = projetos.join(', ');
+  const [rHoras, rCriados, rResolvidos] = await Promise.allSettled([
+    worklogsEnriquecidos(cyc.start, ateWl, { ctl, projetos }),
+    jiraSearchAll({
+      jql: `project in (${projJql}) AND created >= "${cyc.start}" AND created < "${cyc.endExcl}" ORDER BY created ASC`,
+      fields: ['created', 'components', 'labels', 'summary', 'status', 'resolutiondate', 'issuetype'],
+      pageSize: 100, maxPages: 12, ctl,
+    }),
+    jiraSearchAll({
+      jql: `project in (${projJql}) AND resolutiondate >= "${cyc.start}" AND resolutiondate < "${cyc.endExcl}" ORDER BY resolutiondate ASC`,
+      fields: ['resolutiondate'], pageSize: 100, maxPages: 12, ctl,
+    }),
+  ]);
+  const lido = (r) => { if (r.status === 'rejected') throw r.reason; return r.value; };
+
   // --- Horas do ciclo (Clockwork, escopado aos projetos do cliente) ---
   // segPorChave alimenta a LISTA de chamados: é por ela que um chamado aberto ANTES do
   // ciclo, mas trabalhado dentro dele, também aparece para o cliente.
   const segPorChave = {};
   try {
-    const enr = await worklogsEnriquecidos(cyc.start, ateWl);
+    const enr = lido(rHoras);
     const set = new Set(projetos);
     enr.worklogs.forEach((w) => {
       if (!set.has(w.p)) return;
@@ -1078,15 +1099,10 @@ async function portalDados(req, res, c, extra) {
   out.valor.total = out.valor.parcela + out.valor.excedente;
 
   // --- Chamados abertos/fechados no ciclo (Jira, escopado aos projetos) ---
-  const projJql = projetos.join(', ');
   const semAb = {}; const semFe = {};   // contagem por semana (segunda-feira)
   const vistos = {};                    // chave -> linha da lista de chamados
   try {
-    const { issues } = await jiraSearchAll({
-      jql: `project in (${projJql}) AND created >= "${cyc.start}" AND created < "${cyc.endExcl}" ORDER BY created ASC`,
-      fields: ['created', 'components', 'labels', 'summary', 'status', 'resolutiondate', 'issuetype'],
-      pageSize: 100, maxPages: 12,
-    });
+    const { issues } = lido(rCriados);
     const causa = {};
     issues.forEach((it) => {
       const f = it.fields || {};
@@ -1103,10 +1119,7 @@ async function portalDados(req, res, c, extra) {
   } catch (e) { out.chamados.erro = String(e && e.message ? e.message : e); }
 
   try {
-    const { issues } = await jiraSearchAll({
-      jql: `project in (${projJql}) AND resolutiondate >= "${cyc.start}" AND resolutiondate < "${cyc.endExcl}" ORDER BY resolutiondate ASC`,
-      fields: ['resolutiondate'], pageSize: 100, maxPages: 12,
-    });
+    const { issues } = lido(rResolvidos);
     issues.forEach((it) => {
       const rd = (it.fields && it.fields.resolutiondate) || '';
       const ym = rd.slice(0, 7);
@@ -1123,14 +1136,14 @@ async function portalDados(req, res, c, extra) {
   try {
     const faltam = Object.keys(segPorChave)
       .filter((k) => !vistos[k] && /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(k) && projetos.includes(k.split('-')[0]));
-    for (let i = 0; i < faltam.length && i < 300; i += 100) {
-      const lote = faltam.slice(i, i + 100);
-      const { issues } = await jiraSearchAll({
-        jql: `key in (${lote.join(', ')})`,
-        fields: ['created', 'summary', 'status', 'resolutiondate', 'issuetype'], pageSize: 100, maxPages: 1,
-      });
-      issues.forEach((it) => { vistos[it.key] = linhaChamado(it, segPorChave[it.key]); });
-    }
+    const lotes = [];
+    for (let i = 0; i < faltam.length && i < 300; i += 100) lotes.push(faltam.slice(i, i + 100));
+    // Um lote que falha não joga fora os anteriores: por isso o erro volta como valor e só é lançado na vez dele.
+    const respostas = await emParalelo(lotes, 3, (lote) => jiraSearchAll({
+      jql: `key in (${lote.join(', ')})`,
+      fields: ['created', 'summary', 'status', 'resolutiondate', 'issuetype'], pageSize: 100, maxPages: 1, ctl,
+    }).then((value) => ({ value }), (reason) => ({ status: 'rejected', reason })));
+    respostas.forEach((r) => lido(r).issues.forEach((it) => { vistos[it.key] = linhaChamado(it, segPorChave[it.key]); }));
   } catch (e) { out.chamados.erroLista = String(e && e.message ? e.message : e); }
   // Em aberto primeiro (é o que o cliente quer acompanhar), depois por horas gastas.
   const ordFase = { aberto: 0, andamento: 1, concluido: 2 };
@@ -1256,7 +1269,7 @@ async function pcSessao(req, base, headers) {
   return conta;
 }
 
-async function portalCliente(req, res, base, headers) {
+async function portalCliente(req, res, base, headers, t0) {
   const acao = String((req.query && req.query.pcli) || '');
   const body = (req.method === 'POST') ? await lerBody(req) : {};
 
@@ -1343,7 +1356,7 @@ async function portalCliente(req, res, base, headers) {
       // 404 do PostgREST = a tabela do portal ainda não foi migrada: o recurso está desligado, a área AMS segue como antes.
       if (!(e && e.status === 404)) return json(res, 502, { ok: false, erro: 'Não foi possível carregar o painel agora — tente de novo em instantes.' });
     }
-    return await portalDados(req, res, c, { tipo: String(c.tipo || ''), projetos });
+    return await portalDados(req, res, c, { tipo: String(c.tipo || ''), projetos }, t0);
   }
 
   // ---- projeto&p=KEY: a visão externa de UM projeto publicado do contrato DA CONTA ----
@@ -2099,6 +2112,7 @@ async function lembRota(req, res, base, headers) {
 }
 
 export default async function handler(req, res) {
+  const t0 = Date.now();
   if (hostEhPortal(req) && !(req.query && (req.query.pcli || req.query.portal))) {
     res.setHeader('Cache-Control', 'no-store');
     return json(res, 404, { ok: false, erro: 'Não encontrado.' });
@@ -2131,10 +2145,10 @@ export default async function handler(req, res) {
   const headers = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
 
   try {
-    if (token) return await portal(req, res, base, headers, token);
+    if (token) return await portal(req, res, base, headers, token, t0);
 
     // 🔐 Área do cliente (conta com e-mail e senha) — sub-rota, sem função nova.
-    if (req.query && req.query.pcli) return await portalCliente(req, res, base, headers);
+    if (req.query && req.query.pcli) return await portalCliente(req, res, base, headers, t0);
 
     // 📋 Meu Planejamento: sub-API própria (sempre POST, com identidade do Jira).
     if (req.query && req.query.plan) {
