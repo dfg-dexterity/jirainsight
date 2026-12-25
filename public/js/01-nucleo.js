@@ -665,14 +665,31 @@ function skeletonPainel(){
 
 // ---- Tooltip flutuante moderno (segue o cursor) ----
 // Qualquer elemento com data-tip mostra o tooltip; data-tip2 é a 2ª linha; data-tipk a 3ª (dica).
+// R350: o conteúdo do balão só muda por tipMonta() (ninguém escreve no .tip por fora) e só é refeito quando o texto muda. O elemento
+// sob o ponteiro NUNCA é guardado: o texto é relido dele a cada movimento.
 let _tipEl=null;
+let _tipTxt=null, _tipVis=false, _tipX=0, _tipY=0, _tipRaf=0;   // texto montado · à vista? · ponto do último movimento · quadro já marcado
 function _tip(){ if(!_tipEl){ _tipEl=document.createElement('div'); _tipEl.className='tip'; document.body.appendChild(_tipEl); } return _tipEl; }
-function mostraTip(t1,t2,t3,x,y){
-  const t=_tip(); t.innerHTML='';
+function tipChave(t1,t2,t3){ return (t1==null?'':String(t1))+'\u0000'+(t2||'')+'\u0000'+(t3||''); }
+function tipMonta(t1,t2,t3){
+  const t=_tip(), ch=tipChave(t1,t2,t3); if(_tipTxt===ch) return;
+  t.innerHTML='';
   const a=document.createElement('div'); a.className='tip-t'; a.textContent=t1; t.appendChild(a);
   if(t2){ const b=document.createElement('div'); b.className='tip-s'; b.textContent=t2; t.appendChild(b); }
   if(t3){ const c=document.createElement('div'); c.className='tip-k'; c.textContent=t3; t.appendChild(c); }
-  t.style.display='block'; posicionaTip(x,y);
+  _tipTxt=ch;
+}
+// Monta, mostra e posiciona NA HORA (toque curto, toque longo, primeira exibição e troca de texto).
+function mostraTip(t1,t2,t3,x,y){
+  tipMonta(t1,t2,t3); _tip().style.display='block'; _tipVis=true;
+  if(_tipRaf){ cancelAnimationFrame(_tipRaf); _tipRaf=0; }   // o quadro pendente era do texto anterior: posicionar duas vezes mudaria a medida na borda
+  posicionaTip(x,y);
+}
+// Movimento do mouse: mesmo texto e balão à vista → só anota o ponto e posiciona UMA vez no próximo quadro.
+function tipSegue(t1,t2,t3,x,y){
+  if(!_tipVis||_tipTxt!==tipChave(t1,t2,t3)){ mostraTip(t1,t2,t3,x,y); return; }
+  _tipX=x; _tipY=y;
+  if(!_tipRaf) _tipRaf=requestAnimationFrame(()=>{ _tipRaf=0; if(_tipVis) posicionaTip(_tipX,_tipY); });
 }
 function posicionaTip(x,y){ const t=_tip(); const w=t.offsetWidth, h=t.offsetHeight, m=14;
   let nx=x+m, ny=y+m;
@@ -680,11 +697,11 @@ function posicionaTip(x,y){ const t=_tip(); const w=t.offsetWidth, h=t.offsetHei
   if(ny+h+8>window.innerHeight) ny=y-h-m; if(ny<6) ny=6;
   t.style.left=nx+'px'; t.style.top=ny+'px';
 }
-function escondeTip(){ if(_tipEl) _tipEl.style.display='none'; }
+function escondeTip(){ if(_tipEl) _tipEl.style.display='none'; _tipVis=false; }
 document.addEventListener('mousemove', (e)=>{
   const t=e.target.closest && e.target.closest('[data-tip]');
-  if(t){ mostraTip(t.getAttribute('data-tip'), t.getAttribute('data-tip2'), t.getAttribute('data-tipk'), e.clientX, e.clientY); }
-  else escondeTip();
+  if(t) tipSegue(t.getAttribute('data-tip'), t.getAttribute('data-tip2'), t.getAttribute('data-tipk'), e.clientX, e.clientY);
+  else if(_tipVis) escondeTip();
 }, {passive:true});
 document.addEventListener('scroll', escondeTip, {passive:true, capture:true});
 // No toque não existe mousemove: um toque em [data-tip] mostra a dica por 2,5 s (e some ao tocar fora).

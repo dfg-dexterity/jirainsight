@@ -318,6 +318,12 @@
   /* 📋 decisão do plano (R074): citação em linha inteira, botões com alvo de toque */
   .ib-tela .ib-pd-row>.btn{min-height:44px;box-sizing:border-box}
   .ib-tela .ib-pd-q{flex:1 1 100%;font-size:13px}
+  /* 🕓 histórico do plano e 💬 resposta (R307) */
+  .ib-tela .ib-pd-hist,.ib-tela .ib-pd-row>[data-mph-abre]{min-height:44px;min-width:44px}
+  .ms-tela .mp-acoes>[data-mph-abre]{min-height:44px;padding:0 8px}
+  :is(.ms-tela,.plr-tela) .mp-btn[data-mph-abre],.ms-tela #mph-resps .mp-btn{min-height:44px}
+  #modal-body .mph .mp-btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  #modal-body #mph-form .mp-form-acoes>.mp-btn{flex:1 1 100%}
 
   /* ---------- 💬 Menções (tela e o bloco do Inbox) ---------- */
   :is(.ib-tela,.mn-tela) .mn-card{padding:10px}
@@ -1343,6 +1349,7 @@
   .mob-anl .gx-acts button{font-size:12px;padding:6px 10px;min-height:34px}
   :is(.mob-met,.mob-mt,.mob-tk) .btn.rt-step{min-width:36px;min-height:36px;padding:4px 9px}
   .mob-uso .uso-chips .rc-cod{min-height:32px;display:inline-flex;align-items:center}
+  .mob-mt #mtp-res .btn{min-height:44px;box-sizing:border-box}   /* 📨 resumo de sexta: ↻ Tentar de novo */
 }
   /* ---- 📊 Dashboard de KPIs: gráficos, small multiples e tiles (2026-11-07) ---- */
 @media (max-width:760px){

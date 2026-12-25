@@ -15,7 +15,8 @@
 //  · "consulta" lê o Clockwork com a conta de serviço e mostra SÓ as horas de quem perguntou; nenhum valor em R$ sai daqui.
 import { clockworkRaw, jiraUsuariosAtivos, configCompartilhada } from './util.js';
 import { conviteProprio, convitesPendentesDe, CONVITE_ORIGEM_BOT } from '../apontar.js';
-import { botLinkChave, botLinkAssina, botLinkUrl } from './botLink.js';
+import { botLinkChave, botLinkAssina, botLinkUrl, botLinkChaveHash } from './botLink.js';
+import { botCliqueAcao } from './botClique.js';
 import { magicoTempoSeg, magicoTempoFmt } from '../criar.js';
 import { discPublico, discEhUtil } from './disciplina.js';
 import { addDias, diaSemana } from './rentab.js';
@@ -169,11 +170,13 @@ const exemplo = '_Exemplo:_ **aponte 1h30 no COPEL-42 ontem** · **quanto eu apo
 function cartaoErro(titulo, ...linhas) { return { titulo, linhas, acoes: [] }; }
 const acaoPainel = (painel, v, titulo) => (painel ? [{ type: 'Action.OpenUrl', title: titulo, url: `${String(painel).replace(/\/+$/, '')}/?v=${v}` }] : []);
 // Botões do pedido de horas: "✓ Confirmar agora" (abre o app já apontando para o convite) e, com segredo, "✕ Desistir" (link assinado).
-function acoesConvite(painel, id, accountId) {
+// `chat` (R334) = o "✕ Desistir" responde no próprio chat; o "✓ Confirmar agora" abre o app SEMPRE (o worklog sai com o token da pessoa).
+function acoesConvite(painel, id, accountId, chat) {
   if (!painel || !id) return acaoPainel(painel, 'inbox', 'Confirmar no painel');
   const raiz = String(painel).replace(/\/+$/, '');
   const acoes = [{ type: 'Action.OpenUrl', title: '✓ Confirmar agora', url: `${raiz}/?v=inbox&cvc=${encodeURIComponent(id)}` }];
-  if (botLinkChave()) acoes.push({ type: 'Action.OpenUrl', title: '✕ Desistir', url: botLinkUrl(raiz, botLinkAssina({ t: 'cv', id: String(id), a: String(accountId), ac: 'cancelar' }), 'cancelar') });
+  if (chat && botLinkChave()) acoes.push(botCliqueAcao('hub-desistir', '✕ Desistir', botLinkAssina({ t: 'cv', id: String(id), ah: botLinkChaveHash(accountId), ac: 'cancelar', via: 'chat' })));
+  else if (botLinkChave()) acoes.push({ type: 'Action.OpenUrl', title: '✕ Desistir', url: botLinkUrl(raiz, botLinkAssina({ t: 'cv', id: String(id), a: String(accountId), ac: 'cancelar' }), 'cancelar') });
   return acoes;
 }
 
@@ -187,7 +190,7 @@ async function minhasHoras(deps, de, ate, accountId) {
     .filter((w) => w.dia >= de && w.dia <= ate);
 }
 
-async function apontar(i, { eu, headersBot, baseJira, painel }, deps) {
+async function apontar(i, { eu, headersBot, baseJira, painel, chat }, deps) {
   // (a) o ticket existe? (conta do bot — só para o resumo/status; o worklog NUNCA sai daqui)
   let resumo = ''; let concluido = false;
   try {
@@ -209,7 +212,7 @@ async function apontar(i, { eu, headersBot, baseJira, painel }, deps) {
     && Number(c.segundos) === i.seg && (Date.now() - new Date(c.created_at).getTime()) < BOT_HORAS_DUP_MS);
   if (dup) {
     return { titulo: `⏱ Já está no seu Inbox — ${fmt(i.seg)} em ${i.issue}`, linhas: [
-      `Você já me pediu isso há pouco (${i.diaRot}). Falta só **tocar em Confirmar agora** (abre o painel e lança no SEU usuário).`], acoes: acoesConvite(painel, dup.id, eu.accountId) };
+      `Você já me pediu isso há pouco (${i.diaRot}). Falta só **tocar em Confirmar agora** (abre o painel e lança no SEU usuário).`], acoes: acoesConvite(painel, dup.id, eu.accountId, chat) };
   }
   let apontado = null;
   try { apontado = (await minhasHoras(deps, i.dia, i.dia, eu.accountId)).reduce((s, w) => s + w.seg, 0); } catch (e) { apontado = null; }
@@ -233,7 +236,7 @@ async function apontar(i, { eu, headersBot, baseJira, painel }, deps) {
       : `⏳ Total do dia com este lançamento: **${fmt(total)}** (apontado ${horaTxt(apontado)}${pendDia ? ` + pendente no Inbox ${fmt(pendDia)}` : ''}).`,
     total > BOT_HORAS_AVISO_SEG ? '⚠ Esse dia passa de 12h — confira antes de confirmar.' : '',
   ].filter(Boolean);
-  return { titulo: `⏱ Falta 1 clique — ${fmt(i.seg)} em ${i.issue}`, linhas, acoes: acoesConvite(painel, r.id, eu.accountId) };
+  return { titulo: `⏱ Falta 1 clique — ${fmt(i.seg)} em ${i.issue}`, linhas, acoes: acoesConvite(painel, r.id, eu.accountId, chat) };
 }
 
 async function consultar(i, { eu, baseJira, painel }, deps) {
@@ -284,7 +287,7 @@ async function consultar(i, { eu, baseJira, painel }, deps) {
  * O bot de horas. `resolveEu` (ou `eu` já resolvido) = { accountId, nome } | null — só é chamado quando há intenção de horas atendível.
  * @returns {Promise<null|{titulo:string,linhas:string[],acoes:object[]}>} null = não é comigo (o teams.js segue o fluxo de sempre)
  */
-export async function botHoras({ texto, quem, eu, resolveEu, headersBot, baseJira, painel, hoje } = {}) {
+export async function botHoras({ texto, quem, eu, resolveEu, headersBot, baseJira, painel, hoje, chat } = {}) {
   const deps = BOT_HORAS_DEPS;
   const dia0 = hoje || spDia(deps.agora());
   const i = botHorasIntent(texto, dia0);
@@ -297,7 +300,7 @@ export async function botHoras({ texto, quem, eu, resolveEu, headersBot, baseJir
       'Não consegui casar o seu e-mail do Teams com um usuário ativo do Jira (ou este canal não me manda o e-mail). Nada foi gravado nem lido.',
       'Use o fluxo do Teams com o seu e-mail ou aponte pelo painel.'] };
   }
-  const ctx = { eu: pessoa, headersBot, baseJira, painel };
+  const ctx = { eu: pessoa, headersBot, baseJira, painel, chat: !!chat };
   try {
     return i.tipo === 'apontar' ? await apontar(i, ctx, deps) : await consultar(i, ctx, deps);
   } catch (e) {

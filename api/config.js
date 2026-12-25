@@ -106,6 +106,8 @@ import crypto from 'node:crypto';
 import {
   json, jiraBase, jiraSearchAll, worklogsEnriquecidos, cacheGet, cacheSetTTL, jiraUsuariosAtivos,
 } from './_lib/util.js';
+import { ctlDaRota } from './_lib/marcas.js';
+import { emParalelo } from './_lib/rede.js';
 import { ajudaLeIndice, ajudaLeProc, ajudaLeBusca, ajudaRecorteIndice, ajudaSincroniza, RE_ARQ_AJUDA } from './_lib/ajuda.js';
 import { leFotos, papeisDe, recorteParaPapel, segundaDe, dataValida, meusProjetos } from './_lib/semanal.js';
 import { identidade, loginEntra, entraLimiteExcedido } from './_lib/sessao.js';
@@ -120,8 +122,11 @@ import { pushEnviaPara, pushLe, pushInscreve, pushCancela, pushPrefs, pushConfig
 import { leKpis, recorteKpi, kpiChaves, kpiChaveDe, kpiHorizonte, fotosKpi, KPIS_MAX, KPIM_MAX } from './_lib/kpi.js';
 import { leFotosRentab, RE_ID_PLANO, RPDIA_MAX, RPSEM_MAX } from './_lib/rentabFoto.js';
 import { leDisc, leIdsDisc, discRecs, recorteDisc, discChaves, discAlvo, DISC_HOJE_DESDE, DISC_PLAN_ATE, DISC_MAX } from './_lib/disciplina.js';
-import { planDecisoesDe, planVistosMescla, planTextoTeams, planNomeDe, PLAN_AVISO, RE_CHAVE_DECISAO } from './_lib/planAviso.js';
-import { planItensLe, PLAN_MAX_ITENS } from './_lib/planItens.js';
+import {
+  planDecisoesDe, planVistosMescla, planTextoTeams, planNomeDe, PLAN_AVISO, RE_CHAVE_DECISAO,
+  PLAN_HIST, RE_RID, planRespTexto, planQuemDe, planNomeDono, planRespVaga, planDecisaoAtual, planHistoricoDe, planDecisoesComRespostas, planConversaDe, planRespostasRecentes, planTextoResposta,
+} from './_lib/planAviso.js';
+import { planItensLe, planTotalDoRange, PLAN_MAX_ITENS } from './_lib/planItens.js';
 import {
   portalProjetoPayload, projetosPublicados, contratoDoProjeto, adminProjetos, adminConfig,
   adminItensLista, adminItemEscreve, adminDecisao, adminSugestoes, portalCacheLimpa,
@@ -230,10 +235,14 @@ async function planDe(base, headers, accountId, semana) {
 async function planItensDe(base, headers, planId) {
   return planItensLe({ base, headers, tabela: T_ITENS, ids: [planId], select: 'id,data,projeto,descricao,categoria,horas_planejadas,observacao,ordem' });
 }
+// Registro no histórico: NUNCA lança — quando roda, o plano já mudou, e uma falha aqui não pode virar "Falha ao enviar". → true | false (a resposta leva `hist:false`).
 async function planHist(base, headers, reg) {
-  await sbFetch(base, headers, T_HIST, {
-    method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([reg]),
-  });
+  try {
+    const r = await sbFetch(base, headers, T_HIST, {
+      method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([reg]),
+    });
+    return !!r.ok;
+  } catch (e) { return false; }
 }
 // Escrita no plano com trava otimista (updated_at precisa bater com a base do cliente).
 async function planPatch(base, headers, planId, baseRev, campos) {
@@ -277,7 +286,13 @@ async function planDecisoesMinhas(base, headers, accountId) {
       sbFetch(base, headers, `${TABELA}?id=eq.${encodeURIComponent(planAvLinha(accountId))}&select=data`).then(sbRows)
         .then((r) => (r[0] && r[0].data && r[0].data.vistos) || {}).catch(() => ({})),
     ]);
-    return planDecisoesDe(rows, vistos, Date.now());
+    const decisoes = planDecisoesDe(rows, vistos, Date.now());
+    if (!decisoes.length) return decisoes;
+    try {   // 💬 o que eu já respondi a cada uma (R307); falha só desta leitura = decisões sem os campos `respostas`/`ultimaResposta`
+      const resp = await sbRows(await sbFetch(base, headers, `${T_HIST}?planejamento_id=in.(${decisoes.map((d) => encodeURIComponent(d.id)).join(',')})&acao=eq.resposta`
+        + '&select=planejamento_id,executado_em,comentario&order=executado_em.desc&limit=200'));
+      return planDecisoesComRespostas(decisoes, resp);
+    } catch (e) { return decisoes; }
   } catch (e) { return null; }
 }
 // Mensagens do aviso ao dono do plano: o Teams leva o comentário (≤ 300 caracteres) e o nome de quem decidiu; o push NÃO leva o comentário.
@@ -291,6 +306,154 @@ export function planAvisoMsgs(p, ok, quemStr, comentario, host) {
     teams: planTextoTeams({ ok, dd, por: planNomeDe(quemStr), comentario, url }),
     push: { titulo: ok ? '✅ Plano aprovado' : '↩ Plano devolvido', corpo, url: link, tag: `plano-${seg}` },
   };
+}
+
+// ---- 🕓 Histórico e 💬 resposta ao gestor (R307) — formatos no cabeçalho de api/_lib/planAviso.js ----
+const RE_ALVO_P = /^[A-Za-z0-9:_-]{1,80}$/;
+// O plano sem nenhum e-mail (as rotas novas não devolvem e-mail; `planPublico` continua como era nas antigas).
+function planSemEmail(p) {
+  const { email, ...x } = planPublico(p);
+  return { ...x, nome: planNomeDono(x.nome), aprovadoPor: x.aprovadoPor ? planNomeDe(x.aprovadoPor) : x.aprovadoPor, devolvidoPor: x.devolvidoPor ? planNomeDe(x.devolvidoPor) : x.devolvidoPor };
+}
+// Mensagens para o gestor que decidiu: o Teams leva o texto (≤ 300 caracteres); o push NÃO leva o texto (tela bloqueada).
+export function planRespostaMsgs(p, quemStr, texto, host) {
+  const seg = String((p && p.semana_inicio) || '').slice(0, 10);
+  const dd = `${seg.slice(8, 10)}/${seg.slice(5, 7)}`;
+  const link = '/?v=minhasemana&mpa=aprovacoes';
+  return {
+    teams: planTextoResposta({ de: quemStr, dd, status: p && p.status, texto, url: `https://${host || 'jirainsight.vercel.app'}${link}` }),
+    push: { titulo: '💬 Resposta sobre um plano', corpo: `${planNomeDono(quemStr) || 'A pessoa'} respondeu ${p && p.status === 'aprovado' ? 'à aprovação' : 'à devolução'} do plano da semana ${dd}`,
+      url: link, tag: `plano-resp-${String((p && p.id) || '').slice(0, 8)}` },
+  };
+}
+// Avisa quem decidiu (Teams DM + push), com teto de 6 s. Nunca lança; só contagens, sem nomes. A resposta já está gravada quando isto roda.
+async function planAvisaResposta(p, quem, quemStr, texto, host) {
+  const aviso = { teams: null, push: null, tempoEsgotado: false };
+  if (!PLAN_HIST.AVISA) return aviso;
+  let timer = null;
+  try {
+    const dest = planQuemDe(p.status === 'aprovado' ? p.aprovado_por : p.devolvido_por);
+    if (!dest.email || dest.email === String(quem.email || '').toLowerCase()) return { ...aviso, semDestino: true };
+    const msgs = planRespostaMsgs(p, quemStr, texto, host);
+    const envio = (async () => {
+      let accountId = '';
+      try { accountId = (Object.entries(await jiraUsuariosAtivos()).find(([, u]) => String(u.email || '').toLowerCase() === dest.email) || [''])[0]; } catch (e) { /* sem o accountId não há push; o Teams segue pelo e-mail */ }
+      if (accountId && accountId === quem.accountId) return 'eu';
+      return notificaPessoas([{ accountId, nome: dest.nome, email: dest.email }], () => msgs.teams, { tipo: 'plano', push: () => msgs.push });
+    })();
+    envio.catch(() => {});   // se perder a corrida, a rejeição tardia não vira erro solto
+    const r = await Promise.race([envio, new Promise((ok) => { timer = setTimeout(() => ok(null), 6000); })]);
+    if (r === 'eu') return { ...aviso, semDestino: true };
+    if (!r) return { ...aviso, tempoEsgotado: true };
+    return {
+      teams: r.teams ? { enviados: r.teams.enviados || 0, total: r.teams.total || 0, falhas: (r.teams.falhas || []).length, semEmail: (r.teams.semEmail || []).length } : null,
+      push: r.push ? { enviados: r.push.enviados || 0, pessoas: r.push.pessoas || 0, semInscricao: r.push.semInscricao || 0, falhas: r.push.falhas || 0 } : null,
+      tempoEsgotado: false,
+    };
+  } catch (e) { return { ...aviso, erro: true }; } finally { clearTimeout(timer); }
+}
+// historico: a pessoa lê o PRÓPRIO; o de outra pessoa, só gestor. Leitura que falha = 502, nunca uma lista pela metade. Nunca lê o `snapshot`.
+async function planHistoricoRota(res, base, headers, quem, b) {
+  const alvo = String(b.accountId || quem.accountId || '');
+  if (!RE_ALVO_P.test(alvo)) return json(res, 400, { ok: false, erro: 'Pessoa inválida.' });
+  const pedido = String(b.semana || '');
+  const semana = pedido ? (dataValida(pedido) && planSegunda(pedido)) : '';
+  if (pedido && !semana) return json(res, 400, { ok: false, erro: 'Semana inválida.' });
+  const meu = alvo === quem.accountId;
+  if (!meu && !(await planEhGestor(base, headers, quem))) return json(res, 403, { ok: false, erro: 'Só gestores podem ver o histórico do planejamento de outra pessoa.' });
+  try {
+    const lidos = await sbRows(await sbFetch(base, headers, `${T_PLAN}?account_id=eq.${encodeURIComponent(alvo)}${semana ? `&semana_inicio=eq.${semana}` : ''}`
+      + `&select=id,usuario_nome,semana_inicio,status,versao,total_planejado,aprovado_em,aprovado_por,devolvido_em,devolvido_por,comentario_gestor&order=semana_inicio.desc&limit=${PLAN_HIST.PLANOS + 1}`));
+    const planos = lidos.slice(0, PLAN_HIST.PLANOS);
+    let hist = []; let truncado = false;
+    if (planos.length) {
+      const r = await sbFetch(base, headers, `${T_HIST}?planejamento_id=in.(${planos.map((p) => encodeURIComponent(p.id)).join(',')})`
+        + `&select=id,planejamento_id,versao,acao,status_anterior,status_novo,executado_por,executado_em,comentario&order=executado_em.desc&limit=${PLAN_HIST.EVENTOS}`, { headers: { Prefer: 'count=exact' } });
+      hist = await sbRows(r);
+      const total = planTotalDoRange(r.headers.get('content-range'));
+      truncado = total == null ? hist.length >= PLAN_HIST.EVENTOS : total > hist.length;
+    }
+    const lista = planHistoricoDe(planos, hist, { meu }).filter((p) => semana || p.eventos.length);
+    const nome = planNomeDono((planos.find((p) => planNomeDono(p.usuario_nome)) || {}).usuario_nome) || (meu ? planNomeDono(quem.nome) : '');
+    return json(res, 200, { ok: true, pessoa: { accountId: alvo, nome }, meu, planos: lista, mais: lidos.length > planos.length, truncado });
+  } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui ler o histórico agora — tente de novo.' }); }
+}
+// responder: só o DONO, só à decisão ATUAL, até 5 vezes. Não altera o plano. Repetir com o mesmo `rid` não grava nem avisa de novo.
+async function planResponderRota(req, res, base, headers, quem, b, agora) {
+  const chave = b.chave; const rid = b.rid;
+  const texto = typeof b.texto === 'string' ? planRespTexto(b.texto) : '';
+  if (typeof chave !== 'string' || !RE_CHAVE_DECISAO.test(chave)) return json(res, 400, { ok: false, erro: 'Decisão inválida.' });
+  if (typeof rid !== 'string' || !RE_RID.test(rid)) return json(res, 400, { ok: false, erro: 'Identificador do envio inválido — recarregue a página.' });
+  if (!texto) return json(res, 400, { ok: false, erro: 'Escreva a resposta.' });
+  if (texto.length > PLAN_HIST.RESP_MAX) return json(res, 400, { ok: false, max: PLAN_HIST.RESP_MAX, erro: `A resposta aceita até ${PLAN_HIST.RESP_MAX} caracteres (esta tem ${texto.length}).` });
+  if (!quem.accountId) return json(res, 400, { ok: false, erro: 'Identidade sem accountId.' });
+  const naoConferi = () => json(res, 502, { ok: false, erro: 'Não consegui conferir o histórico agora — tente de novo.' });
+  const naoGravei = () => json(res, 502, { ok: false, erro: 'Não consegui gravar a resposta agora — tente de novo.' });
+  const [planoId, quando] = chave.split('|');
+  let p;
+  try { p = (await sbRows(await sbFetch(base, headers, `${T_PLAN}?id=eq.${encodeURIComponent(planoId)}&account_id=eq.${encodeURIComponent(quem.accountId)}&select=*`)))[0]; } catch (e) { return naoConferi(); }
+  if (!p) return json(res, 404, { ok: false, erro: 'Plano não encontrado entre os seus planos.' });
+  const dec = planDecisaoAtual(p);
+  const lerResps = async () => sbRows(await sbFetch(base, headers, `${T_HIST}?planejamento_id=eq.${encodeURIComponent(p.id)}&acao=eq.resposta&select=id,executado_em,comentario,snapshot&order=executado_em.desc&limit=200`));
+  const jaGravada = (h, extra) => json(res, 200, { ok: true, ja: true, ...extra, ...(h.comentario !== texto ? { outroTexto: true } : {}), resposta: { id: h.id, em: h.executado_em, texto: h.comentario },
+    plano: planSemEmail(p), aviso: { teams: null, push: null, tempoEsgotado: false } });
+  if (!dec || Date.parse(dec.em) !== Date.parse(quando)) {
+    // Antes de dizer "mudou": este envio pode já ter sido gravado e só a resposta dele ter se perdido (ja + mudou).
+    let minha;
+    try { minha = (await lerResps()).find((h) => h.snapshot && h.snapshot.rid === rid); } catch (e) { return naoConferi(); }
+    if (minha) return jaGravada(minha, { mudou: true });
+    return json(res, 200, { ok: false, mudou: true, registrada: false, erro: 'O plano mudou depois desta decisão (foi reenviado, reaberto ou decidido de novo). Atualize o Inbox.', plano: planSemEmail(p) });
+  }
+  const quemStr = `${quem.nome || ''} <${quem.email || ''}>`.trim();
+  let linha = null; let duvida = false;
+  // Cada resposta ocupa uma das 5 vagas da decisão (planRespVaga = a chave primária). 409 = outro pedido ocupou a vaga agora: lê de novo e decide.
+  for (let i = 0; i <= PLAN_HIST.RESP_POR_DECISAO + 1 && !linha; i++) {
+    let resps;
+    try { resps = await lerResps(); } catch (e) { return i ? naoGravei() : naoConferi(); }
+    const mesma = resps.find((h) => h.snapshot && h.snapshot.rid === rid);
+    if (mesma && duvida) { linha = mesma; break; }   // o banco gravou e só a confirmação se perdeu: segue e avisa
+    if (mesma) return jaGravada(mesma);
+    if (duvida) return naoGravei();
+    const usadas = new Set(resps.map((h) => h.id));
+    const daDecisao = resps.filter((h) => Date.parse(h.executado_em) >= Date.parse(dec.em) - PLAN_HIST.FOLGA_MS).length;
+    const vaga = Array.from({ length: PLAN_HIST.RESP_POR_DECISAO }, (_, n) => planRespVaga(p.id, dec.em, n)).find((id) => !usadas.has(id));
+    if (daDecisao >= PLAN_HIST.RESP_POR_DECISAO || !vaga) {
+      return json(res, 200, { ok: false, limite: true, erro: `Você já respondeu ${PLAN_HIST.RESP_POR_DECISAO} vezes a esta decisão — abra o plano ou fale com o gestor.` });
+    }
+    const nova = { id: vaga, planejamento_id: p.id, versao: p.versao || 1, acao: 'resposta', status_anterior: p.status, status_novo: p.status,
+      executado_por: quemStr, executado_em: agora, comentario: texto, snapshot: { rid } };
+    try {
+      const r = await sbFetch(base, headers, T_HIST, { method: 'POST', headers: { Prefer: 'return=minimal' }, body: JSON.stringify([nova]) });
+      if (r.ok) linha = nova;
+      else if (r.status !== 409) return naoGravei();
+    } catch (e) { duvida = true; }
+  }
+  if (!linha) return naoGravei();
+  const aviso = await planAvisaResposta(p, quem, quemStr, texto, req.headers && req.headers.host);
+  return json(res, 200, { ok: true, resposta: { id: linha.id, em: linha.executado_em, texto }, plano: planSemEmail(p), aviso });
+}
+// O que as pendências do gestor ganham. Cada leitura que falha vira `null` — as pendências respondem como sempre.
+const COLS_CONVERSA = 'planejamento_id,versao,acao,executado_por,executado_em,comentario';
+async function planConversasDe(base, headers, planos) {   // planos = linhas cruas de jirainsight_plan_semana
+  const ids = planos.map((p) => p.id); const porPlano = {};
+  for (let i = 0; i < ids.length; i += 100) {
+    const rows = await sbRows(await sbFetch(base, headers, `${T_HIST}?planejamento_id=in.(${ids.slice(i, i + 100).map(encodeURIComponent).join(',')})&acao=in.(aprovado,devolvido,resposta)`
+      + `&select=${COLS_CONVERSA}&order=executado_em.desc&limit=${PLAN_HIST.EVENTOS}`));
+    rows.forEach((h) => { (porPlano[h.planejamento_id] = porPlano[h.planejamento_id] || []).push(h); });
+  }
+  return Object.fromEntries(planos.map((p) => [p.id, planConversaDe(porPlano[p.id], p)]));
+}
+async function planRespostasDoTime(base, headers, quem) {
+  const desde = new Date(Date.now() - PLAN_HIST.RESP_DIAS * 86400000).toISOString();
+  const resp = await sbRows(await sbFetch(base, headers, `${T_HIST}?acao=eq.resposta&executado_em=gte.${encodeURIComponent(desde)}`
+    + `&select=planejamento_id,versao,executado_em,comentario&order=executado_em.desc&limit=${PLAN_HIST.RESP_LISTA}`));
+  if (!resp.length) return [];
+  const ids = [...new Set(resp.map((h) => h.planejamento_id))].map(encodeURIComponent).join(',');
+  const [planos, decs] = await Promise.all([
+    sbFetch(base, headers, `${T_PLAN}?id=in.(${ids})&select=id,account_id,usuario_nome,semana_inicio,status,versao,aprovado_em,aprovado_por,devolvido_em,devolvido_por`).then(sbRows),
+    sbFetch(base, headers, `${T_HIST}?planejamento_id=in.(${ids})&acao=in.(aprovado,devolvido)&select=${COLS_CONVERSA}&order=executado_em.desc&limit=${PLAN_HIST.EVENTOS}`).then(sbRows),
+  ]);
+  return planRespostasRecentes(resp, planos, decs, { meuEmail: quem.email });
 }
 
 async function planejamento(req, res, base, headers) {
@@ -390,13 +553,13 @@ async function planejamento(req, res, base, headers) {
       const atual = await planDe(base, headers, quem.accountId, semana);
       return json(res, 200, { ok: false, conflito: true, erro: 'O plano mudou em outra aba — recarregue.', plano: planPublico(atual, atual ? await planItensDe(base, headers, atual.id) : []) });
     }
-    await planHist(base, headers, {
+    const histOk = await planHist(base, headers, {
       planejamento_id: p.id, versao: p.versao || 1, acao: hist.acao,
       status_anterior: p.status, status_novo: campos.status, executado_por: `${quem.nome || ''} <${quem.email || ''}>`.trim(),
       executado_em: agora, comentario: '',
       snapshot: hist.snap ? { total: Number(p.total_planejado) || 0, itens } : null,
     });
-    return json(res, 200, { ok: true, plano: planPublico(upd, itens) });
+    return json(res, 200, { ok: true, plano: planPublico(upd, itens), ...(histOk ? {} : { hist: false }) });
   }
 
   // ---- semana: totais/status dos planos de uma semana OU faixa (visão de equipe) ----
@@ -448,6 +611,10 @@ async function planejamento(req, res, base, headers) {
     } catch (e) { return json(res, 502, { ok: false, erro: 'Não consegui gravar agora — tente de novo.' }); }
   }
 
+  // ---- historico / responder (R307): qualquer pessoa identificada, sobre o PRÓPRIO plano (o histórico de outra pessoa, só gestor) ----
+  if (acao === 'historico') return planHistoricoRota(res, base, headers, quem, b);
+  if (acao === 'responder') return planResponderRota(req, res, base, headers, quem, b, agora);
+
   // ---- Daqui para baixo: ações de GESTOR (ou dono, no caso do "ver") ----
   const gestor = await planEhGestor(base, headers, quem);
 
@@ -469,9 +636,14 @@ async function planejamento(req, res, base, headers) {
   // ---- pendencias: planos enviados aguardando decisão (com itens) ----
   if (acao === 'pendencias') {
     const rows = await sbRows(await sbFetch(base, headers, `${T_PLAN}?status=eq.enviado&select=*&order=enviado_em.asc`));
+    const extras = Promise.all([
+      planConversasDe(base, headers, rows).catch(() => null),
+      planRespostasDoTime(base, headers, quem).catch(() => null),
+    ]);
     const out = [];
     for (const p of rows) out.push(planPublico(p, await planItensDe(base, headers, p.id)));
-    return json(res, 200, { ok: true, pendencias: out });
+    const [conversas, respostas] = await extras;   // 💬 a última decisão e as respostas a ela, por plano · respostas dos últimos 14 dias (R307)
+    return json(res, 200, { ok: true, pendencias: out.map((p) => ({ ...p, conversa: conversas ? conversas[p.id] : null })), respostas });
   }
 
   // ---- decidir: aprovar ou devolver (comentário obrigatório na devolução) ----
@@ -493,7 +665,7 @@ async function planejamento(req, res, base, headers) {
     const upd = await planPatch(base, headers, p.id, b.base || '', campos);
     if (!upd) return json(res, 200, { ok: false, conflito: true, erro: 'O plano mudou enquanto você decidia — recarregue as pendências.' });
     const itens = await planItensDe(base, headers, p.id);
-    await planHist(base, headers, {
+    const histOk = await planHist(base, headers, {
       planejamento_id: p.id, versao: p.versao || 1, acao: decisao === 'aprovar' ? 'aprovado' : 'devolvido',
       status_anterior: 'enviado', status_novo: campos.status, executado_por: quemStr,
       executado_em: agora, comentario, snapshot: { total: Number(p.total_planejado) || 0, itens },
@@ -515,7 +687,7 @@ async function planejamento(req, res, base, headers) {
       };
       else aviso.tempoEsgotado = true;
     } catch (e) { aviso.erro = true; /* o aviso é cortesia: a decisão já foi gravada */ }
-    return json(res, 200, { ok: true, plano: planPublico(upd, itens), aviso });
+    return json(res, 200, { ok: true, plano: planPublico(upd, itens), aviso, ...(histOk ? {} : { hist: false }) });
   }
 
   return json(res, 400, { ok: false, erro: 'Ação desconhecida.' });
@@ -1010,17 +1182,18 @@ async function contratosDaConfig(base, headers) {
   return Array.isArray(data.contratos) ? data.contratos : [];
 }
 // Link antigo (?portal=<token>): o token do contrato é o próprio controle de acesso.
-async function portal(req, res, base, headers, token) {
+async function portal(req, res, base, headers, token, t0) {
   const contratos = await contratosDaConfig(base, headers);
   const c = contratos.find((x) => x && x.portalToken && x.portalToken === token);
   if (!c) return json(res, 200, { ok: false, erro: 'Link inválido ou expirado.' });
-  return await portalDados(req, res, c);
+  return await portalDados(req, res, c, undefined, t0);
 }
 // Monta o painel para UM contrato JÁ RESOLVIDO — pelo link antigo ou pela conta logada.
 // O escopo dos dados é sempre este contrato: nada aqui lê nome de cliente do pedido.
 // `extra` = campos que a conta logada acrescenta (tipo do contrato, projetos publicados do
 // 🌐 portal do projeto); o link antigo não passa nada e continua respondendo como sempre.
-async function portalDados(req, res, c, extra) {
+// `t0` = quando o pedido chegou (o orçamento de tempo das leituras conta dali).
+async function portalDados(req, res, c, extra, t0) {
   // Projetos do cliente (sanitizados para a JQL).
   const projetos = (c.projetos || []).filter((p) => /^[A-Za-z][A-Za-z0-9_]*$/.test(p));
   const ref = (req.query && /^\d{4}-\d{2}-\d{2}$/.test(req.query.ref || '')) ? req.query.ref : spHoje();
@@ -1050,12 +1223,30 @@ async function portalDados(req, res, c, extra) {
   // continua a mesma (zerada) para a página, que ainda cai no AMS quando nada foi publicado.
   if (extra && extra.tipo === 'projeto') return json(res, 200, out);
 
+  // As três leituras saem JUNTAS e são processadas na ordem de sempre; a que falhar preenche o campo `erro` dela, sem derrubar as outras.
+  // As horas vêm só dos projetos do contrato (o Jira só é consultado para eles, com a rede de segurança do ticket movido — util.js).
+  const ctl = ctlDaRota({ t0 }, 'ROTA_ORCAMENTO_MS', 50000);   // abaixo dos 60 s da função (vercel.json)
+  const projJql = projetos.join(', ');
+  const [rHoras, rCriados, rResolvidos] = await Promise.allSettled([
+    worklogsEnriquecidos(cyc.start, ateWl, { ctl, projetos }),
+    jiraSearchAll({
+      jql: `project in (${projJql}) AND created >= "${cyc.start}" AND created < "${cyc.endExcl}" ORDER BY created ASC`,
+      fields: ['created', 'components', 'labels', 'summary', 'status', 'resolutiondate', 'issuetype'],
+      pageSize: 100, maxPages: 12, ctl,
+    }),
+    jiraSearchAll({
+      jql: `project in (${projJql}) AND resolutiondate >= "${cyc.start}" AND resolutiondate < "${cyc.endExcl}" ORDER BY resolutiondate ASC`,
+      fields: ['resolutiondate'], pageSize: 100, maxPages: 12, ctl,
+    }),
+  ]);
+  const lido = (r) => { if (r.status === 'rejected') throw r.reason; return r.value; };
+
   // --- Horas do ciclo (Clockwork, escopado aos projetos do cliente) ---
   // segPorChave alimenta a LISTA de chamados: é por ela que um chamado aberto ANTES do
   // ciclo, mas trabalhado dentro dele, também aparece para o cliente.
   const segPorChave = {};
   try {
-    const enr = await worklogsEnriquecidos(cyc.start, ateWl);
+    const enr = lido(rHoras);
     const set = new Set(projetos);
     enr.worklogs.forEach((w) => {
       if (!set.has(w.p)) return;
@@ -1078,15 +1269,10 @@ async function portalDados(req, res, c, extra) {
   out.valor.total = out.valor.parcela + out.valor.excedente;
 
   // --- Chamados abertos/fechados no ciclo (Jira, escopado aos projetos) ---
-  const projJql = projetos.join(', ');
   const semAb = {}; const semFe = {};   // contagem por semana (segunda-feira)
   const vistos = {};                    // chave -> linha da lista de chamados
   try {
-    const { issues } = await jiraSearchAll({
-      jql: `project in (${projJql}) AND created >= "${cyc.start}" AND created < "${cyc.endExcl}" ORDER BY created ASC`,
-      fields: ['created', 'components', 'labels', 'summary', 'status', 'resolutiondate', 'issuetype'],
-      pageSize: 100, maxPages: 12,
-    });
+    const { issues } = lido(rCriados);
     const causa = {};
     issues.forEach((it) => {
       const f = it.fields || {};
@@ -1103,10 +1289,7 @@ async function portalDados(req, res, c, extra) {
   } catch (e) { out.chamados.erro = String(e && e.message ? e.message : e); }
 
   try {
-    const { issues } = await jiraSearchAll({
-      jql: `project in (${projJql}) AND resolutiondate >= "${cyc.start}" AND resolutiondate < "${cyc.endExcl}" ORDER BY resolutiondate ASC`,
-      fields: ['resolutiondate'], pageSize: 100, maxPages: 12,
-    });
+    const { issues } = lido(rResolvidos);
     issues.forEach((it) => {
       const rd = (it.fields && it.fields.resolutiondate) || '';
       const ym = rd.slice(0, 7);
@@ -1123,14 +1306,14 @@ async function portalDados(req, res, c, extra) {
   try {
     const faltam = Object.keys(segPorChave)
       .filter((k) => !vistos[k] && /^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(k) && projetos.includes(k.split('-')[0]));
-    for (let i = 0; i < faltam.length && i < 300; i += 100) {
-      const lote = faltam.slice(i, i + 100);
-      const { issues } = await jiraSearchAll({
-        jql: `key in (${lote.join(', ')})`,
-        fields: ['created', 'summary', 'status', 'resolutiondate', 'issuetype'], pageSize: 100, maxPages: 1,
-      });
-      issues.forEach((it) => { vistos[it.key] = linhaChamado(it, segPorChave[it.key]); });
-    }
+    const lotes = [];
+    for (let i = 0; i < faltam.length && i < 300; i += 100) lotes.push(faltam.slice(i, i + 100));
+    // Um lote que falha não joga fora os anteriores: por isso o erro volta como valor e só é lançado na vez dele.
+    const respostas = await emParalelo(lotes, 3, (lote) => jiraSearchAll({
+      jql: `key in (${lote.join(', ')})`,
+      fields: ['created', 'summary', 'status', 'resolutiondate', 'issuetype'], pageSize: 100, maxPages: 1, ctl,
+    }).then((value) => ({ value }), (reason) => ({ status: 'rejected', reason })));
+    respostas.forEach((r) => lido(r).issues.forEach((it) => { vistos[it.key] = linhaChamado(it, segPorChave[it.key]); }));
   } catch (e) { out.chamados.erroLista = String(e && e.message ? e.message : e); }
   // Em aberto primeiro (é o que o cliente quer acompanhar), depois por horas gastas.
   const ordFase = { aberto: 0, andamento: 1, concluido: 2 };
@@ -1256,7 +1439,7 @@ async function pcSessao(req, base, headers) {
   return conta;
 }
 
-async function portalCliente(req, res, base, headers) {
+async function portalCliente(req, res, base, headers, t0) {
   const acao = String((req.query && req.query.pcli) || '');
   const body = (req.method === 'POST') ? await lerBody(req) : {};
 
@@ -1343,7 +1526,7 @@ async function portalCliente(req, res, base, headers) {
       // 404 do PostgREST = a tabela do portal ainda não foi migrada: o recurso está desligado, a área AMS segue como antes.
       if (!(e && e.status === 404)) return json(res, 502, { ok: false, erro: 'Não foi possível carregar o painel agora — tente de novo em instantes.' });
     }
-    return await portalDados(req, res, c, { tipo: String(c.tipo || ''), projetos });
+    return await portalDados(req, res, c, { tipo: String(c.tipo || ''), projetos }, t0);
   }
 
   // ---- projeto&p=KEY: a visão externa de UM projeto publicado do contrato DA CONTA ----
@@ -2099,6 +2282,7 @@ async function lembRota(req, res, base, headers) {
 }
 
 export default async function handler(req, res) {
+  const t0 = Date.now();
   if (hostEhPortal(req) && !(req.query && (req.query.pcli || req.query.portal))) {
     res.setHeader('Cache-Control', 'no-store');
     return json(res, 404, { ok: false, erro: 'Não encontrado.' });
@@ -2131,10 +2315,10 @@ export default async function handler(req, res) {
   const headers = { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' };
 
   try {
-    if (token) return await portal(req, res, base, headers, token);
+    if (token) return await portal(req, res, base, headers, token, t0);
 
     // 🔐 Área do cliente (conta com e-mail e senha) — sub-rota, sem função nova.
-    if (req.query && req.query.pcli) return await portalCliente(req, res, base, headers);
+    if (req.query && req.query.pcli) return await portalCliente(req, res, base, headers, t0);
 
     // 📋 Meu Planejamento: sub-API própria (sempre POST, com identidade do Jira).
     if (req.query && req.query.plan) {

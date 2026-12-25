@@ -27,6 +27,9 @@
 //  /js/ e /css/ COM `?v=` = CACHE PRIMEIRO (o endereço só muda quando o arquivo muda: achou = devolve sem rede; não achou = busca, guarda
 //  e apaga as OUTRAS versões do mesmo caminho); sem rede e sem a versão pedida, serve a versão guardada do mesmo caminho (offline).
 //  /js/ e /css/ SEM `?v=` seguem rede primeiro, como antes. Parte de dados e push não mudaram.
+//
+// R350 (2026-12-25): a leitura da cópia offline PARA no teto de 2 MB (antes a resposta inteira era lida para só então ser descartada).
+//  O que vira cópia é o mesmo de antes, por isso VERSAO e DADOS não subiram.
 const VERSAO = 'ji-pwa-v5';   // v5 (2026-11-29): estáticos com versão (v4: ícones da iconografia, 2026-11-22). O v4 sai no activate
 const DADOS = 'ji-dados-v2';
 const PUSHC = 'ji-push';
@@ -88,19 +91,41 @@ async function dadosChave(req, url) {
   const busca = q.toString();
   return new Request(url.origin + '/__dados/' + h + url.pathname + (busca ? '?' + busca : ''));
 }
+// R350: lê a CÓPIA do corpo só até o teto; passou dele, para de ler e devolve null. O ramo da PÁGINA (o `resp` devolvido) segue inteiro.
+// Regras: (1) o clone() roda antes de qualquer await — depois, a página já teria começado a ler; (2) nunca `await` no cancel(): num ramo
+// de cópia ele só resolve quando a página termina de ler; (3) só devolve corpo depois do fim (`done`): queda no meio rejeita e não grava.
+async function dadosCorpoAteOTeto(resp) {
+  const cp = resp.clone();
+  if (!cp.body || typeof cp.body.getReader !== 'function') {               // sem corpo em fluxo (204, motor antigo): lê de uma vez
+    const tudo = await cp.arrayBuffer();
+    return tudo.byteLength > DADOS_MAX_BYTES ? null : tudo;
+  }
+  const leitor = cp.body.getReader(); const partes = []; let total = 0;
+  for (;;) {
+    const { done, value } = await leitor.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > DADOS_MAX_BYTES) { leitor.cancel().catch(() => {}); return null; }
+    partes.push(value);
+  }
+  const buf = new Uint8Array(total); let o = 0;
+  for (const p of partes) { buf.set(p, o); o += p.byteLength; }
+  return buf.buffer;
+}
 async function dadosGuarda(chave, resp) {
   try {
     if (resp.headers.has('X-JI-Offline')) return;                         // nunca cópia de cópia
     if (/\bno-store\b|\bprivate\b/i.test(resp.headers.get('Cache-Control') || '')) return;   // o servidor pediu: não persiste
-    const buf = await resp.clone().arrayBuffer();
-    if (buf.byteLength > DADOS_MAX_BYTES) return;
+    if (Number(resp.headers.get('Content-Length')) > DADOS_MAX_BYTES) return;                // tamanho declarado acima do teto: nem começa
+    const buf = await dadosCorpoAteOTeto(resp);
+    if (!buf) return;                                                      // passou do teto: a cópia anterior fica como está
     const h = new Headers();
     h.set('Content-Type', resp.headers.get('Content-Type') || 'application/json; charset=utf-8');
     h.set('X-JI-Guardado', new Date().toISOString());
     const c = await caches.open(DADOS);
     await c.put(chave, new Response(buf, { status: 200, headers: h }));
     if (++_gravacoes % 50 === 0) podaDados().catch(() => {});
-  } catch (_) { /* cache cheio / sem permissão: segue sem cópia */ }
+  } catch (_) { /* cache cheio / sem permissão / corpo que falhou no meio: segue sem cópia */ }
 }
 async function podaDados() {
   const c = await caches.open(DADOS); const ks = await c.keys(); const lista = [];

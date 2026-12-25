@@ -21,6 +21,8 @@ const MP_STATUS={ elaboracao:'Em elaboração', enviado:'Enviado para aprovaçã
 const MP_DIAS=['Segunda','Terça','Quarta','Quinta','Sexta','Sábado','Domingo'];
 function mpSem(){ const mp=estado.minhasemana; if(!mp.w) mp.w=semChave(hojeSP()); return mp.w; }
 function mpHeaders(){ const id=idApontar()||{}; return { 'Content-Type':'application/json', 'x-jira-email':id.email||'', 'x-jira-token':id.token||'' }; }
+// O dia (DD/MM) em São Paulo de um instante ISO: cortar o texto daria o dia em UTC — uma decisão das 23h apareceria no dia seguinte.
+function mpDiaSP(iso){ const t=Date.parse(iso||''); return Number.isFinite(t)?fmtBR(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Sao_Paulo'}).format(new Date(t))):''; }
 async function mpApi(body){
   const r=await fetch('/api/config?plan=1',{ method:'POST', headers:mpHeaders(), body:JSON.stringify(body) });
   return r.json();
@@ -115,14 +117,15 @@ async function mpSalvar(){
   try{
     const j=await mpApi({acao:'salvar', semana:w, itens, base:(p&&p.atualizadoEm)||''});
     mp.salvando=false;
-    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; mp.sujo=false; mpPintaSalvando(); return true; }
-    if(j&&j.conflito){ mp.meu[w]={plano:j.plano||null}; mp.rascW=''; mpCarregaRascunho(w);
+    if(j&&j.ok){ mp.meu[w]={plano:j.plano}; mp.sujo=false; if(typeof mphPlanoSalvo==='function') mphPlanoSalvo(w, p, j.plano); mpPintaSalvando(); return true; }
+    if(j&&j.conflito){ mp.meu[w]={plano:j.plano||null}; mp.rascW=''; mpCarregaRascunho(w); mpPintaSalvando();
       toast('O plano foi alterado em outra aba — recarreguei a versão mais nova.','warn');
       if(estado.vista==='minhasemana') renderMinhaSemana(); return false; }
     toast((j&&j.erro)||'Não consegui salvar o planejamento.','err'); mpPintaSalvando(); return false;
   }catch(e){ mp.salvando=false; toast('Falha ao salvar: '+humanizaErro(e),'err'); mpPintaSalvando(); return false; }
 }
 function mpPintaSalvando(){
+  if(typeof mphFormSinc==='function') mphFormSinc();   // 💬 o "Responder e reenviar" (04b) espera o plano terminar de salvar
   const elx=document.getElementById('mp-salvo'); if(!elx) return;
   const mp=estado.minhasemana;
   elx.textContent=mp.salvando?'salvando…':(mp.sujo?'alterações pendentes':'salvo');
@@ -292,6 +295,7 @@ function renderMinhaSemana(){
         :'<div class="estado">Carregando o seu planejamento…</div>'}</div></div>`));
     return;
   }
+  if(mp.aba==='aprovacoes'&&!mp.gestor) mp.aba='plano';   // link ?mpa=aprovacoes aberto por quem não decide: nem pede as pendências
   mpCarregaRascunho(w);
   const p=mpPlano(w);
   const st=(p&&p.status)||'elaboracao';
@@ -324,15 +328,16 @@ function renderMinhaSemana(){
       <div class="mp-kpi"><div class="v mp-st-${st}">${MP_STATUS[st]}</div><div class="l">Status do planejamento</div></div>
     </div>
     ${mpStepper(st)}
-    ${st==='devolvido'&&p&&p.comentarioGestor?`<div class="mp-devolucao"><strong>Motivo da devolução</strong> (${esc((p.devolvidoPor||'gestor').split('<')[0].trim())}${p.devolvidoEm?`, ${esc(fmtBR((p.devolvidoEm||'').slice(0,10)))}`:''}): ${esc(p.comentarioGestor)}</div>`:''}
-    ${st==='aprovado'?`<div class="mp-aprovado">Aprovado por ${esc((p.aprovadoPor||'').split('<')[0].trim()||'gestor')}${p.aprovadoEm?` em ${esc(fmtBR((p.aprovadoEm||'').slice(0,10)))}`:''} · versão ${p.versao||1}. O plano está bloqueado — para alterar, use "Reabrir planejamento".</div>`:''}
+    ${st==='devolvido'&&p&&p.comentarioGestor?`<div class="mp-devolucao"><strong>Motivo da devolução</strong> (${esc((p.devolvidoPor||'gestor').split('<')[0].trim())}${p.devolvidoEm?`, ${esc(mpDiaSP(p.devolvidoEm))}`:''}): ${esc(p.comentarioGestor)}</div>`:''}
+    ${st==='aprovado'?`<div class="mp-aprovado">Aprovado por ${esc((p.aprovadoPor||'').split('<')[0].trim()||'gestor')}${p.aprovadoEm?` em ${esc(mpDiaSP(p.aprovadoEm))}`:''} · versão ${p.versao||1}. O plano está bloqueado — para alterar, use "Reabrir planejamento".</div>`:''}
     <div class="mp-acoes">
       ${editavel?`<button class="mp-btn mp-btn-p" data-mp-enviar="1" ${itens.length?'':'disabled'}>Enviar para aprovação</button>
         ${!itens.length?'<span class="mp-dim">adicione pelo menos uma atividade para enviar</span>':''}
         ${totPlan>cap+0.01?`<span class="mp-alerta">Atenção: planejado (${mpH(totPlan)}) acima da capacidade (${mpH(cap)}).</span>`:''}`:''}
-      ${st==='enviado'?`<span class="mp-dim">Enviado${p&&p.enviadoEm?` em ${esc(fmtBR((p.enviadoEm||'').slice(0,10)))}`:''} · versão ${(p&&p.versao)||1} — edição bloqueada enquanto aguarda decisão.</span>
+      ${st==='enviado'?`<span class="mp-dim">Enviado${p&&p.enviadoEm?` em ${esc(mpDiaSP(p.enviadoEm))}`:''} · versão ${(p&&p.versao)||1} — edição bloqueada enquanto aguarda decisão.</span>
         <button class="mp-btn" data-mp-retirar="1">Retirar envio</button>`:''}
       ${st==='aprovado'?'<button class="mp-btn" data-mp-reabrir="1">Reabrir planejamento</button>':''}
+      ${typeof mphAbre==='function'?`<button class="mp-lnk" data-mph-abre="1" data-mph-sem="${escA(w)}">🕓 Histórico das decisões</button>`:''}
       ${legado.length?`<button class="mp-lnk" data-mp-legado="1">Modelo anterior desta semana (${legado.length} itens, somente leitura)</button>`:''}
     </div>
   </div>`;
@@ -404,14 +409,15 @@ function renderMinhaSemana(){
 
 // ---------------- gestor: aprovações ----------------
 function mpGarantePend(forca){
-  const mp=estado.minhasemana;
+  const mp=estado.minhasemana; const a=(idApontar()||{}).accountId||'';
+  if(mp.pend&&mp.pendDe!==a) mp.pend=null;   // lidas por outra pessoa nesta aba: "que você fez" seria de quem saiu
   if(!forca && mp.pend) return true;
   if(mp.pendB) return false;
-  mp.pendB=1;
-  mpApi({acao:'pendencias'}).then(j=>{ mp.pendB=0;
-    mp.pend=j&&j.ok?{lista:j.pendencias||[]}:{erro:(j&&j.erro)||'Falha ao carregar.'};
+  const v=mp.pendB={};
+  mpApi({acao:'pendencias'}).then(j=>{ if(mp.pendB!==v) return; mp.pendB=0; mp.pendDe=a;
+    mp.pend=j&&j.ok?{lista:j.pendencias||[], respostas:Array.isArray(j.respostas)?j.respostas:null}:{erro:(j&&j.erro)||'Falha ao carregar.'};
     if(estado.vista==='minhasemana') renderMinhaSemana();
-  }).catch(e=>{ mp.pendB=0; mp.pend={erro:humanizaErro(e)}; if(estado.vista==='minhasemana') renderMinhaSemana(); });
+  }).catch(e=>{ if(mp.pendB!==v) return; mp.pendB=0; mp.pendDe=a; mp.pend={erro:humanizaErro(e)}; if(estado.vista==='minhasemana') renderMinhaSemana(); });
   return false;
 }
 function mpRenderAprovacoes(){
@@ -419,7 +425,8 @@ function mpRenderAprovacoes(){
   if(!mpGarantePend(false)&&!mp.pend) return '<div class="card full mp-card"><h2>Aprovações pendentes</h2><div class="estado">Carregando pendências…</div></div>';
   if(mp.pend.erro) return `<div class="card full mp-card"><h2>Aprovações pendentes</h2><div class="erro">${esc(mp.pend.erro)} <button class="btn" data-mp-repend="1">Tentar de novo</button></div></div>`;
   const lista=mp.pend.lista||[];
-  if(!lista.length) return '<div class="card full mp-card"><h2>Aprovações pendentes</h2><div class="estado">Nenhum planejamento aguardando decisão.</div><div class="mp-ferr"><button class="mp-btn" data-mp-repend="1">Atualizar</button></div></div>';
+  const resps=typeof mphRespostasCardHTML==='function'?mphRespostasCardHTML(mp.pend.respostas):'';   // 💬 o que o time respondeu às decisões (04b)
+  if(!lista.length) return `<div class="card full mp-card"><h2>Aprovações pendentes</h2><div class="estado">Nenhum planejamento aguardando decisão.</div><div class="mp-ferr"><button class="mp-btn" data-mp-repend="1">Atualizar</button></div></div>${resps}`;
   const cards=lista.map(pl=>{
     const cap=mpCapSem(pl.accountId, pl.semana);
     const s=isoSemana(pl.semana);
@@ -429,7 +436,7 @@ function mpRenderAprovacoes(){
     return `<div class="mp-pend" data-mp-pendid="${escA(pl.id)}">
       <div class="mp-pend-h">
         <div><strong>${esc(pl.nome||pl.email||pl.accountId)}</strong>
-          <span class="mp-dim">Semana ${s.num}/${s.ano} (${esc(fmtBR(pl.semana))}) · enviado ${pl.enviadoEm?esc(fmtBR((pl.enviadoEm||'').slice(0,10))):'—'} · versão ${pl.versao||1}</span></div>
+          <span class="mp-dim">Semana ${s.num}/${s.ano} (${esc(fmtBR(pl.semana))}) · enviado ${pl.enviadoEm?esc(mpDiaSP(pl.enviadoEm)):'—'} · versão ${pl.versao||1}</span></div>
         <div class="mp-pend-tot">
           <span data-tip="Total planejado">${mpH(pl.total)}</span>
           <span class="mp-dim" data-tip="Capacidade da pessoa na semana">de ${mpH(cap)}</span>
@@ -440,6 +447,7 @@ function mpRenderAprovacoes(){
         <div><span class="mp-h3">Por dia</span> ${Object.entries(porDia).sort().map(([d,h])=>`<span class="mp-tag">${esc(fmtBR(d).slice(0,5))} ${mpH(h)}</span>`).join(' ')||'—'}</div>
         <div><span class="mp-h3">Por projeto</span> ${Object.entries(porProj).sort((a,b)=>b[1]-a[1]).map(([pj,h])=>`<span class="mp-tag" data-tip="${escA(pj)}">${esc(projNome(pj))} ${mpH(h)}</span>`).join(' ')||'—'}</div>
       </div>
+      ${typeof mphConversaHTML==='function'?mphConversaHTML(pl):''}
       ${obs.length?`<div class="mp-dim">Observações: ${esc(obs.join(' · '))}</div>`:''}
       <details class="mp-det"><summary>Ver as ${(pl.itens||[]).length} atividades</summary>
         <table class="mp-tab-mini"><thead><tr><th>Data</th><th>Projeto</th><th>Descrição</th><th class="num">Horas</th><th>Categoria</th></tr></thead>
@@ -448,11 +456,12 @@ function mpRenderAprovacoes(){
       <div class="mp-form-acoes">
         <button class="mp-btn mp-btn-p" data-mp-aprovar="${escA(pl.id)}" data-mp-base="${escA(pl.atualizadoEm||'')}">Aprovar</button>
         <button class="mp-btn" data-mp-devolver="${escA(pl.id)}" data-mp-base="${escA(pl.atualizadoEm||'')}">Devolver para ajustes</button>
+        ${typeof mphBotaoHTML==='function'?mphBotaoHTML(pl.accountId,pl.nome,pl.semana,'🕓 Histórico'):''}
       </div>
     </div>`;
   }).join('');
   return `<div class="card full mp-card"><h2>Aprovações pendentes <span>${lista.length} planejamento(s) aguardando decisão</span></h2>
-    <div class="mp-ferr"><button class="mp-btn" data-mp-repend="1">Atualizar</button></div>${cards}</div>`;
+    <div class="mp-ferr"><button class="mp-btn" data-mp-repend="1">Atualizar</button></div>${cards}</div>${resps}`;
 }
 
 // ---------------- gráficos do planejamento (HTML/CSS, sem bibliotecas) -------
@@ -912,6 +921,7 @@ function mpRelPessoaBloco(dados, f, porSem, nomeFn){
       <div class="mp-kpi"><div class="v">${st.aprovado} · ${st.enviado} · ${st.devolvido}</div><div class="l">Aprovados · Enviados · Devolvidos</div></div>
       <div class="mp-kpi"><div class="v">${semPlano}</div><div class="l">Semanas SEM plano</div></div>
     </div>
+    ${typeof mphBotaoHTML==='function'&&(souAprovador()||a===(idApontar()||{}).accountId)?`<div class="mp-ferr">${mphBotaoHTML(a,nomeFn(a),'',`🕓 Histórico das decisões de ${nomeFn(a)}`)}</div>`:''}
     <table class="mp-tab-mini"><thead><tr><th>Semana</th><th>Plano</th><th class="num">Planejado</th><th class="num">Realizado</th><th class="num">Dif.</th><th class="num">Execução</th></tr></thead>
     <tbody>${rows||'<tr><td colspan="6" class="mp-dim">Sem semanas no intervalo.</td></tr>'}</tbody></table>
     ${(()=>{ // 📆 dia a dia da pessoa — o nível mais fino, com drill até o ticket

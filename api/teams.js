@@ -70,7 +70,8 @@ import { magicoCore } from './criar.js';
 import { avisaTeamsDM } from './apontar.js';
 import { botHoras } from './_lib/botHoras.js';
 import { botRelato } from './_lib/botRelato.js';
-import { botLinkChave, botLinkAssina, botLinkVerifica, botLinkUrl, botLinkChaveHash } from './_lib/botLink.js';
+import { botLinkChave, botLinkAssina, botLinkLe, botLinkVerifica, botLinkUrl, botLinkChaveHash } from './_lib/botLink.js';
+import { botCliqueLigado, botCliqueModo, botCliqueAcao, botCliqueTok, botCliqueQuem, botCliqueDiag } from './_lib/botClique.js';
 import { conviteRecusaBot } from './apontar.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { montaFotoSemanal, gravaFoto, marcaRealFechado, anotaFoto, leFotos, comparaFotos, segundaDe, diaFotoSemana, dataValida } from './_lib/semanal.js';
@@ -929,6 +930,11 @@ function cartaoAviso(titulo, linhas, link, mencoes) {
 // pedido vira UM ticket. O botão "✓ Confirmar agora" do pedido de horas abre o APP (?cvc=<id do convite>): quem lança o worklog é o app, com o
 // token da pessoa — o bot continua sem gravar worklog nem guardar token.
 //
+// 🖱 BOTÕES NO CHAT (R334): com TEAMS_BOT_SUBMIT=1 E `"botoes":"chat"` dentro de `bot` (o fluxo dizendo que sabe devolver o clique), os botões
+// ✅ Criar / ✕ Cancelar / ✕ Desistir saem como Action.Submit com um token só-de-chat (via:'chat') e a resposta ganha `aguarda:true` (o fluxo
+// espera o clique). Faltou uma das duas chaves, o e-mail ou o segredo → os links de sempre, sem campo novo. "✓ Confirmar agora" abre o app
+// nos dois modos. Contrato em api/_lib/botClique.js.
+//
 // Credenciais do Jira: TEAMS_BOT_JIRA_EMAIL / TEAMS_BOT_JIRA_TOKEN (caem para as
 // da Alexa e depois para a conta de serviço). O ticket sai na conta do bot, mas o
 // RELATOR é a pessoa que pediu, casada pelo e-mail do Teams com o Jira.
@@ -949,15 +955,27 @@ function botTextoLimpo(t) {
 const botNorm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 
 // Estado das prévias pendentes (uma por pessoa), na mesma tabela de config do Supabase (id='teams_bot'), formato:
-//   { [chave da pessoa]: { q, previa, n:<nonce 16 hex>, nome, email }, 'feito:<n>': { q, chave, key?, cancelado? } }
-// Entradas com mais de 30 min saem na próxima gravação. Sem Supabase o bot cria direto e avisa disso.
+//   { [chave da pessoa]: { q, previa, n:<nonce 16 hex>, nome, email }, 'feito:<n>': { q, chave, t:<id da tentativa que reivindicou>, key?, cancelado?, erro? } }
+// Entradas com mais de 30 min saem na próxima gravação; a marca de ticket CRIADO (com key) fica 24 h: um cartão antigo, tocado horas depois,
+// mostra o ticket em vez de mandar pedir de novo. Sem Supabase o bot cria direto e avisa disso.
 const BOT_PREVIA_MS = 30 * 60 * 1000;   // a prévia (e o link dela) vale 30 min
+const BOT_CRIADO_MS = 24 * 60 * 60 * 1000;
+const BOT_CRIANDO_MS = 90 * 1000;   // reivindicada e sem ticket há mais que isto: quem criava já morreu (a função vive no máximo 60 s, vercel.json)
 const botSbCtx = () => {
   const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
   const key = process.env.SUPABASE_ANON_KEY || '';
   if (!base || !key) return null;
   return { base, h: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' } };
 };
+// O mapa, ou null quando NÃO consegui ler (sem banco, HTTP de erro, rede). botPendentes() abaixo confunde falha com mapa vazio.
+async function botPendLe() {
+  const c = botSbCtx();
+  if (!c) return null;
+  try {
+    const r = await fetch(`${c.base}/rest/v1/jirainsight_config?id=eq.teams_bot&select=data`, { headers: c.h });
+    return r.ok ? ((((await r.json()) || [])[0] || {}).data || {}) : null;
+  } catch (e) { return null; }
+}
 async function botPendentes() {
   const c = botSbCtx();
   if (!c) return null;
@@ -973,7 +991,7 @@ async function botPendentes() {
 async function botPendMuta(fn) {
   const c = botSbCtx();
   if (!c) return { ok: false, mudou: false };
-  const corte = Date.now() - BOT_PREVIA_MS;
+  const vale = (e) => !!e && Number(e.q) > Date.now() - (e.key ? BOT_CRIADO_MS : BOT_PREVIA_MS);
   for (let tent = 0; tent < 3; tent += 1) {
     let linha = null;
     try {
@@ -983,7 +1001,7 @@ async function botPendMuta(fn) {
     } catch (e) { return { ok: false, mudou: false }; }
     const dados = JSON.parse(JSON.stringify((linha && linha.data) || {}));
     if (!fn(dados)) return { ok: true, mudou: false };
-    Object.keys(dados).forEach((k) => { if (!(dados[k] && Number(dados[k].q) > corte)) delete dados[k]; });
+    Object.keys(dados).forEach((k) => { if (!vale(dados[k])) delete dados[k]; });
     const agora = new Date(Math.max(Date.now(), linha && linha.updated_at ? Date.parse(linha.updated_at) + 1 : 0)).toISOString();
     try {
       let r;
@@ -1002,17 +1020,26 @@ async function botPendMuta(fn) {
 }
 // Reivindica a prévia da pessoa: só QUEM ganha a escrita condicional recebe a entrada (e a prévia sai do mapa). `n` vazio = o "sim" por
 // mensagem (vale a que houver); com `n` (botão) a prévia tem de ser a mesma do link. `cancela` marca o `feito:<n>` como cancelado.
+// A gravação pode ENTRAR e a resposta se perder: a marca leva o id desta tentativa (`t`), e quem não ouviu "ganhou" relê e confere se é a sua.
+// Só uma tentativa consegue escrever a marca, então continua havendo um dono só.
 async function botPendReivindica(chave, n, { cancela = false } = {}) {
-  let entrada = null;
+  const t = crypto.randomUUID();
+  let entrada = null; const tentadas = [];
   const r = await botPendMuta((d) => {
     entrada = null;
     const e = d[chave];
     if (!e || !e.previa || !(Number(e.q) > Date.now() - BOT_PREVIA_MS) || (n && e.n !== n)) return false;
     entrada = e; delete d[chave];
-    if (e.n) d[`feito:${e.n}`] = { q: Date.now(), chave, ...(cancela ? { cancelado: true } : {}) };
+    if (e.n) { d[`feito:${e.n}`] = { q: Date.now(), chave, t, ...(cancela ? { cancelado: true } : {}) }; tentadas.push(e); }
     return true;
   });
-  return r.ok && r.mudou ? entrada : null;
+  if (r.ok && r.mudou) return entrada;
+  for (let i = 0; tentadas.length && i < 2; i += 1) {
+    if (i) await new Promise((ok) => setTimeout(ok, 250));
+    const d = await botPendLe();
+    if (d) return tentadas.find((e) => (d[`feito:${e.n}`] || {}).t === t) || null;
+  }
+  return null;
 }
 
 // Marca o `feito:<n>` como falho (melhor esforço): o link mostra "não consegui criar" em vez de "já está sendo criado".
@@ -1031,6 +1058,8 @@ function botCartao(titulo, linhas, acoes) {
   if (acoes && acoes.length) card.actions = acoes;
   return { type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: card }] };
 }
+// Cartão com botão que responde no chat: `aguarda:true` no topo (o fluxo espera o clique). Sem botão destes, o corpo não muda.
+const botComEspera = (c) => ((c.attachments[0].content.actions || []).some((a) => a.type === 'Action.Submit') ? { ...c, aguarda: true } : c);
 const botLink = (k) => `[${k}](${jiraBase()}/browse/${encodeURIComponent(k)})`;
 function botLinhasPrevia(p) {
   const dBR = (d) => (d ? d.split('-').reverse().join('/') : '');
@@ -1051,14 +1080,14 @@ function botLinhasPrevia(p) {
 const botSemMarkdown = (t) => String(t || '').replace(/\[([^\]]+)\]\([^)]*\)/g, '$1').replace(/\*\*/g, '').replace(/(^|\s)_([^_]+)_(?=\s|$|[.,;])/g, '$1$2');
 
 // Casa a pessoa do Teams com o usuário do Jira pelo e-mail (para virar o relator).
+const botCasaJira = (us, email) => {
+  const alvo = botNorm(email);
+  const hit = Object.entries(us || {}).find(([, u]) => botNorm(u.email) === alvo);
+  return hit ? { accountId: hit[0], nome: hit[1].nome } : null;
+};
 async function botAchaJira(email) {
   if (!email) return null;
-  try {
-    const us = await jiraUsuariosAtivos();
-    const alvo = botNorm(email);
-    const hit = Object.entries(us || {}).find(([, u]) => botNorm(u.email) === alvo);
-    return hit ? { accountId: hit[0], nome: hit[1].nome } : null;
-  } catch (e) { return null; }
+  try { return botCasaJira(await jiraUsuariosAtivos(), email); } catch (e) { return null; }
 }
 
 // Cria o ticket da prévia (a MESMA função para o "sim" por mensagem, para o botão ✅ Criar e para o bot sem Supabase). → { out, eu }
@@ -1071,6 +1100,18 @@ async function botCriaDaPrevia(p, email, base, headers) {
   return { out, eu };
 }
 
+// O cartão "🎫 Criado": o MESMO para o "sim" por mensagem e para o clique no chat.
+function botCartaoCriado(p, out, eu) {
+  const feitas = (out.acoes || []).filter((a) => a.ok).map((a) => `✓ ${a.detalhe}`);
+  const falhas = (out.acoes || []).filter((a) => !a.ok).map((a) => `✕ ${a.tipo}: ${a.erro}`);
+  return botCartao(`🎫 Criado ${out.key}`, [
+    `${botLink(out.key)} — **${p.resumo}**`,
+    `📁 ${p.projetoNome}${p.epicoKey ? ` · épico ${p.epicoNome || p.epicoKey}` : ''}`,
+    eu ? `🙋 Relator: **${eu.nome}**` : '',
+    ...feitas, ...falhas,
+  ], [{ type: 'Action.OpenUrl', title: 'Abrir no Jira', url: `${jiraBase()}/browse/${encodeURIComponent(out.key)}` }]);
+}
+
 async function botHandler(res, pedido) {
   const { email, token } = botCredenciais();
   if (!email || !token) {
@@ -1080,6 +1121,7 @@ async function botHandler(res, pedido) {
   }
   const texto = botTextoLimpo(pedido.texto);
   const quem = pedido.usuario || {};
+  const chat = botCliqueModo(pedido);
   const chave = botNorm(quem.email || quem.id || quem.nome || 'anon') || 'anon';
   const base = jiraBase();
   const headers = { Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'),
@@ -1099,8 +1141,8 @@ async function botHandler(res, pedido) {
 
   // ⏱ Horas pelo chat (R116): "aponte 2h no COPEL-42" cria um CONVITE PARA SI MESMO (a pessoa confirma no 📥 Inbox, com o token dela — o bot
   // nunca grava worklog) e "quanto eu apontei hoje?" só lê. Só com verbo + chave + tempo; sem chave o texto segue para o mágico, como sempre.
-  const rh = await botHoras({ texto, quem, resolveEu: () => botAchaJira(quem.email), headersBot: headers, baseJira: base, painel: APP_URL });
-  if (rh) return json(res, 200, botCartao(rh.titulo, rh.linhas, rh.acoes));
+  const rh = await botHoras({ texto, quem, resolveEu: () => botAchaJira(quem.email), headersBot: headers, baseJira: base, painel: APP_URL, chat });
+  if (rh) return json(res, 200, botComEspera(botCartao(rh.titulo, rh.linhas, rh.acoes)));
 
   // 🧾 Relato (R085): "hoje fiz … no projeto …" separa as atividades e deixa a lista pronta no painel (🧾 Preciso criar meus tickets); a pessoa confirma lá,
   // com o token dela — o bot não cria, não aponta e não guarda token. Só com o gatilho no INÍCIO; "crie…"/"aponte…" seguem os fluxos de sempre.
@@ -1133,14 +1175,7 @@ async function botHandler(res, pedido) {
       if (reiv.n) await botMarcaErro(reiv.n);
       return json(res, 200, botCartao('🤖 Não consegui criar', [String(out.erro || 'erro no Jira').slice(0, 400)]));
     }
-    const feitas = (out.acoes || []).filter((a) => a.ok).map((a) => `✓ ${a.detalhe}`);
-    const falhas = (out.acoes || []).filter((a) => !a.ok).map((a) => `✕ ${a.tipo}: ${a.erro}`);
-    return json(res, 200, botCartao(`🎫 Criado ${out.key}`, [
-      `${botLink(out.key)} — **${p.resumo}**`,
-      `📁 ${p.projetoNome}${p.epicoKey ? ` · épico ${p.epicoNome || p.epicoKey}` : ''}`,
-      eu ? `🙋 Relator: **${eu.nome}**` : '',
-      ...feitas, ...falhas,
-    ], [{ type: 'Action.OpenUrl', title: 'Abrir no Jira', url: `${jiraBase()}/browse/${encodeURIComponent(out.key)}` }]));
+    return json(res, 200, botCartaoCriado(p, out, eu));
   }
 
   // ---- interpretar o pedido ----
@@ -1167,6 +1202,14 @@ async function botHandler(res, pedido) {
   }
   const chaveLink = botLinkChave();
   const kh = botLinkChaveHash(chave);
+  if (chat) {   // só quem pediu usa estes botões; por isso não há link de reserva (o link vale para quem o tiver) — a reserva é o "sim"/"não"
+    const tok = (ac) => botLinkAssina({ t: 'pv', k: kh, n: nonce, ac, via: 'chat' });
+    return json(res, 200, botComEspera(botCartao('🎫 Confira antes de eu criar', [
+      ...botLinhasPrevia(p),
+      '',
+      'Toque em **Criar** (ou responda **sim**) para eu criar, ou em **Cancelar** (ou **não**). Só quem pediu pode usar os botões. A prévia vale por 30 minutos.',
+    ], [botCliqueAcao('hub-criar', '✅ Criar', tok('confirmar')), botCliqueAcao('hub-cancelar', '✕ Cancelar', tok('cancelar'))])));
+  }
   const acoes = chaveLink ? [
     { type: 'Action.OpenUrl', title: '✅ Criar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: kh, n: nonce, ac: 'confirmar' }), 'confirmar') },
     { type: 'Action.OpenUrl', title: '✕ Cancelar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: kh, n: nonce, ac: 'cancelar' }), 'cancelar') },
@@ -1184,18 +1227,28 @@ async function botHandler(res, pedido) {
 // → { ok, tipo:'pv'|'cv', estado:'pendente'|'feito'|'cancelado'|'expirado'|'invalido'|'desligado'|'erro', titulo, linhas:[texto], key?, url?, de?, erro? }
 async function botLinkRota(res, b) {
   res.setHeader('Cache-Control', 'no-store');
-  const resp = (o) => json(res, 200, { ok: true, linhas: [], ...o });
+  const { r } = await botLinkNucleo(b);
+  return json(res, 200, r);
+}
+
+// O núcleo COMUM do navegador (botLinkRota) e do clique no chat (botCliqueRota): é aqui que um pedido vira UM ticket. `chat` = quem chama é a
+// rota do clique (só aceita token via:'chat'; a do navegador, só token sem `via`).
+// O chat também passa `conta` (o accountId REAL de quem clicou: o token do chat só leva um hash dele) e `lido` (token já conferido e VENCIDO: só ver).
+// → { r, x }: r = o corpo que vai ao /bot.html · x = { previa, out, eu? } só quando ESTA chamada criou ou tentou criar (para o cartão do chat).
+async function botLinkNucleo(b, { chat = false, conta = '', lido = null } = {}) {
+  const resp = (o, x) => ({ r: { ok: true, linhas: [], ...o }, x: x || null });
   if (!botLinkChave()) return resp({ ok: false, estado: 'desligado', titulo: 'Links desligados', linhas: ['Este bot está sem segredo para assinar links. Use o painel.'] });
   const pedida = b && ['ver', 'confirmar', 'cancelar'].includes(b.acao) ? b.acao : 'ver';
-  const v = botLinkVerifica(b && b.tok);
+  const v = lido || botLinkVerifica(b && b.tok);
   if (!v) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido ou vencido', linhas: ['Este link não vale mais (eles duram 30 minutos). Peça de novo ao bot.'] });
+  if ((v.via === 'chat') !== !!chat) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido ou vencido', linhas: ['Este link não vale mais (eles duram 30 minutos). Peça de novo ao bot.'] });
   // A ação vale a do TOKEN (assinada): o fragmento `a=` e o corpo do POST não escolhem nada. Pedido de ação diferente da do token = só ver.
   const ac = v.t === 'cv' ? 'cancelar' : (v.ac === 'confirmar' || v.ac === 'cancelar' ? v.ac : '');
-  const acao = pedida !== 'ver' && pedida === ac ? pedida : 'ver';
+  const acao = !lido && pedida !== 'ver' && pedida === ac ? pedida : 'ver';
 
   // ---- pedido de horas do bot: só dá para desistir (confirmar é no app, com o token da pessoa) ----
   if (v.t === 'cv') {
-    const r = await conviteRecusaBot(v.id, v.a, { ver: acao !== 'cancelar' });
+    const r = await conviteRecusaBot(v.id, chat ? conta : v.a, { ver: acao !== 'cancelar' });
     const url = `${APP_URL}/?v=inbox&cvc=${encodeURIComponent(String(v.id || ''))}`;
     if (!r.ok) return resp({ ok: false, tipo: 'cv', estado: 'pendente', titulo: 'Não consegui agora', linhas: ['O banco não respondeu. Tente de novo em instantes.'], url });
     const min = Math.round((Number(r.segundos) || 0) / 60);
@@ -1225,6 +1278,7 @@ async function botLinkRota(res, b) {
     if (f && f.erro) return { estado: 'erro', titulo: 'Não consegui criar', linhas: ['Não consegui criar — peça de novo ao bot.'] };
     if (f && f.cancelado) return { estado: 'cancelado', titulo: 'Pedido cancelado', linhas: ['Não criei nada.'] };
     if (f && f.key) return { estado: 'feito', titulo: `Criado ${f.key}`, linhas: ['Esse ticket já foi criado.'], key: f.key, url: `${jiraBase()}/browse/${encodeURIComponent(f.key)}` };
+    if (f && !(Number(f.q) > Date.now() - BOT_CRIANDO_MS)) return { estado: 'erro', titulo: 'Não consegui confirmar a criação', linhas: ['Não sei se o ticket foi criado. Confira no Jira antes de pedir de novo ao bot.'] };
     if (f) return { estado: 'feito', titulo: 'Já está sendo criado', linhas: ['Este pedido já foi confirmado — o ticket sai em instantes.'] };
     return { estado: 'expirado', titulo: 'Prévia expirada', linhas: ['Esta prévia já não existe (vale 30 minutos, ou já foi criada/cancelada). Peça de novo ao bot.'] };
   };
@@ -1245,10 +1299,78 @@ async function botLinkRota(res, b) {
   let out; let eu;
   try { ({ out, eu } = await botCriaDaPrevia(e.previa, e.email, jiraBase(), headers)); } catch (err) { out = { ok: false, erro: String((err && err.message) || err) }; }
   if (!out.ok || !out.key) await botMarcaErro(n);
-  if (!out.ok || !out.key) return resp({ ok: false, tipo: 'pv', estado: 'erro', titulo: 'Não consegui criar', linhas: [String(out.erro || 'erro no Jira').slice(0, 300), 'Peça o ticket de novo ao bot.'] });
+  if (!out.ok || !out.key) return resp({ ok: false, tipo: 'pv', estado: 'erro', titulo: 'Não consegui criar', linhas: [String(out.erro || 'erro no Jira').slice(0, 300), 'Peça o ticket de novo ao bot.'] }, { previa: e.previa, out });
   await botPendMuta((d) => { if (!d[`feito:${n}`]) return false; d[`feito:${n}`].key = out.key; return true; });
   return resp({ tipo: 'pv', estado: 'feito', titulo: `Criado ${out.key}`, linhas: [botSemMarkdown(`**${e.previa.resumo}**`), eu ? `Relator: ${eu.nome}` : ''].filter(Boolean),
-    key: out.key, url: `${jiraBase()}/browse/${encodeURIComponent(out.key)}` });
+    key: out.key, url: `${jiraBase()}/browse/${encodeURIComponent(out.key)}` }, { previa: e.previa, out, eu });
+}
+
+// 🖱 POST /api/teams {botclique:{usuario, dados}} — o clique num botão do cartão, devolvido pelo fluxo (R334; contrato, estados e ordem das
+// checagens em api/_lib/botClique.js). Quem clicou vem SÓ de `usuario`; a ação vale a do token; quem não é o dono nunca troca o cartão.
+async function botCliqueRota(res, c) {
+  res.setHeader('Cache-Control', 'no-store');
+  const sai = (estado, { ok = false, substitui = false, tipo, titulo, linhas, acoes, texto, key, url, diag, cartao }) => json(res, 200, {
+    ok, estado, ...(tipo ? { tipo } : {}), substitui, texto, ...(key ? { key, url } : {}), ...(diag ? { diag } : {}),
+    ...(cartao || botCartao(titulo, linhas || [texto], acoes)) });
+  const agoraNao = (tipo) => sai('indisponivel', { tipo, titulo: '🤖 Não consegui agora', texto: 'Não consegui agora — tente de novo em instantes.' });
+  const invalido = () => sai('invalido', { titulo: '🤖 Botão inválido', texto: 'Não reconheci este botão. Peça de novo ao bot.' });
+
+  if (!botCliqueLigado()) return sai('desligado', { titulo: '🤖 Botões desligados', texto: 'Os botões no chat estão desligados.' });
+  if (c.diag) return sai('diag', { ok: true, titulo: '🤖 Diagnóstico', texto: 'Diagnóstico — nada foi alterado.', diag: botCliqueDiag(c.dados) });
+  const tok = botCliqueTok(c.dados) || (typeof c.tok === 'string' ? c.tok : '');
+  const L = botLinkLe(tok);
+  const o = L.o;   // só existe com a assinatura conferida
+  if (!o || o.via !== 'chat') return invalido();
+  const tipo = o.t;
+  const { emails } = botCliqueQuem(c.usuario);
+  if (!emails.length) return sai('sem-identidade', { tipo, titulo: '🤖 Não sei quem tocou no botão', texto: 'Não consegui saber quem tocou no botão — responda sim ou não por mensagem.' });
+  let dono = false; let conta = '';
+  if (tipo === 'pv') dono = emails.some((e) => botLinkChaveHash(botNorm(e)) === String(o.k || ''));
+  else {   // o token do chat leva só um hash da conta; Jira que não respondeu (ou veio vazio) = não sei quem é, e não "não é o dono"
+    let us = null;
+    try { us = await jiraUsuariosAtivos(); } catch (e) { us = null; }
+    if (!us || !Object.keys(us).length) return agoraNao(tipo);
+    conta = emails.map((e) => (botCasaJira(us, e) || {}).accountId).find((a) => a && botLinkChaveHash(a) === String(o.ah || '')) || '';
+    dono = !!conta;
+  }
+  if (!dono) return sai('outro', { tipo, titulo: '🤖 Só quem pediu pode usar estes botões', texto: 'Só quem pediu pode usar estes botões.' });
+
+  // Botão vencido não faz nada, mas olha o que houve com o pedido: "peça de novo" só quando não há ticket nem pedido pendente (duplicaria).
+  const vencido = !L.ok;
+  const { r, x } = await botLinkNucleo({ tok, acao: tipo === 'cv' ? 'cancelar' : o.ac }, { chat: true, conta, lido: vencido ? o : null });
+  if (vencido && tipo === 'cv' && r.ok && r.estado === 'pendente') {
+    return sai('vencido', { ok: true, tipo, titulo: '⌛ Botão vencido', texto: 'Este botão valia 30 minutos, mas o pedido continua no 📥 Inbox do app: é por lá que você confirma ou recusa.',
+      acoes: [{ type: 'Action.OpenUrl', title: 'Abrir o Inbox', url: r.url }] });
+  }
+  if (vencido && tipo === 'pv' && (r.estado === 'pendente' || (r.estado === 'expirado' && await botPreviaSumiu(String(o.n || ''))))) {
+    return sai('vencido', { ok: true, tipo, substitui: true, titulo: '⌛ Botão vencido', texto: 'Os botões valem 30 minutos. Peça de novo ao bot.' });
+  }
+  const fim = { ok: true, tipo, substitui: true, linhas: r.linhas };
+  if (r.estado === 'feito' && tipo === 'cv') return sai('feito', { ...fim, titulo: '⏱ Já foi lançado', texto: r.linhas.join(' ') });
+  if (r.estado === 'feito' && !r.key) return sai('feito', { ...fim, substitui: false, titulo: '⏳ Já está sendo criado', texto: r.linhas.join(' ') });
+  if (r.estado === 'feito') {
+    return sai('feito', { ...fim, texto: `Criado ${r.key}.`, key: r.key, url: r.url, titulo: `🎫 Criado ${r.key}`,
+      cartao: x ? botCartaoCriado(x.previa, x.out, x.eu) : null,
+      linhas: [botLink(r.key), ...r.linhas], acoes: [{ type: 'Action.OpenUrl', title: 'Abrir no Jira', url: r.url }] });
+  }
+  if (r.estado === 'cancelado') {
+    const linhas = tipo === 'cv' ? r.linhas : ['Beleza, não criei nada. É só me chamar de novo quando quiser.'];
+    return sai('cancelado', { ...fim, linhas, titulo: tipo === 'cv' ? '🤖 Pedido cancelado' : '🤖 Cancelado', texto: linhas.join(' ') });
+  }
+  if (r.estado === 'erro') return sai('erro', { ...fim, ok: false, titulo: `🤖 ${r.titulo}`, texto: r.linhas.join(' ') });
+  if (r.estado === 'expirado') {
+    // Leitura do banco que falha também chega aqui como "expirado" (botPendentes devolve {}): só troca o cartão se a prévia sumiu MESMO.
+    if (tipo === 'pv' && !(await botPreviaSumiu(String(o.n || '')))) return agoraNao(tipo);
+    return sai('expirado', { ...fim, titulo: `⌛ ${r.titulo}`, texto: r.linhas.join(' ') });
+  }
+  if (r.estado === 'desligado' || r.estado === 'pendente') return agoraNao(tipo);   // sem banco, sem credenciais ou a gravação não entrou
+  return invalido();
+}
+
+// Confere no banco que não há mais prévia nem marca `feito:` com este nonce. Leitura que falha = não sei = false.
+async function botPreviaSumiu(n) {
+  const d = await botPendLe();
+  return !!d && !d[`feito:${n}`] && !Object.values(d).some((e) => e && e.n === n && e.previa && Number(e.q) > Date.now() - BOT_PREVIA_MS);
 }
 
 // Confere a assinatura HMAC do webhook de saída do Teams sobre o corpo cru.
@@ -1271,16 +1393,25 @@ async function enviaCartao(webhook, cartao) {
 }
 
 // Lê o corpo CRU (o body parser está desligado por causa do HMAC do Teams) e
-// devolve também o JSON já parseado.
+// devolve também o JSON já parseado. `ruim` = veio corpo e ele não é um OBJETO JSON (JSON quebrado, texto, lista, codificado duas vezes) ou
+// a leitura caiu no meio: o handler responde 400 ao POST. Corpo vazio não é ruim (os crons chamam sem corpo).
 function lerCorpo(req) {
+  const abre = (d) => {
+    if (!d.trim()) return { raw: d, body: {} };
+    let o = null; try { o = JSON.parse(d); } catch (e) { o = null; }
+    return o && typeof o === 'object' && !Array.isArray(o) ? { raw: d, body: o } : { raw: d, body: {}, ruim: true };
+  };
   return new Promise((resolve) => {
-    if (req.body !== undefined && req.body !== null && typeof req.body === 'object') {
-      return resolve({ raw: '', body: req.body });
+    let pronto;
+    try { pronto = req.body; } catch (e) { return resolve({ raw: '', body: {}, ruim: true }); }   // na Vercel `req.body` pode ser um getter que lança no JSON quebrado
+    if (Buffer.isBuffer(pronto)) return resolve(abre(pronto.toString('utf8')));
+    if (pronto !== undefined && pronto !== null && typeof pronto === 'object') {
+      return resolve(Array.isArray(pronto) ? { raw: '', body: {}, ruim: true } : { raw: '', body: pronto });
     }
     let d = '';
     req.on('data', (c) => { d += c; });
-    req.on('end', () => { let o = {}; try { o = JSON.parse(d || '{}'); } catch (e) { o = {}; } resolve({ raw: d, body: o }); });
-    req.on('error', () => resolve({ raw: '', body: {} }));
+    req.on('end', () => resolve(abre(d || (typeof pronto === 'string' ? pronto : ''))));
+    req.on('error', () => resolve({ raw: '', body: {}, ruim: true }));
   });
 }
 
@@ -1317,15 +1448,26 @@ export default async function handler(req, res) {
     const q = req.query || {};
     const t0 = Date.now();
     const dry = q.dry === '1' || q.dry === 'true';   // "dry=true" também é prévia (antes gravava/enviava)
-    const { raw, body: corpo } = await lerCorpo(req);
+    const { raw, body: corpo, ruim } = await lerCorpo(req);
     const auth = (req.headers && (req.headers.authorization || req.headers.Authorization)) || '';
     const segredo = process.env.CRON_SECRET || '';
+    // POST com corpo ilegível para AQUI: sem isto ele perdia o `botclique`/`bot`/`aviso` e caía no envio do ranking ao canal.
+    if (ruim && req.method === 'POST') return json(res, 400, { erro: 'Corpo inválido: envie um objeto JSON.' });
 
     // ---- 🤖 BOT DO TEAMS (autenticação própria, antes do gate do CRON_SECRET) ----
     // Aceita { bot:{texto,usuario} } (fluxo do Teams, com Bearer) e a atividade
     // crua do webhook de saída ({type:'message',text,from}, com HMAC).
-    // 🔗 /bot.html (botões do cartão): token assinado, nada a ver com o CRON_SECRET — só POST traz corpo, então o GET nunca confirma.
+    // Botões do bot: só POST. Um GET com corpo não muda nada (nem segue para o ranking).
+    if (corpo && (corpo.botlink !== undefined || corpo.botclique !== undefined) && req.method !== 'POST') return json(res, 405, { erro: 'Use POST.' });
+    // 🔗 /bot.html (botões do cartão): token assinado, nada a ver com o CRON_SECRET.
     if (corpo && corpo.botlink && typeof corpo.botlink === 'object') return await botLinkRota(res, corpo.botlink);
+    // 🖱 Clique num botão do cartão, devolvido pelo fluxo (R334): exige o segredo do bot — sem nenhum segredo configurado a rota não abre.
+    // Corpo malformado (`botclique` que não é objeto) também para aqui: nunca segue para o ranking.
+    if (corpo && corpo.botclique !== undefined) {
+      const segClique = process.env.TEAMS_BOT_SECRET || segredo;
+      if (!segClique || !bearerOk(auth, segClique)) return json(res, 401, { erro: 'Não autorizado.' });
+      return await botCliqueRota(res, corpo.botclique && typeof corpo.botclique === 'object' ? corpo.botclique : {});
+    }
     const segBot = process.env.TEAMS_BOT_SECRET || '';
     const ehAtividadeTeams = corpo && corpo.type === 'message' && typeof corpo.text === 'string';
     if (corpo && corpo.bot) {
@@ -1346,7 +1488,7 @@ export default async function handler(req, res) {
     if (q.bot === '1') {
       if (segredo && !bearerOk(auth, segredo)) return json(res, 401, { erro: 'Não autorizado.' });
       return await botHandler(res, { texto: String(q.texto || ''),
-        usuario: { nome: String(q.nome || 'Teste'), email: String(q.email || '') } });
+        usuario: { nome: String(q.nome || 'Teste'), email: String(q.email || '') }, botoes: String(q.botoes || '') });
     }
 
     // 🪪 Sem o CRON_SECRET só passa UMA coisa: o aviso de novidades de outro app da Dexterity, quando o workflow dele se

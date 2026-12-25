@@ -51,7 +51,7 @@ function tipToque(e){
     const el=document.querySelector('.tip'); if(el) el.classList.add('tip-toque');
     clearTimeout(_tipTimer); _tipTimer=setTimeout(()=>{ escondeTip(); const k=document.querySelector('.tip'); if(k) k.classList.remove('tip-toque'); }, 4000); }, 450);
 }
-function tipToqueLimpa(){ const k=document.querySelector('.tip.tip-toque'); if(k) k.classList.remove('tip-toque'); }
+function tipToqueLimpa(){ if(_tipEl&&_tipEl.classList.contains('tip-toque')) _tipEl.classList.remove('tip-toque'); }   // roda a cada movimento: sem varrer o documento (R350)
 document.addEventListener('touchstart', tipToqueLimpa, {passive:true, capture:true});   // o balão grande só vale para o toque longo que o criou
 document.addEventListener('mousemove', tipToqueLimpa, {passive:true, capture:true});
 document.addEventListener('touchstart', tipToque, {passive:true});
