@@ -1,5 +1,8 @@
 # 🎫 Roadmap no Jira e o aviso no Teams (2026-12-02)
 
+> **Atualizado em 2026-12-25 (R240):** o fluxo do projeto JI mudou em 2026-12-22 e a sincronização passou a escolher a transição pelo
+> **status de destino**, não mais por id fixo. O item que não vamos fazer vai para o status **Cancelado**. Veja "Transições por destino".
+
 ## O que a sincronização faz
 
 Cada item do 🗺️ Roadmap do app (`const ROADMAP`, `public/js/05-novidades-roadmap.js`) tem **uma História no projeto JI**, dentro do épico da área
@@ -11,14 +14,65 @@ Cada item do 🗺️ Roadmap do app (`const ROADMAP`, `public/js/05-novidades-ro
 | --- | --- |
 | Item novo no array | cria a História no épico Plataforma (JI-307) com o rótulo `sem-area` |
 | Título ou descrição reescritos | reescreve o resumo e a descrição (só acima da primeira `---`) |
-| Estágio `fazendo` | move a História para "Fazendo" (nunca rebaixa uma que já está andando) |
+| Estágio `fazendo` | move a História de "A fazer" para "Em andamento" (nunca rebaixa uma que já está andando) |
 | Estágio `avaliacao` | liga o rótulo `em-avaliacao` (só em História que ainda não começou) |
-| Item entregue (saiu do array e está em `saidas`) | fecha como Feito com resolução de Feito |
-| Item removido sem ser feito (em `saidas`, História "A fazer") | rótulo `cancelado`, Feito com resolução "Won't Do" |
-| Item cancelado que voltou ao array | reabre a História e limpa a resolução |
+| Item entregue (saiu do array e está em `saidas`, História em andamento) | fecha direto como **Concluído** ("Concluir sem validação"; o fluxo grava a resolução) |
+| Item removido sem ser feito (em `saidas`, História "A fazer") | status **Cancelado**, com o "Motivo do cancelamento" preenchido (o fluxo grava a resolução "Won't Do"); sem rótulo |
+| Item cancelado que voltou ao array | reabre a História ("Reativar" → "A fazer"), limpa a resolução e tira o rótulo `cancelado`, se houver |
 
 A lista de `saidas` vem do diff do `ROADMAP` entre o commit anterior e o atual (`scripts/roadmap-jira-payload.mjs --antes REF`).
 História aberta que não está no array e não está em `saidas` fica intocada (só gera aviso `foraDoArray`).
+
+## Transições por destino (2026-12-25)
+
+A sincronização não guarda mais nenhum id de transição. Antes de mudar o status de uma História ela lê as transições **daquela História**
+(`GET /rest/api/3/issue/{chave}/transitions`) e escolhe pelo status de destino:
+
+| O que a sincronização quer | Transição escolhida | No fluxo de hoje do JI |
+| --- | --- | --- |
+| pôr em andamento | destino de categoria "em andamento" chamado "Em andamento" (ou "Fazendo"/"In progress"). Só pelo nome: "Aguardando retorno" e "Em Validação" são da mesma categoria e nunca são escolhidos | 11 "Iniciar" |
+| concluir (`entregue`) | destino de categoria "concluído" cujo nome não é de cancelamento | 51 "Concluir sem validação"; de "Em Validação", 31 "Aprovar" |
+| cancelar | destino de categoria "concluído" cujo nome contém "cancel" | 101 "Cancelar" |
+| reabrir | destino de categoria "a fazer"; se não houver, o de "em andamento" | de Cancelado, 91 "Reativar"; de Concluído, 81 "Reabrir" (volta para "Em andamento") |
+
+Fluxo do JI lido em 2026-12-25 (o mesmo dos projetos DD e COP):
+
+| De | Transições disponíveis |
+| --- | --- |
+| A fazer | 11 Iniciar → Em andamento · 101 Cancelar → Cancelado · 61 Aguardar retorno → Aguardando retorno |
+| Em andamento | 21 Enviar para validação → Em Validação · 51 Concluir sem validação → Concluído · 101 Cancelar · 61 Aguardar retorno |
+| Em Validação | 31 Aprovar → Concluído · 41 Devolver para ajustes → Em andamento · 101 Cancelar · 61 Aguardar retorno |
+| Aguardando retorno | 71 Retomar → Em andamento · 101 Cancelar |
+| Concluído | 81 Reabrir → Em andamento |
+| Cancelado | 91 Reativar → A fazer |
+
+Regras que ficam:
+
+- **Sem transição disponível = aviso, nunca erro.** A História fica como está, a resposta soma `avisos.semTransicao` e lista o id em
+  `ids.semTransicao`; a ação não entra nas contagens nem no aviso do Teams, e os outros itens seguem. Exemplo: item que saiu do array com a
+  História em "Aguardando retorno" (dali só se retoma ou se cancela). A História que saiu do array e ficou aberta reaparece nas rodadas
+  seguintes como aviso `foraDoArray`, até alguém resolver à mão. Exceção: um item novo que já entra como "fazendo" tem a História criada (e
+  contada); o aviso é só da ida para em andamento, que a próxima rodada refaz.
+- **As saídas vão primeiro.** `entregue` e `cancelar` só existem na rodada do deploy, então abrem o plano; a que não couber no tempo da função é
+  adiada sozinha (`avisos.adiadas`, a CI repete) e não segura as outras ações.
+- **O app manda no estágio.** Quem cancela no Jira um item que continua no roadmap do app vê a História reabrir na rodada seguinte. Para cancelar,
+  tire o item do roadmap do app.
+- **Cancelamento:** no fluxo com o status Cancelado nenhum rótulo é posto. O texto vai no campo "Motivo do cancelamento" da tela da transição;
+  se o Jira recusar o campo, a transição é repetida sem ele (`avisos.semMotivo`). Num fluxo sem Cancelado vale a regra antiga (concluído +
+  resolução "Won't Do" + rótulo `cancelado`), com o rótulo posto **depois** de a transição dar certo.
+- **Cancelada** é a História no status Cancelado **ou** a concluída com o rótulo `cancelado` (as duas de antes da mudança: JI-350 e JI-334).
+- **Reabrir uma cancelada à moda antiga** (Concluído + rótulo) leva a História para "Em andamento", porque o fluxo não tem volta de Concluído
+  para "A fazer" (`avisos.reabertaEmAndamento`); ela não ganha o rótulo `em-avaliacao`, que é só de quem ainda não começou.
+- **Reabertura sem transição, ou que falha:** aviso `semTransicao` (ou erro) e o resto do plano daquela História (rótulo, resumo, descrição)
+  espera a próxima rodada. História encerrada não é mexida.
+- **Resolução ao reabrir:** a tela de edição do JI não tem o campo Resolução (lido em 2026-12-25), então o Jira deve recusar a limpeza feita pela
+  sincronização (`avisos.semLimparResolucao`). Para a História reaberta não ficar "resolvida", as transições "Reativar" e "Reabrir" precisam
+  limpar a resolução numa pós-função do fluxo. Tirar o rótulo antigo também é melhor esforço (`avisos.semTirarRotulo`).
+- **Testes:** `tests/roadmap-jira.test.mjs` (`npm test`, dentro do `npm run check`) roda a lib contra um Jira falso por HTTP
+  (`tests/jira-falso.mjs`) com o fluxo de hoje e com o antigo (transições globais 11/21/31/41, sem Cancelado): o código tem de funcionar nos dois.
+- **Não conferido no Jira real:** nenhuma escrita foi feita pelo código novo antes do deploy. As transições foram **lidas** no Jira em
+  2026-12-25; o envio do "Motivo do cancelamento" e a limpeza da resolução ao reativar só rodaram no Jira falso.
+- Cada ação continua limitada a 6 chamadas ao Jira (6 × 8 s cabem nos 55 s da função).
 
 ## O aviso no Teams (R243)
 
@@ -68,7 +122,7 @@ Regras do aviso:
    - `avisos` (por exemplo `foraDoArray`, `semRegua`);
    - `aviso.previa`, que mostra o texto exato que o dono receberia, e `aviso.n`.
 3. **JI-527** — criar a variável do repositório `ROADMAP_JIRA_ESCREVER=1` (Settings › Variables). Só então a CI passa a escrever.
-4. **JI-528** — criar o status **Cancelado** no fluxo do JI (R240); enquanto não existe, o cancelado é Feito + "Won't Do" + rótulo `cancelado`.
+4. **JI-528** — criar o status **Cancelado** no fluxo do JI (R240). **Feito em 2026-12-22**; desde 2026-12-25 a sincronização usa o status.
 
 Sem a variável, a CI chama sempre com `dry=1` e só imprime contagens e ids.
 
@@ -84,6 +138,6 @@ Sem a variável, a CI chama sempre com `dry=1` e só imprime contagens e ids.
 - Nenhuma História, subtarefa ou comentário é apagado.
 - Nenhum worklog é criado ou alterado.
 - Épico e responsável não são tocados.
-- História em **Feito** nunca é mexida, exceto a com rótulo `cancelado` que voltou ao array (reabrir).
+- História **concluída** (Concluído ou Cancelado) nunca é mexida, exceto a cancelada (status Cancelado ou rótulo `cancelado`) cujo item voltou ao array (reabrir).
 - História aberta fora do array e fora de `saidas` fica como está.
 - Título e descrição do roadmap nunca vão em log, resposta da rota ou mensagem do Teams.
