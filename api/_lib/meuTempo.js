@@ -233,14 +233,15 @@ const RE_IA_DATA = new RegExp('(?<![\\p{L}0-9])\\d{1,4}\\s?/\\s?(?!100(?!\\d))\\
   + '|m[eê]s|meses|mensal|anos?|anual|trimestre|semestre|quinzena|(?:segunda|terça|quarta|quinta|sexta)-feira|sábado|domingo|dia\\s+\\d+)(?!\\p{L})', 'iu');
 const PT = new Set('você sua seu suas seus com uma um do da dos das no na nos nas ao não em foi que para mais os as e o'.split(' '));
 const OUTRA_LINGUA = new Set('the you your and of with this was were most el la los las con del tu tus usted vous votre et le les des avec cette du der die und mit deine hai il della di settimana'.split(' '));
-const ABRE_COM_VIRGULA = new Set('assim agora também ainda porém então enfim portanto hoje depois antes aqui mesmo já contudo entretanto afinal'.split(' '));
+const ABRE_COM_VIRGULA = new Set('assim agora também ainda porém então enfim portanto hoje depois antes aqui mesmo já contudo entretanto afinal parabéns'.split(' '));
+const FERRAMENTAS = new Set(['Jira', 'Clockwork', 'Teams']);   // nomes que o próprio painel usa nas dicas: não são pessoa nem projeto
 /** Sigla, nome próprio ou palavra com maiúscula que não está nos fatos? No meio da frase, maiúscula só a dos fatos; "Fulano, você…" também cai aqui. */
 function nomeFora(t, fatos) {
   const dosFatos = new Set(textosDe(fatos).flatMap((f) => f.match(/[\p{L}0-9]+/gu) || []));
   const siglas = new Set(((fatos || {}).projetos || []).map((p) => String(p.sigla || '').toLowerCase()).filter(Boolean));
   for (const m of t.matchAll(/(?<![\p{L}0-9])\p{Lu}[\p{L}0-9]*/gu)) {
     const w = m[0];
-    if (dosFatos.has(w) || siglas.has(w.toLowerCase())) continue;
+    if (dosFatos.has(w) || FERRAMENTAS.has(w) || siglas.has(w.toLowerCase())) continue;
     if (/^\p{Lu}[\p{Lu}0-9]+$/u.test(w)) return true;
     const antes = t.slice(0, m.index).replace(/[\s"'“”‘’(]+$/, '');
     if (antes && !/[.!?…]$/.test(antes)) return true;

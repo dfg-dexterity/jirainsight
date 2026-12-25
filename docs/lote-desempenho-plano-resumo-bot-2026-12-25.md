@@ -114,6 +114,8 @@ Regressão: 19 arquivos, 483 testes, igual à `main`, com as 4 falhas que já ex
 - Planos da Rentabilidade de projetos diferentes, com as mesmas datas, não dividem mais o cache do servidor.
 - Ticket repetido entre fatias mantém a primeira cópia. Numa janela já encerrada, um ticket atualizado durante a leitura ainda pode
   sair do intervalo, como antes.
+- Se o perfil da conta de serviço no Jira estiver num fuso a oeste de São Paulo, um ticket atualizado durante a leitura, entre 0h e cerca de 5h,
+  ainda pode sumir da atividade até a leitura seguinte. Com o perfil em São Paulo não acontece.
 
 ---
 
@@ -357,11 +359,14 @@ abortam) · `revisao/cor-servidor` 15 (11 falham antes da revisão) · `revisao/
 `r074-servidor-test` 28 e `r074-tela-test` 34 iguais na `main`. Regressão: `plan80-servidor` 13, `plan80-tela` 26, `botlink-tela` 60, `r286-tela` 38.
 Auditorias de celular e iPad sem elemento cortado em `inbox` e `minhasemana`.
 
+Os commits de correção tiveram uma revisão própria, que achou mais um defeito: segurar Enter confirmava o reenvio do plano sozinho. Agora só a
+tecla apertada de novo, ou um segundo clique separado, confirma (`revisao-final/tela` 8 e `fix-tela` 8). Emoji composto (👨‍💻) fica inteiro no
+texto gravado, e a conferência do parágrafo de IA aceita "Parabéns, você…" e os nomes Jira, Clockwork e Teams (`fix-puro` 4; 2 falham antes).
+
 ### Não verificado e limites
 
 - Não verificado: Supabase, Teams e push reais; Safari; sessão da Microsoft sem token.
 - Endereço solto (`http://…`) na resposta segue como texto; o Teams pode transformá-lo em link.
-- Emoji composto pode aparecer separado.
 - `estado.inbox.planos` não é zerado na troca de identidade.
 
 ---

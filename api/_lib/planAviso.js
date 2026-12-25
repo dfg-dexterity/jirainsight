@@ -99,7 +99,8 @@ export const RE_RID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 export const PLAN_HIST_TIPOS = ['enviado', 'reenviado', 'envio_retirado', 'reaberto', 'aprovado', 'devolvido', 'resposta'];
 
 // Caracteres que não aparecem (largura zero, marcas de direção, BOM): sem tirá-los, um texto "vazio" passaria por resposta.
-const RE_INVISIVEL = /[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g;
+// O U+200D só fica quando junta dois emojis (👨‍💻): fora disso também é invisível.
+const RE_INVISIVEL = /[\u200B\u200C\u200E\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]|(?<![\p{Extended_Pictographic}\p{Emoji_Modifier}\uFE0F])\u200D|\u200D(?!\p{Extended_Pictographic})/gu;
 // Texto da resposta: quebras normalizadas, sem caracteres de controle nem invisíveis, no máximo uma linha em branco seguida. NÃO corta (a rota recusa acima do teto).
 export function planRespTexto(s) {
   return String(s == null ? '' : s).replace(RE_INVISIVEL, '').replace(/\r\n?/g, '\n').replace(/\t/g, ' ').replace(/[\u0000-\u0008\u000B-\u001F\u007F]/g, '').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();

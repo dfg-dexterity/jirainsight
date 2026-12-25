@@ -160,7 +160,7 @@ function mphMesmaDecisao(F, p){ return !!p&&p.status===F.status&&Date.parse(F.st
 // O resultado aparece no formulário; com o modal já fechado (ou noutra decisão), num aviso.
 function mphDiz(F, t, m){ F.fb={t,m}; if(mphMostra(F)) mphFormSinc(); else toast(m, t); }
 
-async function mphEnvia(reenviar){
+async function mphEnvia(reenviar, multiplo){
   const F=_mph&&_mph.f; if(!mphAberto()||!F||F.enviando||F.fim) return;
   if(mphEu()!==F.a){ fechaModal(); toast('A identidade mudou — abra de novo.','warn'); return; }
   const texto=F.txt.trim();
@@ -169,7 +169,7 @@ async function mphEnvia(reenviar){
     if(F.status!=='devolvido') return;
     if(mphPlanoSujo()){ mphFormSinc(); return; }
     if(!F.armado){ mphArma(F); return; }
-    if(Date.now()-F.armadoEm<MPH_DUPLO_MS){ F.armadoEm=Date.now(); return; }
+    if(multiplo||Date.now()-F.armadoEm<MPH_DUPLO_MS){ F.armadoEm=Date.now(); return; }   // duplo clique, por mais lento que seja, não confirma
   }
   mphDesarma(F);
   F.enviando=reenviar?'reenviar':'enviar'; F.fb=null; mphFormSinc();
@@ -328,12 +328,14 @@ document.addEventListener('click',(e)=>{
     document.getElementById('mph-form').scrollIntoView({block:'nearest'}); return; }
   if(!mphAberto()) return;
   if(tem('enviar')) mphEnvia(false);
-  else if(tem('reenviar')) mphEnvia(true);
+  else if(tem('reenviar')) mphEnvia(true, e.detail>1);
   else if(tem('fecha')) fechaModal();
   else if(tem('todas')){ _mph.semana=''; mphCarrega(); }
   else if(tem('retry')) mphCarrega();
   else if(tem('plano')){ const mp=estado.minhasemana; mp.w=val('plano'); mp.aba='plano'; mp.form=null; fechaModal(); vaiPara('minhasemana'); }
 });
 document.addEventListener('input',(e)=>{ if(e.target&&e.target.id==='mph-txt'&&_mph&&_mph.f&&!_mph.f.enviando){ _mph.f.txt=e.target.value; mphDesarma(_mph.f); mphFormSinc(); } });
+// Enter segurado: a repetição do teclado viraria um clique atrás do outro e confirmaria o reenvio sozinha. Só a tecla apertada de novo vale.
+document.addEventListener('keydown',(e)=>{ if(e.key==='Enter'&&e.repeat&&e.target.closest&&e.target.closest('[data-mph-reenviar],[data-mph-enviar]')) e.preventDefault(); }, true);
 // Esc com o reenvio armado só desarma (antes do Esc global, que fecharia o modal).
 document.addEventListener('keydown',(e)=>{ if(e.key!=='Escape'||!mphAberto()||!_mph.f||!_mph.f.armado) return; e.preventDefault(); e.stopImmediatePropagation(); mphDesarma(_mph.f); mphFormSinc(); }, true);
