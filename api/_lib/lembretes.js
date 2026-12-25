@@ -4,24 +4,32 @@
 //
 // FORMATO v1
 //   TIME (na cfg, chave de PAPEL em CHAVES_PAPEL do api/config.js — só gestor/admin mudam; o LEITOR `lembCfg` NÃO cria nada):
-//     cfg.lembretes = { plano:{ativo:bool, hora:'HH:MM'}, resumo:{ativo:bool, hora:'HH:MM'}, por, em }        ausente = tudo DESLIGADO
+//     cfg.lembretes = { plano:{ativo:bool, hora:'HH:MM'}, resumo:{ativo:bool, hora:'HH:MM', ia?:bool}, por, em }        ausente = tudo DESLIGADO
+//       resumo.ia:true = o time ligou o parágrafo escrito por IA (R329); ausente = desligado
 //   PESSOA (linha `lemb_<accountId>` em jirainsight_config — NUNCA na cfg; só a própria pessoa grava, pela rota ?lemb=1):
-//     { v:1, plano:{ on:bool, hora:'HH:MM'|'' }, resumo:{ on:bool }, em }            ausente = on:true e a hora do time
+//     { v:1, plano:{ on:bool, hora:'HH:MM'|'' }, resumo:{ on:bool, ia?:false }, em }            ausente = on:true e a hora do time
+//       resumo.ia:false = sem o parágrafo, e NADA da pessoa vai à IA; ausente = aceita o que o time ligou
 //   ESTADO DO DIA (linha `lbdia_<AAAA-MM-DD>` — só o servidor grava; 60 linhas, poda das mais antigas):
 //     { v:1, dia, plano:{ [accountId]:{ em, n, ok:true|false|null } },
-//       resumo?:{ sem:'<segunda>', p:{ [accountId]:{ em, n, ok, h?, nota? } } } }
+//       resumo?:{ sem:'<segunda>', p:{ [accountId]:{ em, n, ok, h?, nota?, s?, ms?, pct?, ia? } } } }
+//       s/ms/pct = segundos apontados, meta em segundos e % (a tendência das semanas seguintes lê daqui) · ia = o parágrafo aprovado que a mensagem levou
 //       n = quantas vezes ESTE pedido reivindicou o envio · ok:null = reivindicado e ainda sem resultado · ok:false = falhou (tenta de novo enquanto n < 2)
 // REGRA DE OURO: a marca vem ANTES do envio (como a trava das reuniões). Dois tiques ao mesmo tempo (cron + disparo manual) disputam a mesma linha
 // por escrita condicional ao `updated_at`; quem perde sai com a lista vazia. O pior caso é um lembrete PERDIDO (a função morreu entre marcar e enviar),
 // nunca um lembrete em dobro.
+// IA DO RESUMO (R329): a onda de chamadas roda ANTES da marca, só redige números já calculados (mtpIaFatos → mtpIaValida) e usa só o tempo que sobra depois de
+// reservar o envio de todos. Ela nunca atrasa além do teto, nunca impede e nunca repete um envio: sem chave, erro, demora ou texto reprovado = resumo sem parágrafo.
 //
-// Rotas (api/config.js › lembRota, sem função nova): GET ?lemb=1 · POST ?lemb=1 {acao:'prefs', prefs} · POST {acao:'testar', qual}. O miolo mora em `lembAtende`.
+// Rotas (api/config.js › lembRota, sem função nova): GET ?lemb=1 · POST ?lemb=1 {acao:'prefs', prefs} · POST {acao:'testar', qual[, ia]} · POST {acao:'hist'}. O miolo mora em `lembAtende`.
 // Cron (api/teams.js › faseLembretes) e manual (?tipo=lembretes&qual=plano|resumo[&dry=1][&confirmar=1]) chamam `lembPlanoRoda`.
 // Só CONTAGENS na resposta (nenhum nome). Texto de push: sem link, e-mail nem R$.
 import { discPublico, discPlanoPessoa, discEhUtil, leLinhasDia } from './disciplina.js';
 import { foraVigencia, segundaDe, diaFotoSemana, uteisSemana } from './semanal.js';
 import { addDias } from './rentab.js';
-import { mtpResumoSemana, mtpResumoMsg } from './meuTempo.js';
+import {
+  mtpResumoSemana, mtpResumoMsg, mtpTendencia, mtpFmtH, mtpIaFatos, mtpIaValida, mtpIaPrompt, MTP_IA_SISTEMA, MTP_IA_SCHEMA, MTP_EXEMPLO,
+} from './meuTempo.js';
+import { chamaClaude } from './ia.js';
 import { jiraUsuariosAtivos, worklogsEnriquecidos } from './util.js';
 import { notificaPessoas } from './notifica.js';
 import { pushConfigurado } from './push.js';
@@ -31,16 +39,18 @@ export const LEMB_DEPS = {
   linhasDia: (...a) => leLinhasDia(...a),
   notifica: (...a) => notificaPessoas(...a),
   tempo: (...a) => worklogsEnriquecidos(...a),
+  ia: (...a) => chamaClaude(...a),
+  iaChave: () => String(process.env.ANTHROPIC_API_KEY || ''),
   canais: () => ({ teams: !!process.env.TEAMS_DM_WEBHOOK_URL, push: pushConfigurado() }),
   fetch: (...a) => globalThis.fetch(...a),
 };
 const TABELA = 'jirainsight_config';
 
 const horasDe = (ini, fim) => { const out = []; for (let m = ini; m <= fim; m += 30) out.push(`${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`); return out; };
-/** A tabela ÚNICA dos lembretes. `horaPessoa` = a pessoa pode mudar a própria hora; `horas` = as opções (do time e da pessoa). */
+/** A tabela ÚNICA dos lembretes. `horaPessoa` = a pessoa pode mudar a própria hora; `horas` = as opções (do time e da pessoa); `ia` = aceita o parágrafo de IA. */
 export const LEMB_TIPOS = {
   plano: { rot: '🌅 Planejar o dia', horaPadrao: '09:30', horas: horasDe(7 * 60, 12 * 60), horaPessoa: true, push: 'lembretes' },
-  resumo: { rot: '⏳ Resumo da semana', horaPadrao: '16:30', horas: horasDe(14 * 60, 18 * 60), horaPessoa: false, push: 'lembretes' },
+  resumo: { rot: '⏳ Resumo da semana', horaPadrao: '16:30', horas: horasDe(14 * 60, 18 * 60), horaPessoa: false, push: 'lembretes', ia: true },
 };
 export const LEMB_JANELA_MIN = 150;        // o lembrete só sai até 2h30 depois da hora da pessoa
 export const LEMB_TENTATIVAS = 2;          // 1ª tentativa + 1 repetição quando o Teams falha
@@ -62,7 +72,7 @@ const objeto = (x) => (x && typeof x === 'object' && !Array.isArray(x) ? x : {})
 /** O que a tela precisa saber da tabela (sem funções). */
 export function lembTiposPublico() {
   const out = {};
-  Object.keys(LEMB_TIPOS).forEach((k) => { const t = LEMB_TIPOS[k]; out[k] = { rot: t.rot, horaPadrao: t.horaPadrao, horas: [...t.horas], horaPessoa: !!t.horaPessoa }; });
+  Object.keys(LEMB_TIPOS).forEach((k) => { const t = LEMB_TIPOS[k]; out[k] = { rot: t.rot, horaPadrao: t.horaPadrao, horas: [...t.horas], horaPessoa: !!t.horaPessoa, ...(t.ia ? { ia: true } : {}) }; });
   return out;
 }
 
@@ -73,6 +83,7 @@ export function lembCfg(cfg) {
   Object.keys(LEMB_TIPOS).forEach((k) => {
     const x = objeto(L[k]); const t = LEMB_TIPOS[k];
     out[k] = { ativo: x.ativo === true, hora: t.horas.includes(x.hora) ? x.hora : t.horaPadrao };
+    if (t.ia && x.ia === true) out[k].ia = true;
   });
   return out;
 }
@@ -85,6 +96,7 @@ export function lembPrefsLimpa(p) {
     const x = objeto(src[k]); const t = LEMB_TIPOS[k];
     const o = { on: x.on !== false };
     if (t.horaPessoa) o.hora = t.horas.includes(x.hora) ? x.hora : '';
+    if (t.ia && x.ia === false) o.ia = false;
     out[k] = o;
   });
   out.em = String(src.em || '');
@@ -99,6 +111,10 @@ export function lembPrefsErro(prefs) {
     const x = prefs[k]; const t = LEMB_TIPOS[k];
     if (!x || typeof x !== 'object' || Array.isArray(x)) return `prefs.${k} precisa ser um objeto.`;
     if (x.on !== undefined && typeof x.on !== 'boolean') return `prefs.${k}.on precisa ser verdadeiro ou falso.`;
+    if (x.ia !== undefined) {
+      if (!t.ia) return `O lembrete "${k}" não tem parágrafo de IA.`;
+      if (typeof x.ia !== 'boolean') return `prefs.${k}.ia precisa ser verdadeiro ou falso.`;
+    }
     if (x.hora !== undefined) {
       if (!t.horaPessoa) return `O lembrete "${k}" não tem hora própria — vale a hora do time.`;
       if (x.hora !== '' && !t.horas.includes(x.hora)) return `Hora inválida para "${k}" — use uma entre ${t.horas[0]} e ${t.horas[t.horas.length - 1]}, de 30 em 30 minutos (ou vazio para a hora do time).`;
@@ -153,6 +169,7 @@ export function lembPlanoAlvos({ cfg, pessoas, linhasDia, prefs, estadoDia, hoje
   }));
 }
 
+const atualDe = (r) => ({ s: r.segundos, ms: r.metaSeg, pct: r.pct, nota: r.nota });
 const primeiroNome = (n) => String(n || '').replace(/@.*$/, '').replace(/[*_\[\]`<>]/g, '').trim().split(/\s+/)[0] || '';
 const semBarra = (u) => String(u || 'https://jirainsight.vercel.app').replace(/\/+$/, '');
 /** A mensagem do lembrete de planejar. Push sem link, e-mail nem R$ (tela bloqueada). → { teams:{titulo,texto}, push:{titulo,corpo,url,tag} } */
@@ -172,10 +189,11 @@ export function lembPlanoMsg(p, painel, dia) {
 /** Quem faz o exemplo de cada tipo (o "testar" da tela). O resumo semanal (R103) se registra aqui: LEMB_MSGS.resumo = (p, painel) → { teams, push }. */
 export const LEMB_MSGS = {
   plano: (p, painel) => lembPlanoMsg({ nome: p && p.nome, usou: false }, painel, 'teste'),
-  // Exemplo do resumo semanal (o "testar" da tela): uma semana inventada, só para a pessoa ver o formato.
-  resumo: (p, painel) => mtpResumoMsg({ seg: '2026-12-01', ate: '2026-12-05', segundos: 124200, metaSeg: 144000, pct: 86, diasUteis: 5, diasCom: 5, nApont: 12,
-    topProj: [{ k: 'ACME', nome: '', seg: 50400, pct: 41 }, { k: 'RDF', nome: '', seg: 32400, pct: 26 }, { k: 'COP', nome: '', seg: 21600, pct: 17 }],
-    nota: 71, problemas: [], recs: ['Vincule os tickets aos épicos: é o que permite ver o tempo por frente de trabalho.'] }, p && p.nome, painel, 62),
+  // Exemplo do resumo semanal (o "testar" da tela): uma semana inventada, só para a pessoa ver o formato. opc.ia = com o parágrafo FIXO (nunca chama a IA).
+  resumo: (p, painel, opc) => {
+    const { r, ant, marcas, ia } = MTP_EXEMPLO;
+    return mtpResumoMsg(r, p && p.nome, painel, ant, { tend: mtpTendencia(r.seg, atualDe(r), marcas), ia: opc && opc.ia ? ia : '' });
+  },
 };
 
 // ------------------------------------------------------------------------------------------------ rede
@@ -252,7 +270,7 @@ export async function lembLeDia(ctx, dia) {
 /**
  * REIVINDICA o envio: grava a marca {em, n+1, ok:null} de cada pessoa que AINDA pode receber e devolve SÓ os accountIds que ESTE pedido marcou.
  * Relê a linha e confere as regras de novo a cada tentativa (INSERT ignore-duplicates ou PATCH condicional ao `updated_at`; até 3): quem outro pedido
- * marcou no meio fica de fora. `extra` (só no resumo) = { sem:'<segunda>', dados:{ [accountId]:{h, nota} } }. Lança se o banco falha; conflito
+ * marcou no meio fica de fora. `extra` (só no resumo) = { sem:'<segunda>', dados:{ [accountId]:{h, nota, s, ms, pct, ia?} } }. Lança se o banco falha; conflito
  * repetido devolve [] (na dúvida, não envia).
  */
 export async function lembReivindica(ctx, dia, tipo, accs, extra) {
@@ -359,7 +377,9 @@ function lembEntregue(p, t, push, canais, falhou) {
 // ------------------------------------------------------------------------------------------------ resumo semanal (R103, T4)
 const LEMB_RESUMO_LOTE = 5;            // pessoas por grupo (marca → envio → confirma)
 const LEMB_RESUMO_ORC_MS = 45000;      // depois disto não pega grupo novo: os não marcados ficam para o próximo tique
-const LEMB_RESUMO_LINHAS = 12;         // as últimas lbdia_ lidas para achar a semana anterior e as marcas de outros dias
+const LEMB_RESUMO_LINHAS = 30;         // as últimas lbdia_ lidas: com o lembrete de planejar há uma por dia útil, e a tendência olha 3 semanas para trás
+/** O orçamento da IA (mutável: os testes encurtam). GRUPO_EST_MS = o tempo reservado para cada grupo de envio antes de a IA usar o que sobra. */
+export const LEMB_IA = { PAR: 8, CHAMADA_MS: 8000, ONDA_MS: 12000, MIN_MS: 3000, GRUPO_EST_MS: 3000, FALHAS_SEGUIDAS: 3 };
 
 /**
  * Qual semana o resumo cobre AGORA? (PURA) → { sem:'<segunda>', ate:'AAAA-MM-DD' } | null.
@@ -389,6 +409,59 @@ async function lembResumosRecentes(ctx) {
     if (m && rs && typeof rs === 'object' && rs.sem) out.push({ dia: m[1], sem: String(rs.sem), p: objeto(rs.p) }); });
   return out;
 }
+/** As marcas por semana e pessoa: { '<segunda>': { accountId: marca } } — na mesma semana, a linha mais nova vence. `rs` = lembResumosRecentes. */
+function marcasPorSemana(rs) {
+  const out = {};
+  rs.slice().reverse().forEach((r) => { out[r.sem] = Object.assign(out[r.sem] || {}, r.p); });
+  return out;
+}
+/** { '<segunda>': marca } de UMA pessoa. */
+function marcasDaPessoa(porSem, a) {
+  const out = {};
+  Object.keys(porSem).forEach((sem) => { if (Object.hasOwn(porSem[sem], a)) out[sem] = porSem[sem][a]; });
+  return out;
+}
+
+/** Ordem estável dentro da semana e diferente entre semanas: com pouco tempo, não são sempre as mesmas pessoas que ficam sem parágrafo. */
+function ordemIa(sem, a) { let h = 2166136261; for (const c of `${sem}|${a}`) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } h ^= h >>> 15; h = Math.imul(h, 2246822507); return (h ^ (h >>> 13)) >>> 0; }
+
+/**
+ * A onda de IA: preenche `ia` dos itens com o parágrafo APROVADO. Termina em no máximo `teto` + 250 ms, mesmo com a IA pendurada; resposta que chega depois é
+ * ignorada. Três falhas seguidas que não sejam de prazo param de abrir chamadas. Nunca lança; nunca registra texto de pedido, resposta ou erro.
+ */
+async function lembResumoIaOnda({ itens, sem, chave, teto, conta }) {
+  const fila = itens.slice().sort((x, y) => ordemIa(sem, x.p.accountId) - ordemIa(sem, y.p.accountId));
+  const fim = Date.now() + teto; let i = 0; let seguidas = 0; let fechada = false; let respondidas = 0;
+  const aberto = () => !fechada && i < fila.length && seguidas < LEMB_IA.FALHAS_SEGUIDAS && Date.now() < fim;
+  const trabalha = async () => {
+    while (aberto()) {
+      const item = fila[i]; i += 1; conta.tentadas += 1;
+      try {
+        const out = await LEMB_DEPS.ia(chave, null, { system: MTP_IA_SISTEMA, schema: MTP_IA_SCHEMA, prompt: mtpIaPrompt(item.fatos) },
+          { timeoutMs: Math.max(1, Math.min(LEMB_IA.CHAMADA_MS, fim - Date.now())) });
+        if (fechada) return;
+        respondidas += 1; seguidas = 0;
+        const v = mtpIaValida(out && out.texto, item.fatos);
+        if (v.ok) { item.ia = v.texto; conta.ok += 1; } else { conta.recusadas += 1; conta.motivos[v.motivo] = (conta.motivos[v.motivo] || 0) + 1; }
+      } catch (e) {
+        if (fechada) return;
+        respondidas += 1; conta.falhas += 1;
+        if (!/^(TimeoutError|AbortError)$/.test(String(e && e.name))) seguidas += 1;
+      }
+    }
+  };
+  let timer;
+  await Promise.race([
+    Promise.all(Array.from({ length: Math.min(LEMB_IA.PAR, fila.length) }, trabalha)),
+    new Promise((ok) => { timer = setTimeout(ok, teto + 250); }),
+  ]);
+  clearTimeout(timer);
+  fechada = true;
+  const semChamada = fila.length - i;
+  conta.semTempo += conta.tentadas - respondidas;
+  if (seguidas >= LEMB_IA.FALHAS_SEGUIDAS) conta.puladas += semChamada; else conta.semTempo += semChamada;
+}
+
 /** O último resumo gravado de uma semana ANTERIOR a `antesDe` (padrão: qualquer): { dia, sem, p } ou null. A nota da semana passada vem de `p[a].nota`. */
 export async function lembUltimoResumo(ctx, antesDe) {
   const lim = antesDe || '9999-99-99';
@@ -400,7 +473,9 @@ export async function lembUltimoResumo(ctx, antesDe) {
 }
 
 /**
- * A rodada do resumo semanal. → só CONTAGENS { feito, alvos, enviados, falhas, restam, semMeta, motivo?, erro?, previa?, sem? } — nenhum nome.
+ * A rodada do resumo semanal. → só CONTAGENS { feito, alvos, enviados, falhas, restam, semMeta, motivo?, erro?, previa?, sem?, ia? } — nenhum nome.
+ *   ia (só com o parágrafo ligado pelo time) = { chave, tentadas, ok, reusadas, recusadas, falhas, semTempo, puladas (disjuntor), motivos, comParagrafo }: não muda
+ *   `falhas` (que é de ENVIO), `restam` nem o cursor.
  *   ultimo (opcional) = a semana do último resumo concluído (o cursor do cron); sem ele, a semana do resumo mais recente gravado.
  * UMA leitura de horas por rodada (LEMB_DEPS.tempo). Marca ANTES de enviar, em grupos de 5; passou de 45 s não pega grupo novo (`restam` > 0 → o cursor não avança).
  * Nunca lança.
@@ -416,12 +491,14 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
     const jan = lembResumoJanela({ cfg, hoje, agora, ultimo: ult });
     if (!jan) return { feito: false, motivo: 'fora da janela do resumo (último dia útil da semana, a partir da hora do time)' };
     const { sem, ate } = jan;
+    const iaLigada = L.resumo.ia === true; const iaChave = iaLigada ? LEMB_DEPS.iaChave() : '';
     const [pessoas, prefs] = await Promise.all([LEMB_DEPS.usuarios(), lembLePrefs(sb)]);
     const marcadas = {};   // o que qualquer dia já gravou desta semana (a recuperação de segunda enxerga as marcas de sexta)
     recentes.filter((r) => r.sem === sem).reverse().forEach((r) => Object.assign(marcadas, r.p));
     const publico = discPublico(cfg, pessoas, hoje).filter((p) => !lembForaVigencia(cfg, p.a, hoje)
       && lembPrefsLimpa(objeto(prefs)[p.a]).resumo.on !== false && marcavel(marcadas[p.a]));
-    if (dry) return { feito: true, dry: true, sem, alvos: publico.length, enviados: 0, falhas: 0, restam: 0, previa: LEMB_MSGS.resumo({ nome: 'Pessoa Exemplo' }, painel).teams };
+    if (dry) return { feito: true, dry: true, sem, alvos: publico.length, enviados: 0, falhas: 0, restam: 0, previa: LEMB_MSGS.resumo({ nome: 'Pessoa Exemplo' }, painel, { ia: iaLigada && !!iaChave }).teams,
+      ...(iaLigada ? { ia: { chave: !!iaChave } } : {}) };
     if (!publico.length) return { feito: true, sem, alvos: 0, enviados: 0, falhas: 0, restam: 0, semMeta: 0 };
     const canais = LEMB_DEPS.canais();
     if (!canais.teams && !canais.push) return { feito: false, sem, semCanal: true, alvos: publico.length, enviados: 0, falhas: 0, restam: publico.length, motivo: 'nenhum canal configurado (TEAMS_DM_WEBHOOK_URL e VAPID) — ninguém foi marcado' };
@@ -429,20 +506,41 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
     const wls = (tempo && Array.isArray(tempo.worklogs)) ? tempo.worklogs : [];
     const porPessoa = {}; wls.forEach((w) => { if (w && w.a) (porPessoa[w.a] = porPessoa[w.a] || []).push(w); });
     const anterior = (await lembUltimoResumo(sb, sem).catch(() => null)) || { p: {} };
+    const porSem = marcasPorSemana(recentes);
     const fila = []; let semMeta = 0;
     publico.forEach((p) => {
       const r = mtpResumoSemana({ a: p.a, worklogs: porPessoa[p.a] || [], projetos: (tempo && tempo.projetos) || {}, resumos: (tempo && tempo.resumos) || {}, cfg, seg: sem, ate });
       if (r.metaSeg <= 0) { semMeta += 1; return; }
       const ant = (anterior.p[p.a] || {}).nota;
-      fila.push({ p: { accountId: p.a, nome: p.nome, email: String(((pessoas || {})[p.a] || {}).email || '').toLowerCase() }, r, ant, msg: mtpResumoMsg(r, p.nome, painel, ant) });
+      fila.push({ p: { accountId: p.a, nome: p.nome, email: String(((pessoas || {})[p.a] || {}).email || '').toLowerCase() }, r, ant,
+        tend: mtpTendencia(sem, atualDe(r), marcasDaPessoa(porSem, p.a)), ia: '' });
     });
+    const conta = { chave: !!iaChave, tentadas: 0, ok: 0, reusadas: 0, recusadas: 0, falhas: 0, semTempo: 0, puladas: 0, motivos: {}, comParagrafo: 0 };
+    if (iaChave) {
+      try {
+        const pedir = [];
+        fila.forEach((f) => {
+          const a = f.p.accountId;
+          if (!f.r.nApont || lembPrefsLimpa(objeto(prefs)[a]).resumo.ia === false) return;
+          f.fatos = mtpIaFatos(f.r, f.tend, f.ant);
+          const guardado = mtpIaValida(objeto(marcadas[a]).ia, f.fatos);   // reenvio: o parágrafo da 1ª tentativa vale se os números ainda são os mesmos
+          if (guardado.ok) { f.ia = guardado.texto; conta.reusadas += 1; } else pedir.push(f);
+        });
+        const sobra = LEMB_RESUMO_ORC_MS - (Date.now() - t0) - Math.ceil(fila.length / LEMB_RESUMO_LOTE) * LEMB_IA.GRUPO_EST_MS;
+        const teto = Math.min(LEMB_IA.ONDA_MS, sobra);
+        if (pedir.length && teto < LEMB_IA.MIN_MS) conta.semTempo += pedir.length;
+        else if (pedir.length) await lembResumoIaOnda({ itens: pedir, sem, chave: iaChave, teto, conta });
+      } catch (e) { /* a IA nunca impede o envio: quem ficou sem parágrafo recebe só os números */ }
+    }
+    fila.forEach((f) => { f.msg = mtpResumoMsg(f.r, f.p.nome, painel, f.ant, { tend: f.tend, ia: f.ia }); });
     let enviados = 0; let falhas = 0; let i = 0;
     while (i < fila.length && Date.now() - t0 < LEMB_RESUMO_ORC_MS) {
       const grupo = fila.slice(i, i + LEMB_RESUMO_LOTE); i += LEMB_RESUMO_LOTE;
-      const dados = {}; grupo.forEach((f) => { dados[f.p.accountId] = { h: Math.round(f.r.segundos / 360) / 10, nota: f.r.nota }; });
+      const dados = {}; grupo.forEach((f) => { dados[f.p.accountId] = { h: Math.round(f.r.segundos / 360) / 10, nota: f.r.nota, s: f.r.segundos, ms: f.r.metaSeg, pct: f.r.pct, ...(f.ia ? { ia: f.ia } : {}) }; });
       const ids = new Set(await lembReivindica(sb, hoje, 'resumo', grupo.map((f) => f.p.accountId), { sem, dados, previas: marcadas }));
       const aceitos = grupo.filter((f) => ids.has(f.p.accountId));
       if (!aceitos.length) continue;
+      conta.comParagrafo += aceitos.filter((f) => f.ia).length;
       const msgs = new Map(aceitos.map((f) => [f.p.accountId, f.msg]));
       let rn;
       try { rn = await LEMB_DEPS.notifica(aceitos.map((f) => ({ ...f.p })), (p) => msgs.get(p.accountId).teams, { tipo: 'lembretes', push: (p) => msgs.get(p.accountId).push, sb }); }
@@ -454,7 +552,7 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
       const ok = Object.values(resultados).filter(Boolean).length; enviados += ok; falhas += aceitos.length - ok;
     }
     await lembPoda(sb, hoje);
-    return { feito: true, sem, alvos: fila.length, enviados, falhas, restam: Math.max(0, fila.length - i), semMeta };
+    return { feito: true, sem, alvos: fila.length, enviados, falhas, restam: Math.max(0, fila.length - i), semMeta, ...(iaLigada ? { ia: conta } : {}) };
   } catch (e) {
     return { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) };
   }
@@ -466,9 +564,11 @@ export const lembTesteReinicia = () => _teste.clear();
 /**
  * O miolo da rota ?lemb=1 (a casca em api/config.js só confere a identidade e lê a cfg). → { status, corpo }.
  *   { metodo, corpo, quem:{accountId,nome,email}, ctx:{base,headers}, cfg (a config compartilhada, só para o GET), painel }
- * GET → { ok, prefs, time:{plano:{ativo,hora}, resumo:{ativo,hora}}, tipos, canais:{teams,push} }
+ * GET → { ok, prefs, time:{plano:{ativo,hora}, resumo:{ativo,hora}}, tipos, canais:{teams,push}, ia:{chave:bool} }
  * POST {acao:'prefs', prefs}  → { ok, prefs }            (só a PRÓPRIA linha; hora fora da lista = 400)
- * POST {acao:'testar', qual}  → { ok, teams, push }      (o exemplo vai só para quem pede; ignora estado e preferências; 1 por minuto)
+ * POST {acao:'testar', qual}  → { ok, teams, push }      (o exemplo vai só para quem pede; ignora estado e preferências; 1 por minuto; {ia:true} = com o parágrafo fixo de exemplo)
+ * POST {acao:'hist'}          → { ok, sem, semanas:[{sem, rot, tem, horas, meta, pct, nota} × 4], ia, entregue, enviadoEm }   (só as marcas de quem pede, como foram
+ *                                enviadas; nunca recebeu = sem:'' e semanas:[]; horas/meta '' e pct/nota null = sem dado)
  */
 export async function lembAtende({ metodo, corpo, quem, ctx, cfg, painel }) {
   try {
@@ -477,7 +577,7 @@ export async function lembAtende({ metodo, corpo, quem, ctx, cfg, painel }) {
     if (metodo === 'GET') {
       const L = lembCfg(cfg);
       const prefs = await lembLePrefsDe(ctx, quem.accountId);
-      return { status: 200, corpo: { ok: true, prefs, time: { plano: L.plano, resumo: L.resumo }, tipos: lembTiposPublico(), canais } };
+      return { status: 200, corpo: { ok: true, prefs, time: { plano: L.plano, resumo: L.resumo }, tipos: lembTiposPublico(), canais, ia: { chave: !!LEMB_DEPS.iaChave() } } };
     }
     if (metodo !== 'POST') return { status: 405, corpo: { ok: false, erro: 'Use GET ou POST' } };
     const b = objeto(corpo); const acao = String(b.acao || '');
@@ -496,7 +596,7 @@ export async function lembAtende({ metodo, corpo, quem, ctx, cfg, painel }) {
       if (Date.now() - ult < 60000) return { status: 429, corpo: { ok: false, erro: 'Um teste por minuto — aguarde um instante.' } };
       _teste.set(quem.accountId, Date.now());
       if (_teste.size > 500) for (const k of _teste.keys()) { _teste.delete(k); if (_teste.size <= 250) break; }
-      const m = LEMB_MSGS[qual]({ nome: quem.nome }, painel);
+      const m = LEMB_MSGS[qual]({ nome: quem.nome }, painel, { ia: b.ia === true });
       const exemplo = { ...m.teams, titulo: `🧪 Exemplo — ${m.teams.titulo}` };
       const r = await LEMB_DEPS.notifica([{ accountId: quem.accountId, nome: quem.nome, email: String(quem.email || '').toLowerCase() }], () => exemplo,
         { tipo: 'teste', push: () => ({ ...m.push, titulo: `🧪 ${m.push.titulo}`, tag: 'lemb-teste' }), sb: ctx });
@@ -504,7 +604,16 @@ export async function lembAtende({ metodo, corpo, quem, ctx, cfg, painel }) {
       return { status: 200, corpo: { ok: teamsOk || pushOk, teams: r && r.teams ? { enviados: r.teams.enviados || 0 } : null, push: r && r.push ? { enviados: r.push.enviados || 0 } : null,
         ...((teamsOk || pushOk) ? {} : { erro: 'O exemplo não chegou — confira o seu e-mail no Jira e as notificações do aparelho.' }) } };
     }
-    return { status: 400, corpo: { ok: false, erro: 'Ação desconhecida — use prefs ou testar.' } };
+    if (acao === 'hist') {
+      const minhas = marcasDaPessoa(marcasPorSemana(await lembResumosRecentes(ctx)), quem.accountId);
+      const sem = Object.keys(minhas).sort().at(-1) || '';
+      if (!sem) return { status: 200, corpo: { ok: true, sem: '', semanas: [], ia: '', entregue: false, enviadoEm: '' } };
+      const m = objeto(minhas[sem]);
+      const semanas = mtpTendencia(sem, null, minhas).semanas.map((w) => ({ sem: w.sem, rot: `${w.sem.slice(8, 10)}/${w.sem.slice(5, 7)}`, tem: w.tem,
+        horas: w.tem ? mtpFmtH(w.s) : '', meta: w.ms !== null ? mtpFmtH(w.ms) : '', pct: w.pct, nota: w.nota }));
+      return { status: 200, corpo: { ok: true, sem, semanas, ia: typeof m.ia === 'string' ? m.ia : '', entregue: m.ok === true, enviadoEm: String(m.em || '') } };
+    }
+    return { status: 400, corpo: { ok: false, erro: 'Ação desconhecida — use prefs, testar ou hist.' } };
   } catch (e) {
     return { status: 502, corpo: { ok: false, erro: `Não consegui acessar o banco: ${String(e && e.message ? e.message : e).slice(0, 200)}` } };
   }
