@@ -19,17 +19,20 @@
 //   feito           true   true       criou agora · já tinha sido criado · pedido de horas já lançado
 //   feito           true   false      já confirmado, ainda criando (sem key)
 //   cancelado       true   true       prévia cancelada · pedido de horas recusado
-//   erro            false  true       o Jira recusou a criação
+//   erro            false  true       o Jira recusou a criação · reivindicado há mais de 90 s e sem ticket (não sei se criou: conferir no Jira)
 //   expirado        true   true       a prévia ou o pedido não existe mais
-//   vencido         true   true       o botão tem mais de 30 min
+//   vencido         true   true       pv: o botão tem mais de 30 min e não há ticket deste pedido
+//   vencido         true   false      cv: o botão tem mais de 30 min e o pedido CONTINUA no 📥 Inbox (é por lá que se confirma ou recusa)
+//                                     botão vencido cujo pedido já se resolveu mostra o que houve (feito, cancelado, erro, expirado) e nada muda
 //   outro           false  false      quem clicou não é quem pediu
 //   sem-identidade  false  false      o fluxo não disse quem clicou
 //   invalido        false  false      token ausente, adulterado ou de link
-//   indisponivel    false  false      banco ou credenciais do bot fora
+//   indisponivel    false  false      banco, Jira (quem clicou no pedido de horas) ou credenciais do bot fora
 //   desligado       false  false      sem TEAMS_BOT_SUBMIT=1
 //   diag            true   false      diag:1 — só nomes de caminhos de `dados`, nada muda
 //
-//   ordem das checagens: desligado → diag → sem token → assinatura e via:'chat' → identidade → DONO → vencido → a ação DO TOKEN.
+//   ordem das checagens: desligado → diag → sem token → assinatura e via:'chat' → identidade → DONO → vencido (só olha) → a ação DO TOKEN.
+//   Só POST (405 nos demais); corpo que não é um objeto JSON = 400 antes de qualquer rota.
 //   Nada muda antes da última, e quem não é o dono nunca troca o cartão de ninguém.
 import { botLinkChave } from './botLink.js';
 
@@ -87,8 +90,12 @@ export function botCliqueQuem(usuario) {
   };
 }
 
-// Um NOME de campo pode, em tese, ser um dado (mapa por e-mail, por token): nome com cara de e-mail ou comprido demais não sai.
-function nomeSeguro(k) { return k.length > 40 || /[^\s@]@[^\s@]/.test(k) ? '(oculto)' : k; }
+// Um NOME de campo pode, em tese, ser um dado (mapa por e-mail, por conta, por token): nome com cara de identificador não sai — mais de 40
+// caracteres, `@` ou `%40`, 4 algarismos ou mais, ou 12 ou mais dígitos hexadecimais seguidos (sem contar separadores).
+function nomeSeguro(k) {
+  const junto = k.replace(/[-_.:\s]/g, '');
+  return k.length > 40 || /@|%40/.test(k) || (k.match(/\d/g) || []).length >= 4 || /[0-9a-f]{12}/i.test(junto) ? '(oculto)' : k;
+}
 
 /** Só NOMES de caminhos (≤ 60, profundidade ≤ 4, cada nome ≤ 40 caracteres) e onde o token foi achado. Nunca valores. */
 export function botCliqueDiag(dados) {

@@ -8,7 +8,7 @@
 //   JSON = { t:'pv', k:<hash da chave da pessoa: botLinkChaveHash>, n:<nonce 16 hex>, ac:'confirmar'|'cancelar', exp:<ms> }   prévia de ticket
 //        | { t:'cv', id:<id do convite>, a:<accountId>, exp:<ms> }                       pedido de horas do bot (só cancelar; ver)
 //   via:'chat' (opcional, ASSINADO; R334) = token de um botão que responde no próprio chat (Action.Submit, api/_lib/botClique.js):
-//        { t:'pv', k, n, ac, via:'chat', exp } | { t:'cv', id, a, ac:'cancelar', via:'chat', exp }
+//        { t:'pv', k, n, ac, via:'chat', exp } | { t:'cv', id, ah:<hash da conta: botLinkChaveHash(accountId)>, ac:'cancelar', via:'chat', exp }
 //        Token COM via:'chat' só vale na rota do clique ({botclique}) e token SEM `via` só vale na do navegador ({botlink}): o `data` do botão é
 //        legível por quem inspeciona a mensagem do canal, e no navegador ninguém confere quem está clicando.
 //   A AÇÃO VALE A DO TOKEN (`ac`; no `cv` sempre cancelar): o servidor trata pedido de ação diferente da do token como `ver`, então o `a=` do
@@ -64,7 +64,7 @@ export function botLinkLe(tok) {
 /** O objeto do token, ou null (sem chave, formato errado, assinatura que não confere, vencido, tipo desconhecido). */
 export function botLinkVerifica(tok) { const r = botLinkLe(tok); return r.ok ? r.o : null; }
 
-/** Hash curto (16 hex) da chave da pessoa no teams_bot — é o que vai no token no lugar do e-mail. */
+/** Hash curto (16 hex): da chave da pessoa no teams_bot (no lugar do e-mail) e, no token de chat, do accountId. */
 export function botLinkChaveHash(chave) { return crypto.createHash('sha256').update(String(chave || '')).digest('hex').slice(0, 16); }
 
 /** O link do botão. `acao` ∈ confirmar | cancelar. */

@@ -15,7 +15,7 @@
 //  · "consulta" lê o Clockwork com a conta de serviço e mostra SÓ as horas de quem perguntou; nenhum valor em R$ sai daqui.
 import { clockworkRaw, jiraUsuariosAtivos, configCompartilhada } from './util.js';
 import { conviteProprio, convitesPendentesDe, CONVITE_ORIGEM_BOT } from '../apontar.js';
-import { botLinkChave, botLinkAssina, botLinkUrl } from './botLink.js';
+import { botLinkChave, botLinkAssina, botLinkUrl, botLinkChaveHash } from './botLink.js';
 import { botCliqueAcao } from './botClique.js';
 import { magicoTempoSeg, magicoTempoFmt } from '../criar.js';
 import { discPublico, discEhUtil } from './disciplina.js';
@@ -175,7 +175,7 @@ function acoesConvite(painel, id, accountId, chat) {
   if (!painel || !id) return acaoPainel(painel, 'inbox', 'Confirmar no painel');
   const raiz = String(painel).replace(/\/+$/, '');
   const acoes = [{ type: 'Action.OpenUrl', title: '✓ Confirmar agora', url: `${raiz}/?v=inbox&cvc=${encodeURIComponent(id)}` }];
-  if (chat && botLinkChave()) acoes.push(botCliqueAcao('hub-desistir', '✕ Desistir', botLinkAssina({ t: 'cv', id: String(id), a: String(accountId), ac: 'cancelar', via: 'chat' })));
+  if (chat && botLinkChave()) acoes.push(botCliqueAcao('hub-desistir', '✕ Desistir', botLinkAssina({ t: 'cv', id: String(id), ah: botLinkChaveHash(accountId), ac: 'cancelar', via: 'chat' })));
   else if (botLinkChave()) acoes.push({ type: 'Action.OpenUrl', title: '✕ Desistir', url: botLinkUrl(raiz, botLinkAssina({ t: 'cv', id: String(id), a: String(accountId), ac: 'cancelar' }), 'cancelar') });
   return acoes;
 }
