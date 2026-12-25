@@ -68,7 +68,7 @@ export function transicoesDe(fluxo, status, { comCampos = false } = {}) {
 }
 
 export async function criaJiraFalso() {
-  const estado = { fluxo: 'NOVO', issues: new Map(), registro: [], recusaMotivo: false, recusaResolucao: false, prox: 2000 };
+  const estado = { fluxo: 'NOVO', issues: new Map(), registro: [], recusaMotivo: false, recusaResolucao: false, intercepta: null, prox: 2000 };
 
   const busca = (corpo) => {
     const um = /labels = "(roadmap-R\d+)"/.exec(corpo.jql || '');
@@ -145,7 +145,8 @@ export async function criaJiraFalso() {
       const url = new URL(req.url, 'http://x');
       const corpo = d ? JSON.parse(d) : undefined;
       estado.registro.push({ metodo: req.method, caminho: url.pathname, query: url.search, corpo });
-      const [status, j] = rota(req.method, url, corpo);
+      // intercepta(metodo, caminho, corpo) → [status, json] responde no lugar do falso (queda do Jira, tela diferente…); null = segue normal
+      const [status, j] = (estado.intercepta && estado.intercepta(req.method, url.pathname, corpo)) || rota(req.method, url, corpo);
       res.writeHead(status, { 'Content-Type': 'application/json' });
       res.end(j === null || status === 204 ? '' : JSON.stringify(j));
     });
@@ -157,7 +158,7 @@ export async function criaJiraFalso() {
     base: `http://127.0.0.1:${servidor.address().port}`,
     // Zera tudo e escolhe o fluxo do próximo teste.
     reinicia(fluxo = 'NOVO') {
-      estado.fluxo = fluxo; estado.issues.clear(); estado.registro.length = 0; estado.recusaMotivo = false; estado.recusaResolucao = false; estado.prox = 2000;
+      estado.fluxo = fluxo; estado.issues.clear(); estado.registro.length = 0; estado.recusaMotivo = false; estado.recusaResolucao = false; estado.intercepta = null; estado.prox = 2000;
     },
     semeia(issue) {
       const key = issue.key || `JI-${estado.prox++}`;

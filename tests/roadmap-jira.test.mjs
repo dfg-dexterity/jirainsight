@@ -355,7 +355,119 @@ test('orçamento: cancelar no fluxo novo com o motivo recusado faz 4 chamadas', 
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// 13. rota real com dry=1
+// 13. falhas do Jira no meio do caminho, telas diferentes e corte pelo orçamento (revisão independente de 2026-12-25)
+// ---------------------------------------------------------------------------------------------------------------------------------
+test('rjEscolheTransicao: cancelar só aceita destino encerrado (um "Cancelamento solicitado" em andamento não serve)', () => {
+  const pedido = { id: '7', to: { name: 'Cancelamento solicitado', statusCategory: { key: 'indeterminate' } } };
+  const lista = [pedido, ...transicoesDe('NOVO', 'A fazer')];
+  assert.equal(rj.rjEscolheTransicao(lista, 'cancelar').id, '101');
+  assert.equal(rj.rjEscolheTransicao([pedido], 'cancelar'), null);
+});
+test('rjPlano: as saídas vêm primeiro (só existem na rodada do deploy; o resto o plano refaz em qualquer rodada)', () => {
+  const s = { ...h('indeterminate', 'Em andamento'), key: 'JI-2', id: 'R102' }; const c = { ...h('new', 'A fazer'), key: 'JI-3', id: 'R103' };
+  const { acoes } = rj.rjPlano([item('R101', 'fazendo'), item('R104')], [h('new', 'A fazer'), s, c], ['R102', 'R103']);
+  assert.deepEqual(acoes.map((a) => `${a.tipo} ${a.id}`), ['entregue R102', 'cancelar R103', 'transicao R101', 'criar R104']);
+});
+test('orçamento: saída que não cabe mais é adiada sozinha, sem segurar as outras ações', async () => {
+  jira.reinicia('NOVO');
+  rj.RJ_DEPS.timeoutMs = rj.RJ_TIMEOUT_MS;
+  const i = historia('R101', 'Em andamento');
+  const acoes = [{ tipo: 'entregue', id: 'R101', key: i.key }, { tipo: 'criar', id: 'R102', item: item('R102') }];
+  const r = await rj.rjAplica(acoes, {}, { t0: Date.now() - 10000 });   // 10 s já gastos: 6 × 8 s não cabe em 55 s, 4 × 8 s cabe
+  assert.equal(i.status, 'Em andamento');
+  assert.equal(r.avisos.adiadas, 1);
+  assert.deepEqual([r.contagens.entregue, r.contagens.criar], [0, 1]);
+});
+test('orçamento: as adiadas somam a saída que não coube e o resto cortado', async () => {
+  jira.reinicia('NOVO');
+  rj.RJ_DEPS.timeoutMs = rj.RJ_TIMEOUT_MS;
+  const i = historia('R101', 'Em andamento');
+  const criar = (id) => ({ tipo: 'criar', id, item: item(id) });
+  const r = await rj.rjAplica([{ tipo: 'entregue', id: 'R101', key: i.key }, criar('R102'), criar('R103')], {}, { t0: Date.now() - 30000 });
+  assert.equal(r.avisos.adiadas, 3);
+  assert.equal(jira.estado.registro.length, 0);
+});
+test('reabrir que falha (HTTP 500): erro no item e o resto do plano daquela História espera', async () => {
+  jira.reinicia('NOVO');
+  const i = historia('R101', 'Cancelado', { resolucao: "Won't Do" }); const vizinha = historia('R102', 'A fazer');
+  jira.estado.intercepta = (m, c) => (m === 'GET' && c.endsWith(`/${i.key}/transitions`) ? [500, {}] : null);
+  const r = await roda([{ ...item('R101', 'avaliacao'), t: 'Título novo' }, item('R102', 'fazendo')]);   // reabrir + rótulo + resumo · transicao
+  assert.equal(r.contagens.erros, 1);
+  assert.deepEqual(r.ids.erros, [{ id: 'R101', tipo: 'reabrir', status: 500 }]);
+  assert.equal(jira.estado.registro.filter((p) => p.metodo !== 'GET' && p.caminho.includes(`/issue/${i.key}`)).length, 0, 'nada é escrito na História encerrada');
+  assert.equal(r.avisos.semTransicao, 0);
+  assert.equal(vizinha.status, 'Em andamento', 'as outras Histórias seguem');
+});
+test('reabrir com a retirada do rótulo recusada: a reabertura vale (contada e comentada) e o rótulo vira aviso', async () => {
+  jira.reinicia('NOVO');
+  const i = historia('R101', 'Concluído', { rotulos: ['cancelado'], resolucao: "Won't Do" });
+  jira.estado.intercepta = (m, c, corpo) => (m === 'PUT' && corpo.update && corpo.update.labels ? [500, {}] : null);
+  const r = await roda([item('R101')]);
+  assert.equal(i.status, 'Em andamento');
+  assert.equal(r.contagens.erros, 0);
+  assert.deepEqual(r.ids.reabrir, ['R101']);
+  assert.equal(r.avisos.semTirarRotulo, 1);
+  assert.equal(textoAdf(i.comentarios[0]), rj.RJ_COM_REABRE);
+  jira.estado.intercepta = null;
+  const r2 = await roda([item('R101')]);   // rodada seguinte: rótulo solto em História aberta
+  assert.ok(!i.labels.includes('cancelado'));
+  assert.equal(r2.contagens.rotulo, 1);
+});
+test('cancelar: a tela da transição sem o campo do motivo cancela sem mandar campo nenhum', async () => {
+  jira.reinicia('NOVO');
+  const i = historia('R101', 'A fazer'); semeiaOutro();
+  jira.estado.intercepta = (m, c) => (m === 'GET' && c.endsWith(`/${i.key}/transitions`) ? [200, { transitions: transicoesDe('NOVO', 'A fazer') }] : null);
+  const r = await roda([outro], ['R101']);
+  assert.equal(i.status, 'Cancelado');
+  const tr = transicoesFeitas(i.key);
+  assert.equal(tr.length, 1);
+  assert.equal(tr[0].corpo.fields, undefined);
+  assert.equal(r.avisos.semMotivo, 0);
+});
+test('cancelar: o campo do motivo com outro id é achado pelo nome', async () => {
+  jira.reinicia('NOVO');
+  const i = historia('R101', 'A fazer'); semeiaOutro();
+  const lista = [{ id: '101', to: { name: 'Cancelado', statusCategory: { key: 'done' } }, fields: { customfield_1: { name: 'Outro' }, customfield_2: { name: 'Motivo do cancelamento' } } }];
+  jira.estado.intercepta = (m, c) => (c.endsWith(`/${i.key}/transitions`) ? (m === 'GET' ? [200, { transitions: lista }] : [204, null]) : null);
+  await roda([outro], ['R101']);
+  assert.deepEqual(Object.keys(transicoesFeitas(i.key)[0].corpo.fields), ['customfield_2']);
+});
+test('cancelar: falha que não é 400 não repete sem o motivo; vira erro e nada mais é escrito', async () => {
+  jira.reinicia('NOVO');
+  const i = historia('R101', 'A fazer'); semeiaOutro();
+  jira.estado.intercepta = (m, c) => (m === 'POST' && c.endsWith(`/${i.key}/transitions`) ? [500, {}] : null);
+  const r = await roda([outro], ['R101']);
+  assert.equal(transicoesFeitas(i.key).length, 1);
+  assert.equal(r.contagens.erros, 1);
+  assert.equal(r.contagens.cancelar, 0);
+  assert.equal(i.comentarios.length, 0);
+  assert.ok(!i.labels.includes('cancelado'));
+});
+test('cancelar (fluxo antigo) com a transição recusada: sem o rótulo cancelado', async () => {
+  jira.reinicia('ANTIGO');
+  const i = historia('R101', 'A fazer'); semeiaOutro();
+  jira.estado.intercepta = (m, c) => (m === 'POST' && c.endsWith(`/${i.key}/transitions`) ? [400, {}] : null);
+  const r = await roda([outro], ['R101']);
+  assert.equal(i.status, 'A fazer');
+  assert.ok(!i.labels.includes('cancelado'), 'era o defeito do código antigo');
+  assert.equal(r.contagens.erros, 1);
+});
+test('criar + fazendo sem "Iniciar": a História é criada (e contada) e só a ida para em andamento vira aviso', async () => {
+  jira.reinicia('NOVO');
+  jira.estado.intercepta = (m, c) => (m === 'GET' && c.endsWith('/transitions') ? [200, { transitions: [] }] : null);
+  const r = await roda([item('R101', 'fazendo')]);
+  assert.equal(jira.estado.issues.get(r.criadas.R101).status, 'A fazer');
+  assert.equal(r.contagens.criar, 1);
+  assert.deepEqual(r.ids.semTransicao, ['R101']);
+  assert.equal(r.ok, true);
+});
+test('aviso do Teams (R243): sem transição não entra na mensagem', () => {
+  const ev = rj.rjEventosDe({ contagens: rj.rjContagens([]), ids: { semTransicao: ['R101'] }, avisos: { semTransicao: 1 }, chaves: { R101: 'JI-1' } });
+  assert.equal(rj.rjAvisoTem(ev), false);
+});
+
+// ---------------------------------------------------------------------------------------------------------------------------------
+// 14. rota real com dry=1
 // ---------------------------------------------------------------------------------------------------------------------------------
 test('rota POST ?tipo=roadmap-jira&dry=1: contagens do plano e nenhuma escrita', async () => {
   jira.reinicia('NOVO');
@@ -380,7 +492,7 @@ test('rota POST ?tipo=roadmap-jira&dry=1: contagens do plano e nenhuma escrita',
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------
-// 14. sem id de transição fixo
+// 15. sem id de transição fixo
 // ---------------------------------------------------------------------------------------------------------------------------------
 test('a lib não tem mais tabela de ids de transição (RJ_TR)', () => {
   const fonte = fs.readFileSync(new URL('../api/_lib/roadmapJira.js', import.meta.url), 'utf8');

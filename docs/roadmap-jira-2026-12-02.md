@@ -32,7 +32,7 @@ A sincronização não guarda mais nenhum id de transição. Antes de mudar o st
 | --- | --- | --- |
 | pôr em andamento | destino de categoria "em andamento" chamado "Em andamento" (ou "Fazendo"/"In progress"). Só pelo nome: "Aguardando retorno" e "Em Validação" são da mesma categoria e nunca são escolhidos | 11 "Iniciar" |
 | concluir (`entregue`) | destino de categoria "concluído" cujo nome não é de cancelamento | 51 "Concluir sem validação"; de "Em Validação", 31 "Aprovar" |
-| cancelar | destino cujo nome contém "cancel" | 101 "Cancelar" |
+| cancelar | destino de categoria "concluído" cujo nome contém "cancel" | 101 "Cancelar" |
 | reabrir | destino de categoria "a fazer"; se não houver, o de "em andamento" | de Cancelado, 91 "Reativar"; de Concluído, 81 "Reabrir" (volta para "Em andamento") |
 
 Fluxo do JI lido em 2026-12-25 (o mesmo dos projetos DD e COP):
@@ -51,15 +51,23 @@ Regras que ficam:
 - **Sem transição disponível = aviso, nunca erro.** A História fica como está, a resposta soma `avisos.semTransicao` e lista o id em
   `ids.semTransicao`; a ação não entra nas contagens nem no aviso do Teams, e os outros itens seguem. Exemplo: item que saiu do array com a
   História em "Aguardando retorno" (dali só se retoma ou se cancela). A História que saiu do array e ficou aberta reaparece nas rodadas
-  seguintes como aviso `foraDoArray`, até alguém resolver à mão.
+  seguintes como aviso `foraDoArray`, até alguém resolver à mão. Exceção: um item novo que já entra como "fazendo" tem a História criada (e
+  contada); o aviso é só da ida para em andamento, que a próxima rodada refaz.
+- **As saídas vão primeiro.** `entregue` e `cancelar` só existem na rodada do deploy, então abrem o plano; a que não couber no tempo da função é
+  adiada sozinha (`avisos.adiadas`, a CI repete) e não segura as outras ações.
+- **O app manda no estágio.** Quem cancela no Jira um item que continua no roadmap do app vê a História reabrir na rodada seguinte. Para cancelar,
+  tire o item do roadmap do app.
 - **Cancelamento:** no fluxo com o status Cancelado nenhum rótulo é posto. O texto vai no campo "Motivo do cancelamento" da tela da transição;
   se o Jira recusar o campo, a transição é repetida sem ele (`avisos.semMotivo`). Num fluxo sem Cancelado vale a regra antiga (concluído +
   resolução "Won't Do" + rótulo `cancelado`), com o rótulo posto **depois** de a transição dar certo.
 - **Cancelada** é a História no status Cancelado **ou** a concluída com o rótulo `cancelado` (as duas de antes da mudança: JI-350 e JI-334).
 - **Reabrir uma cancelada à moda antiga** (Concluído + rótulo) leva a História para "Em andamento", porque o fluxo não tem volta de Concluído
   para "A fazer" (`avisos.reabertaEmAndamento`); ela não ganha o rótulo `em-avaliacao`, que é só de quem ainda não começou.
-- **Reabertura sem transição:** aviso `semTransicao` e o resto do plano daquela História (rótulo, resumo, descrição) espera a próxima rodada.
-  História encerrada não é mexida.
+- **Reabertura sem transição, ou que falha:** aviso `semTransicao` (ou erro) e o resto do plano daquela História (rótulo, resumo, descrição)
+  espera a próxima rodada. História encerrada não é mexida.
+- **Resolução ao reabrir:** a tela de edição do JI não tem o campo Resolução (lido em 2026-12-25), então o Jira deve recusar a limpeza feita pela
+  sincronização (`avisos.semLimparResolucao`). Para a História reaberta não ficar "resolvida", as transições "Reativar" e "Reabrir" precisam
+  limpar a resolução numa pós-função do fluxo. Tirar o rótulo antigo também é melhor esforço (`avisos.semTirarRotulo`).
 - **Testes:** `tests/roadmap-jira.test.mjs` (`npm test`, dentro do `npm run check`) roda a lib contra um Jira falso por HTTP
   (`tests/jira-falso.mjs`) com o fluxo de hoje e com o antigo (transições globais 11/21/31/41, sem Cancelado): o código tem de funcionar nos dois.
 - **Não conferido no Jira real:** nenhuma escrita foi feita pelo código novo antes do deploy. As transições foram **lidas** no Jira em

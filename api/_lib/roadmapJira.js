@@ -17,12 +17,14 @@
 // própria História e escolhe pelo status de DESTINO (rjEscolheTransicao, pura):
 //   · andamento = destino da categoria `indeterminate` chamado "Em andamento" (ou "Fazendo"/"In progress") — só pelo nome: "Aguardando
 //     retorno", "Em Validação" e "Em análise" também são `indeterminate` e nunca são escolhidos;
-//   · concluir  = destino da categoria `done` cujo nome NÃO tem "cancel" (entregue vai direto para Concluído, sem passar por Em Validação);
-//   · cancelar  = destino cujo nome tem "cancel";
+//   · concluir  = destino da categoria `done` cujo nome NÃO tem "cancel" (Concluído/Feito/Done primeiro; entregue vai direto para Concluído,
+//     sem passar por Em Validação);
+//   · cancelar  = destino da categoria `done` cujo nome tem "cancel";
 //   · reabrir   = destino da categoria `new`; se o fluxo não tem essa volta (do Concluído só se sai para Em andamento), o de andamento.
 //  Sem transição disponível = AVISO (`avisos.semTransicao` + `ids.semTransicao`), nunca erro: a ação não entra nas contagens, nada é escrito
 //  naquela História e as outras ações seguem (a resposta continua ok). A que saiu do array e ficou aberta volta como `foraDoArray` nas
-//  rodadas seguintes, até alguém resolver à mão.
+//  rodadas seguintes, até alguém resolver à mão. Exceção: em `criar` com o item já `fazendo`, a História é criada e contada; o aviso é só da ida
+//  para em andamento (inclusive quando ela falha por HTTP), que a próxima rodada refaz.
 //  · entregue: transição de concluir; a resolução é da pós-função do fluxo (se ficar vazia — fluxo antigo — tenta "Done"/"Itens concluídos").
 //  · cancelar: com status Cancelado no fluxo → a transição leva o "Motivo do cancelamento" (RJ_CAMPO_MOTIVO, em ADF) quando a tela dela o
 //    oferece (recusado com 400 → repete sem o campo, `avisos.semMotivo`); a resolução é do fluxo e NÃO se põe o rótulo `cancelado`. Fluxo sem
@@ -30,9 +32,13 @@
 //    certo (antes era o contrário: transição recusada deixava a História "A fazer" com o rótulo).
 //  · reabrir: transição, limpa a resolução, tira o rótulo `cancelado` se havia (`rotulo` da ação) e comenta. Caiu em andamento por falta de
 //    volta para "A fazer" → `avisos.reabertaEmAndamento`; a `transicao` seguinte da mesma História já está cumprida e ela não ganha
-//    `em-avaliacao`. Sem transição → o resto do plano daquela História espera a próxima rodada (História encerrada não é mexida).
+//    `em-avaliacao`. Sem transição, ou com erro → o resto do plano daquela História espera a próxima rodada (História encerrada não é mexida).
+//    Limpar a resolução e tirar o rótulo são melhor esforço (`avisos.semLimparResolucao`/`semTirarRotulo`): a tela de edição do JI não tem o
+//    campo Resolução (lido em 2026-12-25), então limpar depende de a transição do fluxo fazer isso.
+//    Quem cancela no Jira um item que CONTINUA no array vê a História reabrir na rodada seguinte: o app manda; para cancelar, tire o item do array.
 //  ORÇAMENTO: cada ação só começa se `pior caso (RJ_PIOR_CHAMADAS × RJ_TIMEOUT_MS)` couber em RJ_ORCAMENTO_MS — com 8 s e 55 s, NENHUMA ação
 //  pode passar de 6 chamadas ao Jira (com 7 ela nunca começaria). Ao acrescentar uma chamada, atualize RJ_PIOR_CHAMADAS (o teste confere).
+//  As saídas (`entregue`/`cancelar`) vão PRIMEIRO no plano, porque só existem na rodada do deploy; a que não couber é adiada sozinha.
 //
 // SAÍDAS EXPLÍCITAS (revisão de 2026-11-18): só se encerra (`entregue`/`cancelar`) a História de um id que venha em `saidas:[R###]` no corpo —
 // a CI calcula a lista pelo diff do array ROADMAP entre o commit anterior e o atual. História no Jira que não está no array e não está em
@@ -50,8 +56,8 @@
 //   acoes     = [{ tipo, id, key?, ... }] com tipo ∈ criar | transicao | rotulo | resumo | desc | adotar | entregue | cancelar | reabrir
 //               (transicao leva `para:'andamento'` — o destino, nunca um id; reabrir leva `rotulo: true|false` = tinha o rótulo `cancelado`)
 //   avisos    = [{ tipo:'foraDoArray'|'semRebaixar'|'semRegua'|'repetida', id, key, aviso }]                              (do plano)
-//   rjAplica  → { contagens, ids, avisos:{ semTransicao, semMotivo, reabertaEmAndamento, semResolucao, semLimparResolucao, semComentario,
-//                 semPropriedade, jaExistia, adiadas, motivo429 }, criadas }   (ids.semTransicao = [R###] sem caminho no fluxo)
+//   rjAplica  → { contagens, ids, avisos:{ semTransicao, semMotivo, reabertaEmAndamento, semResolucao, semLimparResolucao, semTirarRotulo,
+//                 semComentario, semPropriedade, jaExistia, adiadas, motivo429 }, criadas }   (ids.semTransicao = [R###] sem caminho no fluxo)
 //
 // AVISO (R243): quando uma chamada que ESCREVE cancela, reabre ou fecha como entregue uma História, é bloqueada pelo freio (409) ou cria
 // RJ_AVISO_CRIAR_MIN (10) ou mais Histórias, o dono do roadmap (RJ_DONO = ROADMAP_JIRA_RESPONSAVEL) recebe UMA mensagem direta no Teams
@@ -187,7 +193,7 @@ export const rjHashResumo = (resumo) => sha(String(resumo || ''));
 export const rjIdsDe = (acoes) => { const ids = {}; for (const a of acoes) (ids[a.tipo] = ids[a.tipo] || []).push(a.id); return ids; };
 
 // Escolhe a transição pelo DESTINO (os ids mudam de fluxo para fluxo). `transicoes` = o array `transitions` do GET da própria issue;
-// `destino` = 'andamento' | 'concluir' | 'cancelar' | 'reabrir'. PURA. Devolve a transição ou null (nunca adivinha).
+// `destino` = 'andamento' | 'concluir' | 'cancelar' | 'reabrir'. PURA. Devolve a transição ou null.
 export function rjEscolheTransicao(transicoes, destino) {
   if (!Array.isArray(transicoes)) return null;
   const lista = transicoes.filter((t) => t && t.id && t.to && t.isAvailable !== false);
@@ -196,7 +202,7 @@ export function rjEscolheTransicao(transicoes, destino) {
   const ehCancelado = (t) => /cancel/i.test(nome(t));
   // só pelo nome: "o único status em andamento que sobrou" pode ser um de espera (Aguardando retorno, Em análise) — aí é aviso, não chute
   const andamento = () => lista.find((t) => cat(t) === 'indeterminate' && /^(em andamento|fazendo|in progress)$/i.test(nome(t))) || null;
-  if (destino === 'cancelar') return lista.find(ehCancelado) || null;
+  if (destino === 'cancelar') return lista.find((t) => cat(t) === 'done' && ehCancelado(t)) || null;   // como no rjPlano: um "Cancelamento solicitado" aberto não é cancelada
   if (destino === 'concluir') {
     const c = lista.filter((t) => cat(t) === 'done' && !ehCancelado(t));
     return c.find((t) => /^(conclu[ií]do|feito|done)$/i.test(nome(t))) || c[0] || null;
@@ -208,7 +214,7 @@ export function rjEscolheTransicao(transicoes, destino) {
 
 // O plano. PURA: não lê nem escreve nada. Ver o cabeçalho para o formato.
 export function rjPlano(itens, historias, saidas = []) {
-  const acoes = []; const avisos = [];
+  const acoes = []; const avisos = []; const saem = [];
   const hist = new Map();
   for (const h of (historias || [])) {
     if (!h || !h.id) continue;
@@ -256,11 +262,12 @@ export function rjPlano(itens, historias, saidas = []) {
     if (noApp.has(id)) continue;
     if (h.status === 'done') continue;   // já tratado (entrega, cancelamento anterior) — nunca mexe
     if (!sai.has(id)) { avisos.push({ tipo: 'foraDoArray', id, key: h.key, aviso: `${id} tem História aberta no Jira mas não está no roadmap do app e não saiu neste commit — confira à mão` }); continue; }
-    if (h.status === 'indeterminate') acoes.push({ tipo: 'entregue', id, key: h.key });
-    else if (h.status === 'new') acoes.push({ tipo: 'cancelar', id, key: h.key });
+    if (h.status === 'indeterminate') saem.push({ tipo: 'entregue', id, key: h.key });
+    else if (h.status === 'new') saem.push({ tipo: 'cancelar', id, key: h.key });
   }
-  acoes.push(...adotares);   // adotar por ÚLTIMO: o que muda o status (entregue/cancelar/transições/rótulos) não espera por ele
-  return { acoes, avisos };
+  // saídas PRIMEIRO: `saidas` só existe na rodada do deploy (perdida, a História vira `foraDoArray`); o resto o plano refaz em qualquer rodada.
+  // adotar por ÚLTIMO: o que muda o status ou o texto não espera por ele
+  return { acoes: [...saem, ...acoes, ...adotares], avisos };
 }
 
 export function rjContagens(acoes, erros = 0) {
@@ -381,7 +388,7 @@ export async function rjLeHistorias(deps, t0 = 0) {
 export async function rjAplica(acoes, deps, { dry = false, orcamentoMs = RJ_ORCAMENTO_MS, t0 = Date.now() } = {}) {
   const d = { ...depsPadrao(t0 + orcamentoMs), ...(deps || {}) };
   const feitas = []; const ids = {}; const erros = [];
-  const avisos = { semResolucao: 0, semLimparResolucao: 0, semComentario: 0, semTransicao: 0, semPropriedade: 0, jaExistia: 0, adiadas: 0, motivo429: 0, semMotivo: 0, reabertaEmAndamento: 0 };
+  const avisos = { semResolucao: 0, semLimparResolucao: 0, semComentario: 0, semTransicao: 0, semPropriedade: 0, jaExistia: 0, adiadas: 0, motivo429: 0, semMotivo: 0, reabertaEmAndamento: 0, semTirarRotulo: 0 };
   const criadas = {};
   const marca = (a) => { (ids[a.tipo] = ids[a.tipo] || []).push(a.id); };
   if (dry) { for (const a of acoes) { feitas.push(a); marca(a); } return { contagens: rjContagens(feitas, 0), ids, avisos }; }
@@ -400,7 +407,7 @@ export async function rjAplica(acoes, deps, { dry = false, orcamentoMs = RJ_ORCA
   // Sem transição é AVISO, nunca erro. Fora do `criar`, a ação não entra nas contagens nem em ids[tipo]: nada mudou.
   const semTransicao = (a) => { avisos.semTransicao += 1; (ids.semTransicao = ids.semTransicao || []).push(a.id); };
   const jaEmAndamento = new Set();   // chaves reabertas nesta rodada direto em andamento
-  const semSaida = new Set();        // chaves cuja reabertura não tinha transição: o resto do plano delas espera (História encerrada não é mexida)
+  const semSaida = new Set();        // chaves que não reabriram (sem transição ou com erro): o resto do plano delas espera (História encerrada não é mexida)
   const comenta = async (key, texto) => {      // melhor esforço: o comentário nunca desfaz nem reprova a mudança já feita
     try { exige(await d.req('POST', `/rest/api/3/issue/${K(key)}/comment`, { body: adfTextoSimples(texto) })); } catch (e) { avisos.semComentario += 1; }
   };
@@ -418,7 +425,11 @@ export async function rjAplica(acoes, deps, { dry = false, orcamentoMs = RJ_ORCA
     const a = acoes[i];
     if (a.key && semSaida.has(a.key)) continue;
     const pior = (RJ_PIOR_CHAMADAS[a.tipo] || 3) * (RJ_DEPS.timeoutMs || RJ_TIMEOUT_MS);
-    if (Date.now() - t0 + pior > orcamentoMs) { avisos.adiadas = acoes.length - i; break; }
+    if (Date.now() - t0 + pior > orcamentoMs) {
+      // a saída (6 chamadas) que não cabe mais é adiada sozinha: ela vem primeiro e nada depende dela — não pode segurar o resto do plano
+      if (a.tipo === 'entregue' || a.tipo === 'cancelar') { avisos.adiadas += 1; continue; }
+      avisos.adiadas += acoes.length - i; break;
+    }
     try {
       let feita = true;   // false = sem transição (aviso); null = nada a fazer (não conta nem avisa)
       if (a.tipo === 'criar') {
@@ -433,6 +444,7 @@ export async function rjAplica(acoes, deps, { dry = false, orcamentoMs = RJ_ORCA
         }, properties: [{ key: RJ_PROP, value: { h: rjHashDesc(it.d), r: rjHashResumo(rjResumoDe(it)) } }] }));
         const key = r.json && r.json.key;
         if (key) criadas[it.id] = key;
+        // a História já existe: falha aqui (inclusive HTTP) também é só aviso — a próxima rodada planeja a `transicao`
         if (it.s === 'fazendo' && key) { await d.pausa(150); try { if (!(await vaiPara(key, 'andamento'))) semTransicao(a); } catch (e) { semTransicao(a); } }
       } else if (a.tipo === 'transicao') {
         if (!(a.para === 'andamento' && jaEmAndamento.has(a.key))) feita = !!(await vaiPara(a.key, a.para));
@@ -489,14 +501,16 @@ export async function rjAplica(acoes, deps, { dry = false, orcamentoMs = RJ_ORCA
           if (!(t.to.statusCategory && t.to.statusCategory.key === 'new')) { jaEmAndamento.add(a.key); avisos.reabertaEmAndamento += 1; }
           // o Jira real não limpa a resolução na transição: reabrir sem limpar deixa a História "resolvida" e riscada
           try { exige(await d.req('PUT', `/rest/api/3/issue/${K(a.key)}`, { fields: { resolution: null } })); } catch (e) { avisos.semLimparResolucao += 1; }
-          if (a.rotulo !== false) await edita(a.key, { update: { labels: [{ remove: RJ_ROT.cancelado }] } });
+          // melhor esforço: a História já reabriu; o rótulo que ficar sai na próxima rodada (rjPlano: rótulo solto em História aberta)
+          if (a.rotulo !== false) { try { await edita(a.key, { update: { labels: [{ remove: RJ_ROT.cancelado }] } }); } catch (e) { avisos.semTirarRotulo += 1; } }
           await comenta(a.key, RJ_COM_REABRE);
         } else semSaida.add(a.key);
       }
       if (feita) { feitas.push(a); marca(a); } else if (feita === false) semTransicao(a);
     } catch (e) {
       // 429 sem tempo para esperar e refazer: não é falha do item — devolve esta ação e as seguintes para a próxima rodada (a CI repete)
-      if (e && e.status === 429 && e.adiar) { avisos.adiadas = acoes.length - i; avisos.motivo429 = 1; console.error(`roadmap-jira: 429 do Jira em ${a.tipo} ${a.id} — restante adiado`); break; }
+      if (e && e.status === 429 && e.adiar) { avisos.adiadas += acoes.length - i; avisos.motivo429 = 1; console.error(`roadmap-jira: 429 do Jira em ${a.tipo} ${a.id} — restante adiado`); break; }
+      if (a.tipo === 'reabrir') semSaida.add(a.key);
       erros.push({ id: a.id, tipo: a.tipo, status: e && e.status ? e.status : 0 });
       console.error(`roadmap-jira: ${a.tipo} ${a.id} falhou (HTTP ${e && e.status ? e.status : '?'})`);
     }
