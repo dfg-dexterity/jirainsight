@@ -11,8 +11,9 @@
 //       resumo.ia:false = sem o parágrafo, e NADA da pessoa vai à IA; ausente = aceita o que o time ligou
 //   ESTADO DO DIA (linha `lbdia_<AAAA-MM-DD>` — só o servidor grava; 60 linhas, poda das mais antigas):
 //     { v:1, dia, plano:{ [accountId]:{ em, n, ok:true|false|null } },
-//       resumo?:{ sem:'<segunda>', p:{ [accountId]:{ em, n, ok, h?, nota?, s?, ms?, pct?, ia? } } } }
+//       resumo?:{ sem:'<segunda>', p:{ [accountId]:{ em, n, ok, h?, nota?, s?, ms?, pct?, ia?, iaf? } } } }
 //       s/ms/pct = segundos apontados, meta em segundos e % (a tendência das semanas seguintes lê daqui) · ia = o parágrafo aprovado que a mensagem levou
+//       iaf = a impressão digital dos FATOS a partir dos quais ele foi escrito: o reenvio só o reusa se os fatos de agora derem a mesma (sem iaf = não reusa)
 //       n = quantas vezes ESTE pedido reivindicou o envio · ok:null = reivindicado e ainda sem resultado · ok:false = falhou (tenta de novo enquanto n < 2)
 // REGRA DE OURO: a marca vem ANTES do envio (como a trava das reuniões). Dois tiques ao mesmo tempo (cron + disparo manual) disputam a mesma linha
 // por escrita condicional ao `updated_at`; quem perde sai com a lista vazia. O pior caso é um lembrete PERDIDO (a função morreu entre marcar e enviar),
@@ -23,6 +24,7 @@
 // Rotas (api/config.js › lembRota, sem função nova): GET ?lemb=1 · POST ?lemb=1 {acao:'prefs', prefs} · POST {acao:'testar', qual[, ia]} · POST {acao:'hist'}. O miolo mora em `lembAtende`.
 // Cron (api/teams.js › faseLembretes) e manual (?tipo=lembretes&qual=plano|resumo[&dry=1][&confirmar=1]) chamam `lembPlanoRoda`.
 // Só CONTAGENS na resposta (nenhum nome). Texto de push: sem link, e-mail nem R$.
+import { createHash } from 'node:crypto';
 import { discPublico, discPlanoPessoa, discEhUtil, leLinhasDia } from './disciplina.js';
 import { foraVigencia, segundaDe, diaFotoSemana, uteisSemana } from './semanal.js';
 import { addDias } from './rentab.js';
@@ -270,7 +272,7 @@ export async function lembLeDia(ctx, dia) {
 /**
  * REIVINDICA o envio: grava a marca {em, n+1, ok:null} de cada pessoa que AINDA pode receber e devolve SÓ os accountIds que ESTE pedido marcou.
  * Relê a linha e confere as regras de novo a cada tentativa (INSERT ignore-duplicates ou PATCH condicional ao `updated_at`; até 3): quem outro pedido
- * marcou no meio fica de fora. `extra` (só no resumo) = { sem:'<segunda>', dados:{ [accountId]:{h, nota, s, ms, pct, ia?} } }. Lança se o banco falha; conflito
+ * marcou no meio fica de fora. `extra` (só no resumo) = { sem:'<segunda>', dados:{ [accountId]:{h, nota, s, ms, pct, ia?, iaf?} } }. Lança se o banco falha; conflito
  * repetido devolve [] (na dúvida, não envia).
  */
 export async function lembReivindica(ctx, dia, tipo, accs, extra) {
@@ -378,8 +380,11 @@ function lembEntregue(p, t, push, canais, falhou) {
 const LEMB_RESUMO_LOTE = 5;            // pessoas por grupo (marca → envio → confirma)
 const LEMB_RESUMO_ORC_MS = 45000;      // depois disto não pega grupo novo: os não marcados ficam para o próximo tique
 const LEMB_RESUMO_LINHAS = 30;         // as últimas lbdia_ lidas: com o lembrete de planejar há uma por dia útil, e a tendência olha 3 semanas para trás
-/** O orçamento da IA (mutável: os testes encurtam). GRUPO_EST_MS = o tempo reservado para cada grupo de envio antes de a IA usar o que sobra. */
-export const LEMB_IA = { PAR: 8, CHAMADA_MS: 8000, ONDA_MS: 12000, MIN_MS: 3000, GRUPO_EST_MS: 3000, FALHAS_SEGUIDAS: 3 };
+/** O orçamento da IA (mutável: os testes encurtam). GRUPO_EST_MS = o tempo reservado para cada grupo de envio antes de a IA usar o que
+ * sobra: o pior caso real (o Teams para em 4,5 s + as quatro idas ao banco da marca e da confirmação). FOLGA_MS = o que a onda pode passar do teto. */
+export const LEMB_IA = { PAR: 8, CHAMADA_MS: 8000, ONDA_MS: 12000, MIN_MS: 3000, GRUPO_EST_MS: 5500, FOLGA_MS: 250, FALHAS_SEGUIDAS: 3 };
+/** A impressão digital dos fatos enviados à IA. */
+const fatosImpressao = (fatos) => createHash('sha256').update(JSON.stringify(fatos)).digest('hex').slice(0, 16);
 
 /**
  * Qual semana o resumo cobre AGORA? (PURA) → { sem:'<segunda>', ate:'AAAA-MM-DD' } | null.
@@ -426,7 +431,7 @@ function marcasDaPessoa(porSem, a) {
 function ordemIa(sem, a) { let h = 2166136261; for (const c of `${sem}|${a}`) { h ^= c.codePointAt(0); h = Math.imul(h, 16777619); } h ^= h >>> 15; h = Math.imul(h, 2246822507); return (h ^ (h >>> 13)) >>> 0; }
 
 /**
- * A onda de IA: preenche `ia` dos itens com o parágrafo APROVADO. Termina em no máximo `teto` + 250 ms, mesmo com a IA pendurada; resposta que chega depois é
+ * A onda de IA: preenche `ia` dos itens com o parágrafo APROVADO. Termina em no máximo `teto` + FOLGA_MS, mesmo com a IA pendurada; resposta que chega depois é
  * ignorada. Três falhas seguidas que não sejam de prazo param de abrir chamadas. Nunca lança; nunca registra texto de pedido, resposta ou erro.
  */
 async function lembResumoIaOnda({ itens, sem, chave, teto, conta }) {
@@ -453,7 +458,7 @@ async function lembResumoIaOnda({ itens, sem, chave, teto, conta }) {
   let timer;
   await Promise.race([
     Promise.all(Array.from({ length: Math.min(LEMB_IA.PAR, fila.length) }, trabalha)),
-    new Promise((ok) => { timer = setTimeout(ok, teto + 250); }),
+    new Promise((ok) => { timer = setTimeout(ok, teto + LEMB_IA.FOLGA_MS); }),
   ]);
   clearTimeout(timer);
   fechada = true;
@@ -523,11 +528,12 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
           const a = f.p.accountId;
           if (!f.r.nApont || lembPrefsLimpa(objeto(prefs)[a]).resumo.ia === false) return;
           f.fatos = mtpIaFatos(f.r, f.tend, f.ant);
-          const guardado = mtpIaValida(objeto(marcadas[a]).ia, f.fatos);   // reenvio: o parágrafo da 1ª tentativa vale se os números ainda são os mesmos
-          // na recuperação de segunda, o "semana passada" escrito na sexta falaria de outra semana
-          if (guardado.ok && !(f.fatos.semana.quando && /semana passada/i.test(guardado.texto))) { f.ia = guardado.texto; conta.reusadas += 1; } else pedir.push(f);
+          f.iaf = fatosImpressao(f.fatos);
+          const antes = objeto(marcadas[a]);   // reenvio: o parágrafo da 1ª tentativa só vale se foi escrito a partir dos MESMOS fatos
+          const guardado = antes.iaf === f.iaf ? mtpIaValida(antes.ia, f.fatos) : { ok: false };
+          if (guardado.ok) { f.ia = guardado.texto; conta.reusadas += 1; } else pedir.push(f);
         });
-        const sobra = LEMB_RESUMO_ORC_MS - (Date.now() - t0) - Math.ceil(fila.length / LEMB_RESUMO_LOTE) * LEMB_IA.GRUPO_EST_MS;
+        const sobra = LEMB_RESUMO_ORC_MS - (Date.now() - t0) - Math.ceil(fila.length / LEMB_RESUMO_LOTE) * LEMB_IA.GRUPO_EST_MS - LEMB_IA.FOLGA_MS;   // o envio de TODOS é reservado primeiro
         const teto = Math.min(LEMB_IA.ONDA_MS, sobra);
         if (pedir.length && teto < LEMB_IA.MIN_MS) conta.semTempo += pedir.length;
         else if (pedir.length) await lembResumoIaOnda({ itens: pedir, sem, chave: iaChave, teto, conta });
@@ -537,7 +543,7 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
     let enviados = 0; let falhas = 0; let i = 0;
     while (i < fila.length && Date.now() - t0 < LEMB_RESUMO_ORC_MS) {
       const grupo = fila.slice(i, i + LEMB_RESUMO_LOTE); i += LEMB_RESUMO_LOTE;
-      const dados = {}; grupo.forEach((f) => { dados[f.p.accountId] = { h: Math.round(f.r.segundos / 360) / 10, nota: f.r.nota, s: f.r.segundos, ms: f.r.metaSeg, pct: f.r.pct, ...(f.ia ? { ia: f.ia } : {}) }; });
+      const dados = {}; grupo.forEach((f) => { dados[f.p.accountId] = { h: Math.round(f.r.segundos / 360) / 10, nota: f.r.nota, s: f.r.segundos, ms: f.r.metaSeg, pct: f.r.pct, ...(f.ia ? { ia: f.ia, iaf: f.iaf } : {}) }; });
       const ids = new Set(await lembReivindica(sb, hoje, 'resumo', grupo.map((f) => f.p.accountId), { sem, dados, previas: marcadas }));
       const aceitos = grupo.filter((f) => ids.has(f.p.accountId));
       if (!aceitos.length) continue;

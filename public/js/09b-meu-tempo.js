@@ -177,10 +177,10 @@ const mtpSinal=(s)=>s==='positivo'?'✅':(s==='atencao'?'⚠️':'▪️');
 function mtpBars(pares, cor, fmt){ return pares.length?projBars(pares,cor,'data-mtp-x',fmt):'<div class="estado">Sem dados.</div>'; }
 
 // ---- 📨 o meu resumo de sexta (R329): as 4 semanas e o parágrafo COMO FORAM ENVIADOS, das marcas do servidor (POST ?lemb=1 {acao:'hist'}) ----
-// Só da própria pessoa: com outra pessoa escolhida (gestor) não há cartão nem leitura. A chegada troca só #mtp-res, nunca redesenha a tela.
+// Só com o resumo LIGADO para o time (nasce desligado: sem ele a tela é a de sempre, sem cartão e sem leitura) e só da própria pessoa: com outra pessoa escolhida (gestor) não há cartão nem leitura. A chegada troca só #mtp-res, nunca redesenha a tela.
 const MTP_RES_TTL_MS=10*60*1000;
 function mtpResS(){ const m=estado.meutempo; return m.res||(m.res={ idk:'', dados:null, em:0, carregando:false, erro:'', seq:0 }); }
-function mtpResMostra(){ const eu=mtpQuem(); return !!eu&&estado.meutempo.a===eu; }
+function mtpResMostra(){ const eu=mtpQuem(); return !!eu&&estado.meutempo.a===eu&&lmbCfgTela().resumo.ativo; }   // lmbCfgTela (31c) só lê, nunca cria cfg.lembretes
 function mtpResGarante(forca){
   if(!mtpResMostra()) return;
   const eu=mtpQuem(); let s=mtpResS();

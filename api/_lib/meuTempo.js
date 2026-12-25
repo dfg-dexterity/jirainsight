@@ -70,8 +70,8 @@ export function mtpResumoSemana({ a, worklogs, projetos, resumos, cfg, seg, ate 
 }
 
 const num = (x) => (typeof x === 'number' && Number.isFinite(x) ? x : null);
-const LIM_PCT = 3;        // pontos de % da meta para dizer que as horas mudaram
-const LIM_SEG = 3600;     // sem o %, 1 hora
+const LIM_PCT = 3;        // pontos de % da meta para dizer que o cumprimento da meta mudou
+const LIM_SEG = 3600;     // 1 hora para dizer que as horas mudaram
 const LIM_NOTA = 3;       // pontos da nota
 /** Uma marca guardada → { sem, tem, s, ms, pct, nota }. Marca antiga (só h e nota) vale: s = h × 3600, sem %. Dado faltando = null, nunca 0. */
 function semanaDe(sem, m) {
@@ -80,10 +80,8 @@ function semanaDe(sem, m) {
   return { sem, tem: s !== null, s, ms: num(x.ms), pct: num(x.pct), nota: num(x.nota) };
 }
 const sentido = (d, lim) => (d >= lim ? 'sobe' : d <= -lim ? 'cai' : 'igual');
-const dirHoras = (a, b) => {
-  if (!a.tem || !b.tem) return '';
-  return a.pct !== null && b.pct !== null ? sentido(b.pct - a.pct, LIM_PCT) : sentido(b.s - a.s, LIM_SEG);
-};
+const dirHoras = (a, b) => (a.tem && b.tem ? sentido(b.s - a.s, LIM_SEG) : '');
+const dirMeta = (a, b) => (a.pct === null || b.pct === null ? '' : sentido(b.pct - a.pct, LIM_PCT));   // com feriado ou ausência as horas caem e o % da meta pode subir
 const dirNota = (a, b) => (a.nota === null || b.nota === null ? '' : sentido(b.nota - a.nota, LIM_NOTA));
 function direcao(semanas, dirDe) {
   const passos = [1, 2, 3].map((i) => dirDe(semanas[i - 1], semanas[i]));
@@ -93,13 +91,13 @@ function direcao(semanas, dirDe) {
 }
 /**
  * As 4 semanas que terminam em `seg` (segunda) de UMA pessoa. atual = {s, ms, pct, nota} da conta de agora, ou null (usa marcas[seg]);
- * marcas = { '<segunda>': marca da lbdia_ }. → { semanas:[4 × {sem, tem, s, ms, pct, nota}], n, horas:{dir, seguidas}, nota:{dir, seguidas} }
+ * marcas = { '<segunda>': marca da lbdia_ }. → { semanas:[4 × {sem, tem, s, ms, pct, nota}], n, horas:{dir, seguidas}, meta:{dir, seguidas} (o % da meta), nota:{dir, seguidas} }
  * dir compara com a semana IMEDIATAMENTE anterior ('' sem dado nela); seguidas = quantas passagens seguidas na mesma direção (1 a 3).
  */
 export function mtpTendencia(seg, atual, marcas) {
   const M = marcas && typeof marcas === 'object' ? marcas : {};
   const semanas = [21, 14, 7, 0].map((n) => { const sem = addDias(seg, -n); return semanaDe(sem, n === 0 && atual ? atual : M[sem]); });
-  return { semanas, n: semanas.filter((w) => w.tem).length, horas: direcao(semanas, dirHoras), nota: direcao(semanas, dirNota) };
+  return { semanas, n: semanas.filter((w) => w.tem).length, horas: direcao(semanas, dirHoras), meta: direcao(semanas, dirMeta), nota: direcao(semanas, dirNota) };
 }
 /** A linha **Tendência:** da mensagem; '' sem ao menos uma semana anterior ou sem dado na atual. Buraco no meio = —. */
 export function mtpTendLinha(t) {
@@ -156,6 +154,8 @@ export const MTP_IA_SISTEMA = [
   '- Use SOMENTE os valores do JSON recebido, copiados exatamente como estão escritos (por exemplo "34h30", "86%", "71"). Não faça contas, não arredonde,',
   '  não converta, não escreva número por extenso e não cite datas.',
   '- Se um dado não veio, não fale dele.',
+  '- Em "tendencia", "horas" é o sentido das horas apontadas e "percentualDaMeta" é o sentido do percentual da meta. A meta muda em semana com feriado ou',
+  '  ausência, por isso os dois podem andar em sentidos opostos: nunca troque um pelo outro.',
   '- Se "semana.quando" vier, o resumo está saindo depois: chame a semana desse jeito, nunca de "esta semana".',
   '- 2 a 3 frases, no máximo 400 caracteres, texto corrido: sem listas, sem markdown, sem links, sem emojis, sem aspas.',
   '- Tom de colega, factual e construtivo: sem elogio vazio e sem cobrança. Não compare com outras pessoas, não mencione gestor, ranking nem avaliação.',
@@ -192,7 +192,8 @@ export function mtpIaFatos(r, tend, ant, opc) {
       semanas: tend.semanas.map((w, i) => (w.tem ? {
         quando: quando[i], horas: fmtH(w.s), ...(w.pct !== null ? { percentualDaMeta: `${w.pct}%` } : {}), ...(w.nota !== null ? { nota: String(w.nota) } : {}),
       } : null)).filter(Boolean),
-      horas: DIR_ROT[tend.horas.dir] || '', horasHa: haQuanto(tend.horas), nota: DIR_ROT[tend.nota.dir] || '', notaHa: haQuanto(tend.nota),
+      horas: DIR_ROT[tend.horas.dir] || '', horasHa: haQuanto(tend.horas),
+      percentualDaMeta: DIR_ROT[tend.meta.dir] || '', percentualDaMetaHa: haQuanto(tend.meta), nota: DIR_ROT[tend.nota.dir] || '', notaHa: haQuanto(tend.nota),
     },
   };
 }
@@ -207,7 +208,7 @@ export function mtpIaPermitidos(fatos) {
   textosDe(fatos).flatMap(numerosDe).forEach((n) => { out.add(n); if (/^\d+h$|%$/.test(n)) out.add(n.slice(0, -1)); });
   return out;
 }
-const RE_IA_CHARS = /^[\p{L}0-9 .,;:!?()%\/\-–—'’"“”º°+…]+$/u;
+const RE_IA_CHARS = /^[\p{Script=Latin}0-9 .,;:!?()%\/\-–—'’"“”º°+…]+$/u;
 const RE_IA_LINK = /https?:|www\.|\.com|\.br|[\p{L}0-9]\.[a-z]{2,}/iu;
 const RE_IA_LISTA = /^(?:[-–—•]\s|\d+[.)]\s)/;
 const palavra = (alt) => new RegExp(`(?<!\\p{L})(?:${alt})(?!\\p{L})`, 'giu');
@@ -227,26 +228,102 @@ function extensoFora(t, fatos) {
   }
   return false;
 }
+// --- regras de sentido: cada uma compara UMA coisa do texto com os fatos -------------------------------------------------------------------
+const RE_IA_DATA = new RegExp('(?<![\\p{L}0-9])\\d{1,4}\\s?/\\s?(?!100(?!\\d))\\d{1,4}(?![\\p{L}0-9])|(?<!\\p{L})(?:janeiro|fevereiro|março|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro'
+  + '|m[eê]s|meses|mensal|anos?|anual|trimestre|semestre|quinzena|(?:segunda|terça|quarta|quinta|sexta)-feira|sábado|domingo|dia\\s+\\d+)(?!\\p{L})', 'iu');
+const PT = new Set('você sua seu suas seus com uma um do da dos das no na nos nas ao não em foi que para mais os as e o'.split(' '));
+const OUTRA_LINGUA = new Set('the you your and of with this was were most el la los las con del tu tus usted vous votre et le les des avec cette du der die und mit deine hai il della di settimana'.split(' '));
+const ABRE_COM_VIRGULA = new Set('assim agora também ainda porém então enfim portanto hoje depois antes aqui mesmo já contudo entretanto afinal'.split(' '));
+/** Sigla, nome próprio ou palavra com maiúscula que não está nos fatos? No meio da frase, maiúscula só a dos fatos; "Fulano, você…" também cai aqui. */
+function nomeFora(t, fatos) {
+  const dosFatos = new Set(textosDe(fatos).flatMap((f) => f.match(/[\p{L}0-9]+/gu) || []));
+  const siglas = new Set(((fatos || {}).projetos || []).map((p) => String(p.sigla || '').toLowerCase()).filter(Boolean));
+  for (const m of t.matchAll(/(?<![\p{L}0-9])\p{Lu}[\p{L}0-9]*/gu)) {
+    const w = m[0];
+    if (dosFatos.has(w) || siglas.has(w.toLowerCase())) continue;
+    if (/^\p{Lu}[\p{Lu}0-9]+$/u.test(w)) return true;
+    const antes = t.slice(0, m.index).replace(/[\s"'“”‘’(]+$/, '');
+    if (antes && !/[.!?…]$/.test(antes)) return true;
+    if (t[m.index + w.length] === ',' && !ABRE_COM_VIRGULA.has(w.toLowerCase())) return true;
+  }
+  return false;
+}
+function outroIdioma(t) {
+  const ws = t.toLowerCase().match(/\p{L}+(?:-\p{L}+)*/gu) || [];
+  return ws.some((w) => OUTRA_LINGUA.has(w)) || new Set(ws.filter((w) => PT.has(w))).size < 3;
+}
+const RE_IA_QTD = new RegExp('(?<![\\p{L}0-9.,])(\\d+)(?:\\s+(?:de|dos|das|em|entre)\\s+(?:os\\s+|as\\s+)?(\\d+))?\\s*(dias?|pontos?|minutos?|mins?|segundos?|semanas?|vez(?:es)?|mil|milhão|milhões'
+  + '|dólar(?:es)?|euros?|pessoas?|clientes?|tickets?|chamados?|projetos?|épicos?|tarefas?|entregas?|reunião|reuniões|apontamentos?|registros?|comentários?|caracteres|blocos?)(?!\\p{L})', 'gu');
+/** "40 minutos", "71 dias": o PAR número + unidade tem de existir nos fatos, não só o número. */
+function parFora(x, fatos) {
+  const F = fatos || {}; const S = F.semana || {}; const textos = textosDe(F).map((f) => f.toLowerCase());
+  const notas = [(F.qualidade || {}).nota, (F.qualidade || {}).semanaPassada, (F.qualidade || {}).semanaAnterior, ...((F.tendencia || {}).semanas || []).map((w) => w.nota)];
+  const existe = (n, un, variou) => {
+    if (/^dias?$/.test(un)) return n === S.diasComApontamento || n === S.diasUteis;
+    if (/^pontos?$/.test(un)) return new RegExp(`(?<!\\d)${n} pontos?`).test((F.qualidade || {}).mudou || '') || (!variou && notas.includes(n));   // "71 pontos" é a nota; "subiu 71 pontos" não
+    if (/^(?:min|seg|sem|vez|mil)/.test(un)) return textos.some((f) => f.includes(`${n} ${un}`));
+    const raiz = un.slice(0, Math.max(3, un.length - 2));   // contagem citada num aviso: o número e a palavra no mesmo aviso
+    return textos.some((f) => new RegExp(`(?<![0-9])${n}(?![0-9%h])`).test(f) && f.includes(raiz));
+  };
+  return [...x.matchAll(RE_IA_QTD)].some((m) => [m[1], m[2]].some((n) => n && !existe(n, m[3],
+    /(?:subiu|caiu|ganhou|perdeu|melhorou|piorou|avançou|recuou)\s+$/.test(x.slice(0, m.index)) || /^\s+(?:a\s+(?:mais|menos)|acima|abaixo)/.test(x.slice(m.index + m[0].length)))));
+}
+const HORAS = '\\d+h(?:\\d{2})?';
+const RE_IA_FEZ = new RegExp(`(?<!\\p{L})(?:apontou|registrou|trabalhou|lançou|somou|fez|fechou|terminou|chegou)(?:\\s+(?:só|apenas|somente|nesta|na|a|semana|passada|com|um|total|de|ao|todo|cerca|exatamente|em))*\\s+(${HORAS})(?!\\s+(?:(?:da|de)\\s+(?:sua\\s+)?meta|previst|esperad|combinad|planejad))`, 'gu');
+const RE_IA_FEITAS = new RegExp(`(?<![\\p{L}0-9])(${HORAS})\\s+(?:apontadas|registradas|trabalhadas|lançadas)`, 'gu');
+const RE_IA_META = new RegExp(`(?<!\\p{L})meta(?:\\s+(?:semanal|da|semana|passada|foi|era|é|de))*\\s+(${HORAS})`, 'gu');
+const RE_IA_PCT_META = /(\d+%)\s+(?:da|de)\s+(?:sua\s+)?meta(?!\p{L})/gu;
+const RE_IA_PCT_TEMPO = /(\d+%)\s+(?:do\s+(?:seu\s+)?tempo|das\s+(?:suas\s+)?horas(?!\s+(?:previst|esperad|combinad|planejad|da\s+meta)))(?!\p{L})/gu;
+const RE_IA_NOTA = /(?<!\p{L})(?:notas?(?!-se)|qualidade|pontuação)(?!\p{L})([^.;!?]*)/gu;
+const RE_IA_NOTA_UNID = /^(?:\s+(?:de|da|dos|qualidade|registros|sua|seus|ficou|fechou|foi|está|é|em|subiu|caiu|chegou|seguiu|para|a))*\s+\d+(?:h|%)/u;
+/** Número verdadeiro no papel errado: a meta como horas feitas, o % da meta como nota, a nota de um como % do tempo; e "acima da meta" com a meta não cumprida. */
+function papelFora(x, fatos) {
+  const F = fatos || {}; const S = F.semana || {}; const Q = F.qualidade || {}; const sems = (F.tendencia || {}).semanas || []; const projs = F.projetos || [];
+  const avisos = numerosDe((Q.avisos || []).join(' '));
+  const daSemana = new Set([S.horas, ...projs.map((p) => p.horas), ...avisos]);
+  const feitas = new Set([...daSemana, ...sems.map((w) => w.horas)]);
+  const passado = S.quando ? /anterior|antes/ : /passada|anterior|antes|(?<!\p{L})há(?!\p{L})/u;   // "apontou 40h na semana passada": as horas de outra semana, dita como outra
+  const pctMeta = new Set([S.percentualDaMeta, ...sems.map((w) => w.percentualDaMeta)].filter(Boolean));
+  const pctTempo = new Set([...projs.map((p) => p.percentual), ...avisos]);
+  const notas = new Set([Q.nota, Q.semanaPassada, Q.semanaAnterior, ...sems.map((w) => w.nota)].filter(Boolean));
+  const fora = (re, bons) => [...x.matchAll(re)].some((m) => !bons.has(m[1]));
+  if (fora(/(\d+)\s?\/\s?100(?!\d)/gu, notas)) return true;
+  if ([...x.matchAll(RE_IA_FEZ)].some((m) => !daSemana.has(m[1])
+    && !(feitas.has(m[1]) && passado.test(m[0] + x.slice(m.index + m[0].length).split(/[,.;!?\d]/)[0]))) || fora(RE_IA_FEITAS, feitas) || fora(RE_IA_META, new Set([S.meta])) || fora(RE_IA_PCT_META, pctMeta) || fora(RE_IA_PCT_TEMPO, pctTempo)) return true;
+  if (fora(/(?<![\p{L}0-9.,])(\d+)\s+(?:foi|é|de|na)\s+(?:a\s+|sua\s+)*nota(?!\p{L})/gu, notas)) return true;
+  const contas = new Set((Q.avisos || []).flatMap((a) => a.match(/\d+ de \d+/g) || []));
+  for (const m of x.matchAll(RE_IA_NOTA)) {
+    if (RE_IA_NOTA_UNID.test(m[1])) return true;
+    const resto = m[1].replace(/\d+ de \d+/g, (c) => (contas.has(c) ? ' ' : c)).replace(RE_IA_QTD, ' ').replace(/\d+h(?:\d{2})?|\d+%/g, ' ').replace(/(\d+)\s?(?:\/|de|em)\s?100(?!\d)/g, '$1');
+    if ((resto.match(/\d+/g) || []).some((n) => !notas.has(n))) return true;
+  }
+  const pcts = [...pctMeta].map((p) => parseInt(p, 10));
+  if (/(?:acima|além) da (?:sua )?meta|(?:superou|ultrapassou|passou d)a (?:sua )?meta/.test(x) && !pcts.some((p) => p > 100)) return true;
+  if (/(?:bateu|cumpriu|atingiu|alcançou) a (?:sua )?meta/.test(x) && !pcts.some((p) => p >= 100)) return true;
+  return /abaixo da (?:sua )?meta/.test(x) && !pcts.some((p) => p < 100);
+}
 /**
- * Aprova o parágrafo da IA. → { ok, texto, motivo } com motivo '' | vazio | curto | longo | formato | tom | numero (o primeiro que falha).
- * Reprovado = o resumo sai sem parágrafo. NÃO pega afirmação qualitativa errada nem número dos fatos usado no lugar de outro.
+ * Aprova o parágrafo da IA. → { ok, texto, motivo } com motivo '' | vazio | curto | longo | formato | tom | numero (fora dos fatos, com a unidade ou no papel
+ * errados) | data | nome (sigla ou nome próprio) | idioma — o primeiro que falha. Reprovado = o resumo sai sem parágrafo.
+ * NÃO pega afirmação sem número que contradiga os fatos ("as horas vêm subindo"), número de uma semana atribuído a outra, nem nome próprio em minúsculas.
  */
 export function mtpIaValida(texto, fatos) {
   const nao = (motivo) => ({ ok: false, texto: '', motivo });
   if (typeof texto !== 'string') return nao('vazio');
-  let t = texto.replace(/\s+/g, ' ').trim();
+  let t = texto.normalize('NFC').replace(/\s+/g, ' ').trim();
   if (/^["“].*["”]$/.test(t) && !/["“”]/.test(t.slice(1, -1))) t = t.slice(1, -1).trim();
   if (!t) return nao('vazio');
   if (t.length < MTP_IA_MIN) return nao('curto');
   if (t.length > MTP_IA_MAX) return nao('longo');
   if (!RE_IA_CHARS.test(t) || RE_IA_LINK.test(t) || RE_IA_LISTA.test(t)) return nao('formato');
   if (t.search(RE_IA_TOM) >= 0 || t.search(RE_IA_ORDEM) >= 0) return nao('tom');
-  const pode = mtpIaPermitidos(fatos);
+  const pode = mtpIaPermitidos(fatos); const x = comUnidade(t);
   if (((fatos || {}).semana || {}).quando && t.search(RE_IA_ESTA) >= 0) return nao('tom');
   if (numerosDe(t).some((n) => !pode.has(n)) || extensoFora(t, fatos)) return nao('numero');
-  const F = fatos || {}; const Q = F.qualidade || {};
-  const notas = new Set([Q.nota, Q.semanaPassada, Q.semanaAnterior, ...((F.tendencia || {}).semanas || []).map((w) => w.nota)].filter(Boolean));
-  for (const m of t.matchAll(/(\d+)\s?\/\s?100(?!\d)/g)) if (!notas.has(m[1])) return nao('numero');   // "86/100" com o % da meta no lugar da nota
+  if (RE_IA_DATA.test(t)) return nao('data');
+  if (parFora(x, fatos) || papelFora(x, fatos)) return nao('numero');
+  if (nomeFora(t, fatos)) return nao('nome');
+  if (outroIdioma(t)) return nao('idioma');
   return { ok: true, texto: t, motivo: '' };
 }
 
