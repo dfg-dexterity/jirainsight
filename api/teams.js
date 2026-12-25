@@ -68,8 +68,8 @@ import { magicoCore } from './criar.js';
 import { avisaTeamsDM } from './apontar.js';
 import { botHoras } from './_lib/botHoras.js';
 import { botRelato } from './_lib/botRelato.js';
-import { botLinkChave, botLinkAssina, botLinkVerifica, botLinkUrl, botLinkChaveHash } from './_lib/botLink.js';
-import { botCliqueModo, botCliqueAcao } from './_lib/botClique.js';
+import { botLinkChave, botLinkAssina, botLinkLe, botLinkVerifica, botLinkUrl, botLinkChaveHash } from './_lib/botLink.js';
+import { botCliqueLigado, botCliqueModo, botCliqueAcao, botCliqueTok, botCliqueQuem, botCliqueDiag } from './_lib/botClique.js';
 import { conviteRecusaBot } from './apontar.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { montaFotoSemanal, gravaFoto, marcaRealFechado, anotaFoto, leFotos, comparaFotos, segundaDe, diaFotoSemana, dataValida } from './_lib/semanal.js';
@@ -1076,6 +1076,18 @@ async function botCriaDaPrevia(p, email, base, headers) {
   return { out, eu };
 }
 
+// O cartão "🎫 Criado": o MESMO para o "sim" por mensagem e para o clique no chat.
+function botCartaoCriado(p, out, eu) {
+  const feitas = (out.acoes || []).filter((a) => a.ok).map((a) => `✓ ${a.detalhe}`);
+  const falhas = (out.acoes || []).filter((a) => !a.ok).map((a) => `✕ ${a.tipo}: ${a.erro}`);
+  return botCartao(`🎫 Criado ${out.key}`, [
+    `${botLink(out.key)} — **${p.resumo}**`,
+    `📁 ${p.projetoNome}${p.epicoKey ? ` · épico ${p.epicoNome || p.epicoKey}` : ''}`,
+    eu ? `🙋 Relator: **${eu.nome}**` : '',
+    ...feitas, ...falhas,
+  ], [{ type: 'Action.OpenUrl', title: 'Abrir no Jira', url: `${jiraBase()}/browse/${encodeURIComponent(out.key)}` }]);
+}
+
 async function botHandler(res, pedido) {
   const { email, token } = botCredenciais();
   if (!email || !token) {
@@ -1139,14 +1151,7 @@ async function botHandler(res, pedido) {
       if (reiv.n) await botMarcaErro(reiv.n);
       return json(res, 200, botCartao('🤖 Não consegui criar', [String(out.erro || 'erro no Jira').slice(0, 400)]));
     }
-    const feitas = (out.acoes || []).filter((a) => a.ok).map((a) => `✓ ${a.detalhe}`);
-    const falhas = (out.acoes || []).filter((a) => !a.ok).map((a) => `✕ ${a.tipo}: ${a.erro}`);
-    return json(res, 200, botCartao(`🎫 Criado ${out.key}`, [
-      `${botLink(out.key)} — **${p.resumo}**`,
-      `📁 ${p.projetoNome}${p.epicoKey ? ` · épico ${p.epicoNome || p.epicoKey}` : ''}`,
-      eu ? `🙋 Relator: **${eu.nome}**` : '',
-      ...feitas, ...falhas,
-    ], [{ type: 'Action.OpenUrl', title: 'Abrir no Jira', url: `${jiraBase()}/browse/${encodeURIComponent(out.key)}` }]));
+    return json(res, 200, botCartaoCriado(p, out, eu));
   }
 
   // ---- interpretar o pedido ----
@@ -1198,12 +1203,20 @@ async function botHandler(res, pedido) {
 // → { ok, tipo:'pv'|'cv', estado:'pendente'|'feito'|'cancelado'|'expirado'|'invalido'|'desligado'|'erro', titulo, linhas:[texto], key?, url?, de?, erro? }
 async function botLinkRota(res, b) {
   res.setHeader('Cache-Control', 'no-store');
-  const resp = (o) => json(res, 200, { ok: true, linhas: [], ...o });
+  const { r } = await botLinkNucleo(b);
+  return json(res, 200, r);
+}
+
+// O núcleo COMUM do navegador (botLinkRota) e do clique no chat (botCliqueRota): é aqui que um pedido vira UM ticket. `chat` = quem chama é a
+// rota do clique (só aceita token via:'chat'; a do navegador, só token sem `via`).
+// → { r, x }: r = o corpo que vai ao /bot.html · x = { previa, out, eu? } só quando ESTA chamada criou ou tentou criar (para o cartão do chat).
+async function botLinkNucleo(b, { chat = false } = {}) {
+  const resp = (o, x) => ({ r: { ok: true, linhas: [], ...o }, x: x || null });
   if (!botLinkChave()) return resp({ ok: false, estado: 'desligado', titulo: 'Links desligados', linhas: ['Este bot está sem segredo para assinar links. Use o painel.'] });
   const pedida = b && ['ver', 'confirmar', 'cancelar'].includes(b.acao) ? b.acao : 'ver';
   const v = botLinkVerifica(b && b.tok);
   if (!v) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido ou vencido', linhas: ['Este link não vale mais (eles duram 30 minutos). Peça de novo ao bot.'] });
-  if (v.via === 'chat') return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido ou vencido', linhas: ['Este link não vale mais (eles duram 30 minutos). Peça de novo ao bot.'] });   // token de botão do chat não vale no navegador
+  if ((v.via === 'chat') !== !!chat) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido ou vencido', linhas: ['Este link não vale mais (eles duram 30 minutos). Peça de novo ao bot.'] });
   // A ação vale a do TOKEN (assinada): o fragmento `a=` e o corpo do POST não escolhem nada. Pedido de ação diferente da do token = só ver.
   const ac = v.t === 'cv' ? 'cancelar' : (v.ac === 'confirmar' || v.ac === 'cancelar' ? v.ac : '');
   const acao = pedida !== 'ver' && pedida === ac ? pedida : 'ver';
@@ -1260,10 +1273,70 @@ async function botLinkRota(res, b) {
   let out; let eu;
   try { ({ out, eu } = await botCriaDaPrevia(e.previa, e.email, jiraBase(), headers)); } catch (err) { out = { ok: false, erro: String((err && err.message) || err) }; }
   if (!out.ok || !out.key) await botMarcaErro(n);
-  if (!out.ok || !out.key) return resp({ ok: false, tipo: 'pv', estado: 'erro', titulo: 'Não consegui criar', linhas: [String(out.erro || 'erro no Jira').slice(0, 300), 'Peça o ticket de novo ao bot.'] });
+  if (!out.ok || !out.key) return resp({ ok: false, tipo: 'pv', estado: 'erro', titulo: 'Não consegui criar', linhas: [String(out.erro || 'erro no Jira').slice(0, 300), 'Peça o ticket de novo ao bot.'] }, { previa: e.previa, out });
   await botPendMuta((d) => { if (!d[`feito:${n}`]) return false; d[`feito:${n}`].key = out.key; return true; });
   return resp({ tipo: 'pv', estado: 'feito', titulo: `Criado ${out.key}`, linhas: [botSemMarkdown(`**${e.previa.resumo}**`), eu ? `Relator: ${eu.nome}` : ''].filter(Boolean),
-    key: out.key, url: `${jiraBase()}/browse/${encodeURIComponent(out.key)}` });
+    key: out.key, url: `${jiraBase()}/browse/${encodeURIComponent(out.key)}` }, { previa: e.previa, out, eu });
+}
+
+// 🖱 POST /api/teams {botclique:{usuario, dados}} — o clique num botão do cartão, devolvido pelo fluxo (R334; contrato, estados e ordem das
+// checagens em api/_lib/botClique.js). Quem clicou vem SÓ de `usuario`; a ação vale a do token; quem não é o dono nunca troca o cartão.
+async function botCliqueRota(res, c) {
+  res.setHeader('Cache-Control', 'no-store');
+  const sai = (estado, { ok = false, substitui = false, tipo, titulo, linhas, acoes, texto, key, url, diag, cartao }) => json(res, 200, {
+    ok, estado, ...(tipo ? { tipo } : {}), substitui, texto, ...(key ? { key, url } : {}), ...(diag ? { diag } : {}),
+    ...(cartao || botCartao(titulo, linhas || [texto], acoes)) });
+  const agoraNao = (tipo) => sai('indisponivel', { tipo, titulo: '🤖 Não consegui agora', texto: 'Não consegui agora — tente de novo em instantes.' });
+  const invalido = () => sai('invalido', { titulo: '🤖 Botão inválido', texto: 'Não reconheci este botão. Peça de novo ao bot.' });
+
+  if (!botCliqueLigado()) return sai('desligado', { titulo: '🤖 Botões desligados', texto: 'Os botões no chat estão desligados.' });
+  if (c.diag) return sai('diag', { ok: true, titulo: '🤖 Diagnóstico', texto: 'Diagnóstico — nada foi alterado.', diag: botCliqueDiag(c.dados) });
+  const tok = botCliqueTok(c.dados) || (typeof c.tok === 'string' ? c.tok : '');
+  const L = botLinkLe(tok);
+  const o = L.o;   // só existe com a assinatura conferida
+  if (!o || o.via !== 'chat') return invalido();
+  const tipo = o.t;
+  const { emails } = botCliqueQuem(c.usuario);
+  if (!emails.length) return sai('sem-identidade', { tipo, titulo: '🤖 Não sei quem tocou no botão', texto: 'Não consegui saber quem tocou no botão — responda sim ou não por mensagem.' });
+  let dono = false;
+  if (tipo === 'pv') dono = emails.some((e) => botLinkChaveHash(botNorm(e)) === String(o.k || ''));
+  else for (const e of emails) { const u = await botAchaJira(e); if (u && u.accountId === String(o.a || '')) { dono = true; break; } }
+  if (!dono) return sai('outro', { tipo, titulo: '🤖 Só quem pediu pode usar estes botões', texto: 'Só quem pediu pode usar estes botões.' });
+  if (!L.ok) return sai('vencido', { ok: true, tipo, substitui: true, titulo: '⌛ Botão vencido', texto: 'Os botões valem 30 minutos. Peça de novo ao bot.' });
+
+  const { r, x } = await botLinkNucleo({ tok, acao: tipo === 'cv' ? 'cancelar' : o.ac }, { chat: true });
+  const fim = { ok: true, tipo, substitui: true, linhas: r.linhas };
+  if (r.estado === 'feito' && tipo === 'cv') return sai('feito', { ...fim, titulo: '⏱ Já foi lançado', texto: r.linhas.join(' ') });
+  if (r.estado === 'feito' && !r.key) return sai('feito', { ...fim, substitui: false, titulo: '⏳ Já está sendo criado', texto: r.linhas.join(' ') });
+  if (r.estado === 'feito') {
+    return sai('feito', { ...fim, texto: `Criado ${r.key}.`, key: r.key, url: r.url, titulo: `🎫 Criado ${r.key}`,
+      cartao: x ? botCartaoCriado(x.previa, x.out, x.eu) : null,
+      linhas: [botLink(r.key), ...r.linhas], acoes: [{ type: 'Action.OpenUrl', title: 'Abrir no Jira', url: r.url }] });
+  }
+  if (r.estado === 'cancelado') {
+    const linhas = tipo === 'cv' ? r.linhas : ['Beleza, não criei nada. É só me chamar de novo quando quiser.'];
+    return sai('cancelado', { ...fim, linhas, titulo: tipo === 'cv' ? '🤖 Pedido cancelado' : '🤖 Cancelado', texto: linhas.join(' ') });
+  }
+  if (r.estado === 'erro') return sai('erro', { ...fim, ok: false, titulo: '🤖 Não consegui criar', texto: r.linhas.join(' ') });
+  if (r.estado === 'expirado') {
+    // Leitura do banco que falha também chega aqui como "expirado" (botPendentes devolve {}): só troca o cartão se a prévia sumiu MESMO.
+    if (tipo === 'pv' && !(await botPreviaSumiu(String(o.n || '')))) return agoraNao(tipo);
+    return sai('expirado', { ...fim, titulo: `⌛ ${r.titulo}`, texto: r.linhas.join(' ') });
+  }
+  if (r.estado === 'desligado' || r.estado === 'pendente') return agoraNao(tipo);   // sem banco, sem credenciais ou a gravação não entrou
+  return invalido();
+}
+
+// Confere no banco que não há mais prévia nem marca `feito:` com este nonce. Leitura que falha = não sei = false.
+async function botPreviaSumiu(n) {
+  const c = botSbCtx();
+  if (!c) return false;
+  try {
+    const r = await fetch(`${c.base}/rest/v1/jirainsight_config?id=eq.teams_bot&select=data`, { headers: c.h });
+    if (!r.ok) return false;
+    const d = (((await r.json()) || [])[0] || {}).data || {};
+    return !d[`feito:${n}`] && !Object.values(d).some((e) => e && e.n === n && e.previa && Number(e.q) > Date.now() - BOT_PREVIA_MS);
+  } catch (e) { return false; }
 }
 
 // Confere a assinatura HMAC do webhook de saída do Teams sobre o corpo cru.
@@ -1319,6 +1392,13 @@ export default async function handler(req, res) {
     // crua do webhook de saída ({type:'message',text,from}, com HMAC).
     // 🔗 /bot.html (botões do cartão): token assinado, nada a ver com o CRON_SECRET — só POST traz corpo, então o GET nunca confirma.
     if (corpo && corpo.botlink && typeof corpo.botlink === 'object') return await botLinkRota(res, corpo.botlink);
+    // 🖱 Clique num botão do cartão, devolvido pelo fluxo (R334): exige o segredo do bot — sem nenhum segredo configurado a rota não abre.
+    // Corpo malformado (`botclique` que não é objeto) também para aqui: nunca segue para o ranking.
+    if (corpo && corpo.botclique !== undefined) {
+      const segClique = process.env.TEAMS_BOT_SECRET || segredo;
+      if (!segClique || !bearerOk(auth, segClique)) return json(res, 401, { erro: 'Não autorizado.' });
+      return await botCliqueRota(res, corpo.botclique && typeof corpo.botclique === 'object' ? corpo.botclique : {});
+    }
     const segBot = process.env.TEAMS_BOT_SECRET || '';
     const ehAtividadeTeams = corpo && corpo.type === 'message' && typeof corpo.text === 'string';
     if (corpo && corpo.bot) {
