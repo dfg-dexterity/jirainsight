@@ -1343,6 +1343,7 @@
   .mob-anl .gx-acts button{font-size:12px;padding:6px 10px;min-height:34px}
   :is(.mob-met,.mob-mt,.mob-tk) .btn.rt-step{min-width:36px;min-height:36px;padding:4px 9px}
   .mob-uso .uso-chips .rc-cod{min-height:32px;display:inline-flex;align-items:center}
+  .mob-mt #mtp-res .btn{min-height:44px;box-sizing:border-box}   /* 📨 resumo de sexta: ↻ Tentar de novo */
 }
   /* ---- 📊 Dashboard de KPIs: gráficos, small multiples e tiles (2026-11-07) ---- */
 @media (max-width:760px){

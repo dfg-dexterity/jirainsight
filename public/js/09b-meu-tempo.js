@@ -36,7 +36,8 @@ function mtpGarante(){
   if(!m.de){ m.de=ctPrimeiroDiaMes(-2); m.ate=hojeSP(); }
   if(m.ate<m.de){ const x=m.de; m.de=m.ate; m.ate=x; }
   if(m.de<voltaDias(m.ate,365)) m.de=voltaDias(m.ate,365);
-  if(!m.a) m.a=mtpQuem();
+  const eu=mtpQuem();
+  if(eu&&m.eu!==eu){ if(!m.a||m.a===m.eu||!souAprovador()) m.a=eu; m.eu=eu; }   // a identidade trocou: quem via a si mesmo passa a ver a si mesmo, não a pessoa anterior
   const chave=`${m.de}|${m.ate}`; m.chave=chave;
   if(!m.tempo[chave]&&!m.tempoB[chave]&&!m.tempoErro[chave]){
     m.tempoB[chave]=true;
@@ -175,6 +176,57 @@ function mtpCols(entradas, cor, fmt){   // colunas verticais simples: [[rótulo,
 const mtpSinal=(s)=>s==='positivo'?'✅':(s==='atencao'?'⚠️':'▪️');
 function mtpBars(pares, cor, fmt){ return pares.length?projBars(pares,cor,'data-mtp-x',fmt):'<div class="estado">Sem dados.</div>'; }
 
+// ---- 📨 o meu resumo de sexta (R329): as 4 semanas e o parágrafo COMO FORAM ENVIADOS, das marcas do servidor (POST ?lemb=1 {acao:'hist'}) ----
+// Só com o resumo LIGADO para o time (nasce desligado: sem ele a tela é a de sempre, sem cartão e sem leitura) e só da própria pessoa: com outra pessoa escolhida (gestor) não há cartão nem leitura. A chegada troca só #mtp-res, nunca redesenha a tela.
+const MTP_RES_TTL_MS=10*60*1000;
+function mtpResS(){ const m=estado.meutempo; return m.res||(m.res={ idk:'', dados:null, em:0, carregando:false, erro:'', seq:0 }); }
+function mtpResMostra(){ const eu=mtpQuem(); return !!eu&&estado.meutempo.a===eu&&lmbCfgTela().resumo.ativo; }   // lmbCfgTela (31c) só lê, nunca cria cfg.lembretes
+function mtpResGarante(forca){
+  if(!mtpResMostra()) return;
+  const eu=mtpQuem(); let s=mtpResS();
+  if(s.idk!==eu){ const seq=s.seq+1; s=estado.meutempo.res={ idk:eu, dados:null, em:0, carregando:false, erro:'', seq }; }
+  if(s.carregando||(!forca&&(s.erro||(s.dados&&Date.now()-s.em<MTP_RES_TTL_MS)))) return;
+  mtpResLe(s, ++s.seq);
+}
+async function mtpResLe(s, seq){
+  s.carregando=true; s.erro=''; let dados=null; let erro='';
+  try{
+    const r=await fetch('/api/config?lemb=1',{ method:'POST', headers:pshHeaders(), body:JSON.stringify({ acao:'hist' }) });
+    const j=await r.json().catch(()=>null);
+    if(r.ok&&j&&j.ok&&Array.isArray(j.semanas)) dados=j; else erro=(j&&j.erro)||('HTTP '+r.status);
+  }catch(e){ erro=humanizaErro(e); }
+  if(estado.meutempo.res!==s||s.seq!==seq) return;   // outra pessoa ou outro pedido tomou o lugar
+  s.carregando=false; s.erro=erro; if(dados){ s.dados=dados; s.em=Date.now(); }
+  if(s.idk===mtpQuem()) mtpResPinta();
+}
+function mtpResPinta(){
+  if(estado.vista!=='meutempo'||!mtpResMostra()) return;
+  const n=document.getElementById('mtp-res'); if(n) n.outerHTML=mtpResCorpoHTML();
+}
+function mtpResSemanaHTML(w){
+  const nota=typeof w.nota==='number'?`nota ${esc(String(w.nota))}`:'';
+  const meta=typeof w.pct==='number'?`${esc(String(w.pct))}%${w.meta?` de ${esc(w.meta)}`:' da meta'}`:'';
+  return mtpKpi(w.tem?esc(w.horas):'—', `sem. ${w.rot}`, '', w.tem?[meta,nota].filter(Boolean).join(' · '):'sem resumo nesta semana').replace('<div ', ()=>`<div data-mtp-res-sem="${escA(w.sem)}" `);
+}
+function mtpResCorpoHTML(){
+  const s=mtpResS(); const d=s.dados;
+  const tit=(x)=>`<h3 class="mp-h3">📨 O seu resumo de sexta${x?` <span class="mp-dim">${x}</span>`:''}</h3>`;
+  const falha=s.erro?'<div class="muted small" data-mtp-res-erro>Não consegui ler o seu resumo de sexta. <button class="btn" data-mtp-res-retry>↻ Tentar de novo</button></div>':'';
+  let c='';
+  if(!d) c=tit('')+(falha||'<div class="muted small">Carregando o seu resumo de sexta…</div>');
+  else if(!d.sem) c=tit('')+(falha||'<div class="muted small" data-mtp-res-vazio>Você ainda não recebeu o resumo da semana. Quando o time o liga, ele chega no Teams no último dia útil; ligue ou desligue o seu em ⚙️ Central › ⏰ Meus lembretes.</div>');
+  else{
+    const ult=d.semanas[d.semanas.length-1]||{};
+    c=tit(`como foi enviado · 4 semanas até a de ${esc(ult.rot||'')}`)
+      +`<div class="vg-hero" style="grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">${d.semanas.map(mtpResSemanaHTML).join('')}</div>`
+      +(d.ia?`<div class="mp-iacard" data-mtp-res-ia><p style="margin:0 0 6px">✨ ${esc(d.ia)}</p><div class="muted small">Texto escrito por IA a partir dos números do resumo.</div></div>`:'')
+      +`<div class="muted small">Só você vê este cartão. Os números são os do momento do envio; os gráficos abaixo são ao vivo.${d.entregue===true?'':' <span data-mtp-res-nao>O envio deste resumo não foi confirmado: ele pode não ter chegado até você.</span>'}</div>`
+      +falha;
+  }
+  return `<section class="rm-bloco" id="mtp-res" aria-live="polite" style="margin-top:0;padding-top:0;border-top:none">${c}</section>`;
+}
+function mtpResHTML(){ return mtpResMostra()?`<div class="card full">${mtpResCorpoHTML()}</div>`:''; }
+
 // ---- tela ----
 function renderMeuTempo(){
   const cont=document.getElementById('conteudo'); const m=estado.meutempo; const gestor=souAprovador();
@@ -184,7 +236,7 @@ function renderMeuTempo(){
       <div class="aviso">🔐 Para saber quem é você, a tela usa a sua identidade do Jira (e-mail + token de API), guardada só neste navegador. Configure em <b>⏱ Apontar → identifique-se</b> e volte aqui. <button class="btn" data-goto="apontar">⏱ Apontar</button></div></div></div>`));
     return;
   }
-  mtpGarante(); const d=mtpDados(); const t=m.tempo[m.chave];
+  mtpGarante(); mtpResGarante(); const d=mtpDados(); const t=m.tempo[m.chave];
   const filtros=`<div class="ap-filtros">
     ${gestor?`<div class="campo"><label>Pessoa</label><select id="mtp-a">${Object.entries(pessoasUnidas()).filter(([a,p])=>!RE_EXCLUIR.test((p&&p.nome)||'')).sort((x,y)=>((x[1]&&x[1].nome)||'').localeCompare((y[1]&&y[1].nome)||'','pt')).map(([a,p])=>`<option value="${escA(a)}" ${m.a===a?'selected':''}>${esc((p&&p.nome)||a)}${a===eu?' (você)':''}</option>`).join('')}</select></div>`:''}
     <div class="campo"><label>De</label><input type="date" id="mtp-de" value="${escA(m.de||'')}"></div>
@@ -193,11 +245,11 @@ function renderMeuTempo(){
   const cab=`<div class="card full"><h2>⏳ Como estou gastando meu tempo? <span>${esc(mtpNome(m.a))} · ${dataBR(m.de)} → ${dataBR(m.ate)}</span></h2>
     <div class="muted small">Todos os apontamentos da pessoa no período, lidos do Clockwork com o <b>comentário</b> de cada um: como o dia funciona, onde o tempo vai, com quem você divide tickets, o que os comentários revelam — e se os registros têm detalhe suficiente para essa leitura. A <b>análise por IA</b> fecha com um retrato e recomendações.</div>${filtros}</div>`;
   if(!d){
-    cont.replaceChildren(el(`<div class="mob-mt">${cab}<div class="card full">${m.tempoErro[m.chave]?`<div class="erro">${esc(m.tempoErro[m.chave])} <button class="btn" id="mtp-retry">Tentar de novo</button></div>`:skeletonPainel()}</div></div>`));
+    cont.replaceChildren(el(`<div class="mob-mt">${cab}${mtpResHTML()}<div class="card full">${m.tempoErro[m.chave]?`<div class="erro">${esc(m.tempoErro[m.chave])} <button class="btn" id="mtp-retry">Tentar de novo</button></div>`:skeletonPainel()}</div></div>`));
     return;
   }
   if(!d.wl.length){
-    cont.replaceChildren(el(`<div class="mob-mt">${cab}<div class="card full"><div class="estado">Nenhum apontamento de <b>${esc(mtpNome(m.a))}</b> entre ${dataBR(m.de)} e ${dataBR(m.ate)}. Amplie o período${gestor?' ou escolha outra pessoa':''}.</div></div></div>`));
+    cont.replaceChildren(el(`<div class="mob-mt">${cab}${mtpResHTML()}<div class="card full"><div class="estado">Nenhum apontamento de <b>${esc(mtpNome(m.a))}</b> entre ${dataBR(m.de)} e ${dataBR(m.ate)}. Amplie o período${gestor?' ou escolha outra pessoa':''}.</div></div></div>`));
     return;
   }
   const H=(s)=>mtpH(s/3600); const nDias=Object.keys(d.porDia).length; const temC=!!(t.meta&&t.meta.comentarios)||d.nCom>0;
@@ -287,7 +339,7 @@ function renderMeuTempo(){
       <div style="margin-top:8px;display:flex;gap:8px;align-items:center"><button class="btn" data-mtp-ia="1">↻ Gerar de novo</button><span class="muted small">Gerada por IA a partir dos números e das amostras desta tela — confira antes de decisões.</span></div></div>`;
   else iaHtml=`<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><button class="btn primario" data-mtp-ia="1">🤖 Gerar a análise por IA</button><span class="muted small">Envia os números agregados e até 60 amostras de comentários (sem dados sensíveis) e devolve o retrato do período, como o dia funciona, onde o tempo vai, colaboração, qualidade dos dados e recomendações.</span></div>`;
   const iaSec=`<section class="rm-bloco"><h3 class="mp-h3">🤖 Análise por IA</h3>${iaHtml}</section>`;
-  cont.replaceChildren(el(`<div class="mob-mt">${cab}<div class="card full">${hero}${rotina}${tempo}${tickets}${colab}${coment}${qual}${iaSec}</div></div>`));
+  cont.replaceChildren(el(`<div class="mob-mt">${cab}${mtpResHTML()}<div class="card full">${hero}${rotina}${tempo}${tickets}${colab}${coment}${qual}${iaSec}</div></div>`));
 }
 // ---- drill: tickets por trás de uma barra ----
 function mtpAbreTickets(tipo, chave){
@@ -322,6 +374,7 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   const t=e.target.closest&&e.target.closest('button'); if(!t) return;
   if(t.hasAttribute('data-mtp-per')){ const p=t.getAttribute('data-mtp-per'); const h=hojeSP();
     m.de=p==='mes'?ctPrimeiroDiaMes(0):p==='3m'?ctPrimeiroDiaMes(-2):p==='6m'?ctPrimeiroDiaMes(-5):p==='12m'?ctPrimeiroDiaMes(-11):h.slice(0,4)+'-01-01'; m.ate=h; renderMeuTempo(); return; }
+  if(t.hasAttribute('data-mtp-res-retry')){ mtpResGarante(true); mtpResPinta(); return; }
   if(t.id==='mtp-retry'){ delete m.tempoErro[m.chave]; renderMeuTempo(); return; }
   if(t.hasAttribute('data-mtp-ia')){ const chave=`${m.a}|${m.chave}`; const forca=!!m.ia[chave]||!!m.iaErro[chave]; delete m.ia[chave]; delete m.iaErro[chave]; mtpIaGera(forca); return; }
 });
