@@ -261,13 +261,14 @@ function filtroProjetosJql(projetos) {
 }
 // `ordem`: 'desc' (padrão, o Analytics quer os recém-mexidos) ou 'asc' — os PARADOS primeiro, que é
 // o que o relatório semanal precisa quando o teto de páginas corta a lista.
-export async function buscaAbertos({ projetos, inicioId, maxPages, ordem } = {}) {
+// `ctl` (opcional) = orçamento e medidor da rota (api/_lib/rede.js).
+export async function buscaAbertos({ projetos, inicioId, maxPages, ordem, ctl } = {}) {
   const fieldsA = ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'priority',
     'timespent', 'updated', 'created', 'timeoriginalestimate', 'parent', 'labels', 'description'];
   if (inicioId) fieldsA.push(inicioId);
   const rA = await jiraSearchAll({
     jql: `${filtroProjetosJql(projetos)}statusCategory != Done ORDER BY updated ${ordem === 'asc' ? 'ASC' : 'DESC'}`,
-    fields: fieldsA, pageSize: 100, maxPages: maxPages || 8,
+    fields: fieldsA, pageSize: 100, maxPages: maxPages || 8, ctl,
   });
   const abertos = rA.issues.map((it) => {
     const f = it.fields || {};
@@ -307,64 +308,71 @@ async function baseAnalytics(q, res, ctx) {
   // INTEIRA (8 páginas do Jira) por engano — nunca cair na busca completa por causa de uma chave malformada.
   if (projBruto && !projetos.length) return json(res, 400, { erro: 'projetos: nenhuma chave válida (ex.: ACME,BETA).' });
   const ck = `venc:analytics:${dias}:${projetos.join(',')}`;
-  {
-    const cached = await cacheLe(ctx, ck, q.nocache === '1');
-    if (cached) return json(res, 200, cached);
-  }
-  const inicioId = await descobreCampoInicio();
-  const projJql = filtroProjetosJql(projetos);
-
-  const rA = await buscaAbertos({ projetos, inicioId });
-  const abertos = rA.abertos;
-
-  const rC = await jiraSearchAll({
-    jql: `${projJql}statusCategory = Done AND resolved >= -${dias}d ORDER BY resolved DESC`,
-    fields: ['summary', 'issuetype', 'assignee', 'resolution', 'resolutiondate', 'project', 'timespent', 'attachment'],
-    pageSize: 100, maxPages: 3,
-  });
-  const concluidos = rC.issues.map((it) => {
-    const f = it.fields || {};
-    const ass = f.assignee || {};
-    return {
-      k: it.key,
-      resumo: f.summary || '',
-      p: (f.project && f.project.key) || String(it.key).split('-')[0],
-      t: (f.issuetype && f.issuetype.name) || '',
-      sub: !!(f.issuetype && f.issuetype.subtask),
-      resp: ass.displayName || '',
-      respId: ass.accountId || '',
-      resol: (f.resolution && f.resolution.name) || '',
-      resolvido: String(f.resolutiondate || '').slice(0, 10),
-      seg: Number(f.timespent || 0),
-      anexos: Array.isArray(f.attachment) ? f.attachment.length : 0,
+  const payload = await cacheOuCalcula(ctx, ck, q.nocache === '1', async () => {
+    const { orc, med } = ctlDaRota(ctx, 'ROTA_ORCAMENTO_MS', 50000);   // abaixo dos 60 s da função (vercel.json)
+    // As três buscas saem juntas. Falhou uma, a leitura inteira falha (nada pela metade no cache) e as outras não pedem mais páginas.
+    let parou = false;
+    const ctl = { med, orc: { ...orc, resta: () => (parou ? 0 : orc.resta()) } };
+    const projJql = filtroProjetosJql(projetos);
+    const leAbertos = async () => {
+      const inicioId = await dentroDoOrcamento(descobreCampoInicio(), orc);
+      return { inicioId, ...(await buscaAbertos({ projetos, inicioId, ctl })) };
     };
-  });
+    let rA; let rC; let rR;
+    try {
+      [rA, rC, rR] = await Promise.all([
+        leAbertos(),
+        jiraSearchAll({
+          jql: `${projJql}statusCategory = Done AND resolved >= -${dias}d ORDER BY resolved DESC`,
+          fields: ['summary', 'issuetype', 'assignee', 'resolution', 'resolutiondate', 'project', 'timespent', 'attachment'],
+          pageSize: 100, maxPages: 3, ctl,
+        }),
+        jiraSearchAll({
+          jql: `${projJql}statusCategory != Done AND resolution IS NOT EMPTY ORDER BY updated DESC`,
+          fields: ['summary', 'status', 'assignee', 'project', 'resolution'],
+          pageSize: 100, maxPages: 1, ctl,
+        }),
+      ]);
+    } catch (e) { parou = true; throw e; }
 
-  const rR = await jiraSearchAll({
-    jql: `${projJql}statusCategory != Done AND resolution IS NOT EMPTY ORDER BY updated DESC`,
-    fields: ['summary', 'status', 'assignee', 'project', 'resolution'],
-    pageSize: 100, maxPages: 1,
-  });
-  const reabertos = rR.issues.map((it) => {
-    const f = it.fields || {};
+    const concluidos = rC.issues.map((it) => {
+      const f = it.fields || {};
+      const ass = f.assignee || {};
+      return {
+        k: it.key,
+        resumo: f.summary || '',
+        p: (f.project && f.project.key) || String(it.key).split('-')[0],
+        t: (f.issuetype && f.issuetype.name) || '',
+        sub: !!(f.issuetype && f.issuetype.subtask),
+        resp: ass.displayName || '',
+        respId: ass.accountId || '',
+        resol: (f.resolution && f.resolution.name) || '',
+        resolvido: String(f.resolutiondate || '').slice(0, 10),
+        seg: Number(f.timespent || 0),
+        anexos: Array.isArray(f.attachment) ? f.attachment.length : 0,
+      };
+    });
+    const reabertos = rR.issues.map((it) => {
+      const f = it.fields || {};
+      return {
+        k: it.key,
+        resumo: f.summary || '',
+        p: (f.project && f.project.key) || String(it.key).split('-')[0],
+        status: (f.status && f.status.name) || '',
+        resp: (f.assignee && f.assignee.displayName) || '',
+        resol: (f.resolution && f.resolution.name) || '',
+      };
+    });
+
     return {
-      k: it.key,
-      resumo: f.summary || '',
-      p: (f.project && f.project.key) || String(it.key).split('-')[0],
-      status: (f.status && f.status.name) || '',
-      resp: (f.assignee && f.assignee.displayName) || '',
-      resol: (f.resolution && f.resolution.name) || '',
+      meta: {
+        dias, hoje: hojeSP(), geradoEm: new Date().toISOString(), temInicio: !!rA.inicioId,
+        truncado: { abertos: rA.truncado, concluidos: !!rC.truncado, reabertos: !!rR.truncado },
+      },
+      abertos: rA.abertos, concluidos, reabertos,
     };
-  });
-
-  const payload = {
-    meta: {
-      dias, hoje: hojeSP(), geradoEm: new Date().toISOString(), temInicio: !!inicioId,
-      truncado: { abertos: rA.truncado, concluidos: !!rC.truncado, reabertos: !!rR.truncado },
-    },
-    abertos, concluidos, reabertos,
-  };
-  return json(res, 200, await cacheGrava(ctx, ck, payload, 5));
+  }, 5);
+  return json(res, 200, payload);
 }
 
 // ---------------------------------------------------------------------------

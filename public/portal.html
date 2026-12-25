@@ -67,6 +67,9 @@
   .blrow .t i{display:block;height:100%;background:var(--teal);border-radius:6px}
   .blrow .val{font-variant-numeric:tabular-nums;font-weight:600}
   .note{font-size:12px;color:var(--muted);margin-top:8px}
+  /* ⚠ leitura que falhou no servidor: aviso acima dos números */
+  .aviso-leitura{border:1px solid var(--amarelo);border-left-width:4px;border-radius:8px;background:var(--cartao);color:var(--grafite);
+    padding:10px 12px;margin-bottom:12px;font-size:13px;overflow-wrap:anywhere}
   .estado{padding:46px;text-align:center;color:var(--muted)}
   .foot{margin-top:24px;font-size:11.5px;color:var(--muted2);text-align:center}
   /* Série temporal premium (crosshair + readout) */
@@ -460,18 +463,24 @@ function render(d, sessao){
   const over=H.excedenteSeg>0;
   const corBar=over?'var(--err)':(pct>=85?'var(--amarelo)':'var(--teal)');
   const kClass=over?'bad':(pct>=85?'warn':'ok');
+  // Leitura que falhou no servidor: o número vira "—" (nunca 0 nem pacote cheio) e o aviso vai no topo. O texto do erro não aparece.
+  const semH=!!H.erro, semAb=!!CH.erro, semFe=!!CH.erroFech;
+  const nAb=semAb?'—':(CH.abertosTotal||0), nFe=semFe?'—':(CH.fechadosTotal||0);
 
   // KPIs
   const kpis=`<div class="kpis">
-    <div class="kpi ${kClass}"><div class="v">${pct}%</div><div class="l">Consumo do ciclo</div><div class="s">${fmtH(fat)} faturáveis de ${pool}h</div></div>
+    ${semH?`<div class="kpi"><div class="v">—</div><div class="l">Consumo do ciclo</div><div class="s">não foi possível ler agora</div></div>
+    <div class="kpi"><div class="v">—</div><div class="l">Banco de horas</div><div class="s">não foi possível ler agora</div></div>
+    <div class="kpi"><div class="v">—</div><div class="l">Excedente</div><div class="s">não foi possível ler agora</div></div>`:`<div class="kpi ${kClass}"><div class="v">${pct}%</div><div class="l">Consumo do ciclo</div><div class="s">${fmtH(fat)} faturáveis de ${pool}h</div></div>
     <div class="kpi ok"><div class="v">${fmtH(H.bancoSeg||0)}</div><div class="l">Banco de horas</div><div class="s">disponível no ciclo</div></div>
-    <div class="kpi ${over?'bad':''}"><div class="v">${over?fmtH(H.excedenteSeg):'0h'}</div><div class="l">Excedente</div><div class="s">${over&&V.hora?fmtBRL(V.excedente)+' a autorizar':'dentro do pacote'}</div></div>
-    <div class="kpi"><div class="v">${CH.abertosTotal||0}/${CH.fechadosTotal||0}</div><div class="l">Chamados (abertos/fechados)</div><div class="s">no ciclo</div></div>
+    <div class="kpi ${over?'bad':''}"><div class="v">${over?fmtH(H.excedenteSeg):'0h'}</div><div class="l">Excedente</div><div class="s">${over&&V.hora?fmtBRL(V.excedente)+' a autorizar':'dentro do pacote'}</div></div>`}
+    <div class="kpi"><div class="v">${nAb}/${nFe}</div><div class="l">Chamados (abertos/fechados)</div><div class="s">no ciclo</div></div>
   </div>`;
 
   // Barra de horas
   const w=pool?Math.min(100,fatH/pool*100):0;
-  const horasCard=`<div class="card"><h2>Horas do ciclo</h2>
+  const horasCard=semH?`<div class="card"><h2>Horas do ciclo</h2>
+    <div class="estado">Não foi possível ler as horas agora.</div></div>`:`<div class="card"><h2>Horas do ciclo</h2>
     <div class="bar"><i style="width:${w.toFixed(1)}%;background:${corBar}"></i></div>
     <div class="bar-l"><span><strong>${fmtH(fat)}</strong> faturáveis de <strong>${pool}h</strong> contratadas (${pct}%)${cons!==fat?` · ${fmtH(cons)} no total`:''}</span>
       <span>${over?`excedente <strong>${fmtH(H.excedenteSeg)}</strong>`:`banco <strong>${fmtH(H.bancoSeg||0)}</strong> disponível`}</span></div>
@@ -492,7 +501,10 @@ function render(d, sessao){
   const totFoot=`<div class="bar-l" style="margin-top:10px"><span>Total no ciclo: <strong>${CH.abertosTotal||0}</strong> abertos · <strong>${CH.fechadosTotal||0}</strong> fechados</span>
       <span>Backlog líquido: <strong style="color:${liq>0?'#B45309':'#188918'}">${liq>0?'+':''}${liq}</strong></span></div>`;
   let chamCard;
-  if(sem.length>=2){
+  if(semAb||semFe){
+    chamCard=`<div class="card"><h2>Chamados por período</h2>
+      <div class="estado">Não foi possível ler os chamados abertos e fechados do período agora.</div></div>`;
+  } else if(sem.length>=2){
     chamCard=`<div class="card"><h2>Chamados por período <span style="font-weight:400;color:var(--muted);font-size:12px">(semanal)</span></h2>
       ${tsChart([
         {nome:'Abertos',cor:'#0070F2',vals:sem.map(s=>({x:s.ini,v:s.ab})),tipo:'area'},
@@ -519,9 +531,17 @@ function render(d, sessao){
     ${treemap(causa.map(x=>({nome:x.nome,valor:x.n})),{fmt:(v)=>v+' chamado'+(v===1?'':'s')})}</div>`:'';
 
   document.getElementById('conteudo').innerHTML =
-    (sessao?barraEu(sessao):'') + kpis + listaCard(d) + horasCard + chamCard + causaCard;
+    (sessao?barraEu(sessao):'') + avisoLeitura(d) + kpis + listaCard(d) + horasCard + chamCard + causaCard;
   if(sessao) ligaBarra();
   ligaFiltroChamados(d);
+}
+
+// ⚠ O servidor não conseguiu ler alguma das partes: dizer antes dos números. Texto fixo (o motivo técnico não é do cliente).
+function avisoLeitura(d){
+  const h=!!(d.horas||{}).erro, CH=d.chamados||{}, c=!!(CH.erro||CH.erroFech||CH.erroLista);
+  const linha=(t)=>`<div class="aviso-leitura" role="status">${t}</div>`;
+  return (h?linha('⚠ Não foi possível ler as horas deste período agora. Os números de horas abaixo estão incompletos — atualize a página em instantes.'):'')
+    +(c?linha('⚠ Não foi possível ler os chamados deste período agora. Os números de chamados abaixo estão incompletos — atualize a página em instantes.'):'');
 }
 
 // ---- 📋 Chamados do ciclo (o que o cliente pediu para acompanhar) ----
@@ -531,8 +551,9 @@ let _ULT=null; let _FASE='';   // filtro ativo ('' = todas)
 const FASE_ROT={ aberto:'Em aberto', andamento:'Em andamento', concluido:'Concluído' };
 function listaCard(d){
   const lista=((d.chamados||{}).lista)||[];
+  const CH=d.chamados||{}; const falhou=!!((d.horas||{}).erro||CH.erro||CH.erroLista);   // sem as horas, faltam os chamados antigos trabalhados no ciclo
   if(!lista.length) return `<div class="card"><h2>Chamados do ciclo</h2>
-    <div class="estado">Nenhum chamado no ciclo atual.</div></div>`;
+    <div class="estado">${falhou?'Não foi possível ler os chamados agora.':'Nenhum chamado no ciclo atual.'}</div></div>`;
   const cont={ aberto:0, andamento:0, concluido:0 };
   lista.forEach(x=>{ if(cont[x.fase]!=null) cont[x.fase]++; });
   const vis=_FASE?lista.filter(x=>x.fase===_FASE):lista;
