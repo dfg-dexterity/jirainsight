@@ -7,6 +7,8 @@
 // Configuração:
 //   TEAMS_WEBHOOK_URL  (obrigatória)  URL do webhook do canal
 //   CRON_SECRET        (opcional)     se definida, exige Authorization: Bearer <segredo>
+//                                     (única exceção: o aviso de novidades de outro app da Dexterity entra pela identidade do GitHub Actions —
+//                                      AVISOS_OIDC_REPOS / AVISOS_OIDC_DONO_ID, ver api/_lib/githubOidc.js; essa identidade não abre mais nada)
 //                                     (OBRIGATÓRIA para o ?tipo=semanal, ?tipo=rentab, ?tipo=kpis, ?tipo=roadmap-jira e ?tipo=agenda-alerta — dados por pessoa / custo e R$)
 //   ANTHROPIC_API_KEY  (p/ o resumo)  chave da API do Claude (opcional no relatório semanal)
 //   TEAMS_GESTORES_WEBHOOK_URL        canal dos gestores (cartão do relatório semanal; sem ela, não envia)
@@ -80,6 +82,7 @@ import { bqEscalaRoda, BQ_ESCALA_HORA } from './_lib/bloqueios.js';
 import { lembCfg, lembPlanoRoda, lembResumoRoda, lembLeDia, LEMB_ORCAMENTO_MS } from './_lib/lembretes.js';
 import { ajudaSincroniza, fonteDeAjuda } from './_lib/ajuda.js';
 import { rjValidaCorpo, rjSincroniza, rjAvisa } from './_lib/roadmapJira.js';
+import { ghOidcDoBearer, ghOidcValida } from './_lib/githubOidc.js';
 import { discPublico, discAlvo, discEhUtil, fotoDisc, leIdsDisc, leDisc, discCompara, discDiaSP, discHoraSP, discPendentesRetro, DISC_RETRO_TIQUE, DISC_NOITE_ATE, DISC_MEDIA_DIAS } from './_lib/disciplina.js';
 
 // O corpo é lido CRU (sem body parser) porque a assinatura HMAC do webhook de
@@ -1287,6 +1290,28 @@ export const bearerOk = (auth, segredo) => !!segredo && crypto.timingSafeEqual(s
 // ?tipo= conhecidos: um tipo explícito e desconhecido é 400 (nunca cai no ranking/cron por engano).
 const TIPOS_CONHECIDOS = new Set(['aviso', 'semanal', 'rentab', 'kpis', 'disciplina', 'bloqueios', 'ajuda', 'custos-odoo', 'roadmap-jira', 'agenda-alerta', 'prioridades', 'resumo', 'lembretes']);
 
+// ---- 📣 Aviso de melhorias (POST {aviso:{titulo,linhas[,link]}} ou GET ?tipo=aviso&dry=1) ----
+// Publica no canal "Avisos Gerais" (env TEAMS_AVISOS_WEBHOOK_URL; cai no webhook padrão se ausente) marcando todos os
+// usuários ativos do Jira. `deFora` = o pedido entrou pela identidade do GitHub de outro app (sem o CRON_SECRET): a prévia
+// (`dry`) NÃO devolve o cartão, que traz nome e e-mail de quem seria marcado — só a contagem.
+async function publicaAviso(res, av, { dry, webhook, deFora }) {
+  av = (av && typeof av === 'object') ? av : {};
+  const titulo = String(av.titulo || 'Novidades no Dexterity Hub').slice(0, 150);
+  const linhas = Array.isArray(av.linhas) ? av.linhas.map((x) => String(x).slice(0, 400)).slice(0, 12) : [];
+  if (!linhas.length && !dry) return json(res, 400, { erro: 'Envie aviso.linhas (lista com as melhorias).' });
+  const wAv = process.env.TEAMS_AVISOS_WEBHOOK_URL || webhook;
+  if (!wAv && !dry) return json(res, 200, { enviado: false, erro: 'TEAMS_AVISOS_WEBHOOK_URL não configurada — crie um fluxo/webhook de entrada no canal Avisos Gerais e defina a env na Vercel.' });
+  let mencoes = [];
+  try {
+    const us = await jiraUsuariosAtivos();
+    mencoes = Object.values(us || {}).filter((u) => u.email).slice(0, 40).map((u) => ({ id: u.email, nome: u.nome || u.email }));
+  } catch (e) { /* sem menções é melhor que não avisar */ }
+  const cartao = cartaoAviso(titulo, linhas, String(av.link || 'https://jirainsight.vercel.app'), mencoes);
+  if (dry) return json(res, 200, { enviado: false, dry: true, mencionados: mencoes.length, ...(deFora ? {} : { cartao }) });
+  const env = await enviaCartao(wAv, cartao);
+  return json(res, 200, { enviado: env.ok, status: env.status, mencionados: mencoes.length, ...(env.ok ? {} : { erro: env.erro }) });
+}
+
 export default async function handler(req, res) {
   try {
     const q = req.query || {};
@@ -1324,7 +1349,18 @@ export default async function handler(req, res) {
         usuario: { nome: String(q.nome || 'Teste'), email: String(q.email || '') } });
     }
 
-    if (segredo && !bearerOk(auth, segredo)) return json(res, 401, { erro: 'Não autorizado.' });
+    // 🪪 Sem o CRON_SECRET só passa UMA coisa: o aviso de novidades de outro app da Dexterity, quando o workflow dele se
+    // identifica pelo token que o GitHub assina para aquela execução (`api/_lib/githubOidc.js`: o workflow de novidades do
+    // repositório permitido, na main). Esse pedido é respondido dentro deste `if` — não chega a NENHUMA outra rota.
+    if (segredo && !bearerOk(auth, segredo)) {
+      const ehAviso = req.method === 'POST' && corpo && typeof corpo === 'object' && corpo.aviso && typeof corpo.aviso === 'object' && !Array.isArray(corpo.aviso);
+      const tokenGh = ehAviso ? ghOidcDoBearer(auth) : '';
+      const oidc = tokenGh ? await ghOidcValida(tokenGh) : null;
+      if (!oidc || !oidc.ok) return json(res, 401, { erro: 'Não autorizado.', ...(oidc && (oidc.assinado || oidc.motivo === 'sem-chaves') ? { motivo: oidc.motivo } : {}) });
+      console.log(`[aviso] pedido de ${oidc.repo} (${oidc.evento}, execução ${oidc.execucao || '?'}) aceito pela identidade do GitHub`);
+      // Responde AQUI: o pedido que entrou pela identidade nunca desce para os outros ramos, entrem eles antes ou depois do aviso.
+      return await publicaAviso(res, corpo.aviso, { dry, webhook: process.env.TEAMS_WEBHOOK_URL || '', deFora: true });
+    }
     if (q.tipo !== undefined && q.tipo !== '' && !TIPOS_CONHECIDOS.has(String(q.tipo))) return json(res, 400, { erro: `tipo desconhecido: ${String(q.tipo).slice(0, 40)}.` });
     const webhook = process.env.TEAMS_WEBHOOK_URL || '';
 
@@ -1332,23 +1368,7 @@ export default async function handler(req, res) {
     // Publica no canal "Avisos Gerais" (env TEAMS_AVISOS_WEBHOOK_URL; cai no webhook
     // padrão se ausente) marcando todos os usuários ativos do Jira.
     const b = (corpo && typeof corpo === 'object') ? corpo : {};
-    if (b.aviso || q.tipo === 'aviso') {
-      const av = b.aviso || {};
-      const titulo = String(av.titulo || 'Novidades no Dexterity Hub').slice(0, 150);
-      const linhas = Array.isArray(av.linhas) ? av.linhas.map((x) => String(x).slice(0, 400)).slice(0, 12) : [];
-      if (!linhas.length && !dry) return json(res, 400, { erro: 'Envie aviso.linhas (lista com as melhorias).' });
-      const wAv = process.env.TEAMS_AVISOS_WEBHOOK_URL || webhook;
-      if (!wAv && !dry) return json(res, 200, { enviado: false, erro: 'TEAMS_AVISOS_WEBHOOK_URL não configurada — crie um fluxo/webhook de entrada no canal Avisos Gerais e defina a env na Vercel.' });
-      let mencoes = [];
-      try {
-        const us = await jiraUsuariosAtivos();
-        mencoes = Object.values(us || {}).filter((u) => u.email).slice(0, 40).map((u) => ({ id: u.email, nome: u.nome || u.email }));
-      } catch (e) { /* sem menções é melhor que não avisar */ }
-      const cartao = cartaoAviso(titulo, linhas, String(av.link || 'https://jirainsight.vercel.app'), mencoes);
-      if (dry) return json(res, 200, { enviado: false, dry: true, mencionados: mencoes.length, cartao });
-      const env = await enviaCartao(wAv, cartao);
-      return json(res, 200, { enviado: env.ok, status: env.status, mencionados: mencoes.length, ...(env.ok ? {} : { erro: env.erro }) });
-    }
+    if (b.aviso || q.tipo === 'aviso') return await publicaAviso(res, b.aviso || {}, { dry, webhook, deFora: false });
 
     // ---- 📊 Relatório semanal, chamada manual: ?tipo=semanal&fase=foto|envio[&dry=1][&semana=AAAA-MM-DD] ----
     // Não depende do TEAMS_WEBHOOK_URL (tem canais próprios), mas EXIGE o CRON_SECRET: sem a env
