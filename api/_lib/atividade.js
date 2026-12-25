@@ -5,7 +5,8 @@
 //
 // Página a página (R295): cada página do Jira (com changelog e comentários inteiros) vira registros pequenos assim que chega
 // (compactaIssue) e é solta; no fim, montaAtividade percorre os registros NA ORDEM da busca e devolve o mesmo resultado de sempre.
-// A janela é lida em fatias de dias, algumas ao mesmo tempo. As fatias são intervalos encostados ("updated" >= A e < B, o B de uma é o
+// A janela é lida em fatias de dias, algumas ao mesmo tempo, e a ÚLTIMA (a que contém "agora") sozinha, só depois de todas as outras:
+// ticket atualizado durante a leitura sai da fatia antiga e passa para a última — lida antes, ele sumiria das duas. As fatias são intervalos encostados ("updated" >= A e < B, o B de uma é o
 // A da seguinte) entre os dois limites da busca única: seja qual for o fuso do perfil da conta de serviço, cada ticket cai em uma só.
 //   ATIVIDADE_FATIA_DIAS (padrão 1) · 0 = uma busca só, com os mesmos pedidos de antes
 //   ATIVIDADE_PARALELO   (padrão 4) · fatias por vez
@@ -116,7 +117,8 @@ function montaAtividade(minis) {
 // maxPages = teto de páginas de 100 issues — o 📊 relatório semanal passa um teto menor
 // para caber nos 60 s do cron e marca `truncado` quando bate nele; ctl = orçamento e medidor da rota).
 // Devolve { eventos, pessoas, projetos, resumos, concluidasTotal, concluidasPorProjeto, totalIssues, paginas, truncado }.
-// Fatia que falha rejeita tudo: nunca volta uma atividade pela metade.
+// Fatia que falha rejeita tudo: nunca volta uma atividade pela metade. Só não conta a falha DEPOIS do teto de tickets — uma busca
+// única nem chegaria a pedir aquilo —, por isso ela espera a vez da fatia: as anteriores terminam, as seguintes não são mais pedidas.
 export async function coletaAtividade(r) {
   const inicio = new Date(r.startISO).getTime();
   const fim = new Date(r.endISO).getTime();
@@ -136,11 +138,13 @@ export async function coletaAtividade(r) {
   // `minis` = o começo contínuo da leitura: só entram as fatias já lidas sem nenhuma anterior faltando.
   const minis = [];
   const vistas = new Set();
-  const lidas = new Map();       // fatias que chegaram antes da vez: índice -> { lista, pages, truncado }
+  const lidas = new Map();       // fatias que chegaram antes da vez: índice -> { lista, pages, truncado, erro }
   let vez = 0;
   let truncado = false;
   let paginas = 0;
-  let parou = false;             // passou do teto ou uma fatia falhou: nenhum pedido novo
+  let parou = false;             // passou do teto ou a leitura falhou: nenhum pedido novo
+  let falhou = Infinity;         // a primeira fatia que falhou: o que vem depois dela não será usado
+  const sobra = (i) => parou || i > falhou;
   const aceita = () => {
     for (; !parou && lidas.has(vez); vez += 1) {
       const f = lidas.get(vez);
@@ -149,14 +153,17 @@ export async function coletaAtividade(r) {
       const novas = f.lista.filter((m) => !vistas.has(m.k));
       for (const m of novas) { vistas.add(m.k); minis.push(m); }
       paginas += f.pages;
+      // O que chegou antes da falha já enche o teto? Então ela não interessa. Senão, a leitura inteira falha.
+      if (f.erro && minis.length < teto) { parou = true; lidas.clear(); throw f.erro; }
       // Fatia cortada: o que vem depois deixaria um buraco no meio.
-      truncado = f.truncado || minis.length > teto;
+      truncado = !!f.erro || f.truncado || minis.length > teto;
       if (truncado) { parou = true; lidas.clear(); }
     }
   };
-  await emParalelo(fatias, lerEnv('ATIVIDADE_PARALELO', 4), async ([de, ate], i) => {
-    if (parou) return;
+  const leFatia = async ([de, ate], i) => {
+    if (sobra(i)) return;
     const lista = [];
+    let lida;
     try {
       const { pages, truncado: cortada } = await jiraSearchAll({
         jql: `updated >= "${de}" AND updated < "${ate}" ORDER BY updated ASC`,
@@ -166,18 +173,23 @@ export async function coletaAtividade(r) {
         maxPages,
         ctl: r.ctl,
         porPagina: (issues) => {
-          if (parou) throw new Error('leitura interrompida');   // não pede a próxima página; tratado logo abaixo
+          if (sobra(i)) throw new Error('leitura interrompida');   // não pede a próxima página; tratado logo abaixo
           for (const it of issues) lista.push(compactaIssue(it, naJanela));
         },
       });
-      lidas.set(i, { lista, pages, truncado: cortada });
-      aceita();
-    } catch (e) {
-      if (parou) return;         // sobra: o teto já foi passado, ou a primeira falha já rejeitou a leitura
-      parou = true;
-      throw e;
+      lida = { lista, pages, truncado: cortada };
+    } catch (erro) {
+      if (sobra(i)) return;
+      falhou = i;
+      lida = { lista, pages: 0, truncado: false, erro };
     }
-  }, { fila: filaJira() });
+    lidas.set(i, lida);
+    aceita();
+  };
+  const ultima = fatias.length - 1;
+  const o = { fila: filaJira() };
+  await emParalelo(fatias.slice(0, ultima), lerEnv('ATIVIDADE_PARALELO', 4), leFatia, o);
+  await emParalelo([fatias[ultima]], 1, (f) => leFatia(f, ultima), o);
 
   if (minis.length > teto) minis.length = teto;
   return {

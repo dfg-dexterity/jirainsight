@@ -18,6 +18,7 @@ export const REDE_DEPS = {
 
 export const REDE_REFAZ = 2;                // quantas vezes um 429 (ou 503 com Retry-After) é refeito
 export const REDE_ESPERA_MAX_MS = 15_000;   // origem que pede mais do que isto: desiste na hora, com o motivo
+export const REDE_ESPERA_SEM_ORC_MS = 5000; // sem orçamento (crons, fotos, bot): soma das esperas de UM pedido — o tique do cron tem 60 s
 const REDE_FOLGA_MS = 1000;                 // depois da espera ainda tem de sobrar isto no orçamento
 const PRAZO_TETO_MS = 2 ** 31 - 1;          // o maior tempo que um temporizador do Node aceita
 
@@ -67,6 +68,7 @@ export async function pedeJson(url, init, o) {
   const { origem = 'Jira', prazoMs, ctl } = o || {};
   const orc = ctl && ctl.orc; const med = ctl && ctl.med;
   const conta = med && (origem === 'Clockwork' ? med.cw : med.jira);
+  let esperado = 0;
   for (let refeitas = 0; ; refeitas += 1) {
     const resta = orc ? orc.resta() : Infinity;
     if (resta <= 0) throw new ErroOrigem(`tempo esgotado — a leitura passou do tempo que tinha antes de consultar o ${origem}.`, { codigo: 'prazo', origem });
@@ -92,10 +94,11 @@ export async function pedeJson(url, init, o) {
     } finally {
       if (conta) { conta.n += 1; conta.ms += Math.max(0, REDE_DEPS.agora() - t0); }
     }
-    const cabe = pausa <= REDE_ESPERA_MAX_MS && (!orc || pausa + REDE_FOLGA_MS < orc.resta());
+    const cabe = pausa <= REDE_ESPERA_MAX_MS && (orc ? pausa + REDE_FOLGA_MS < orc.resta() : esperado + pausa <= REDE_ESPERA_SEM_ORC_MS);
     if (refeitas >= REDE_REFAZ || !cabe) {
       throw new ErroOrigem(`${origem}: limite de requisições (${status}) — aguarde alguns segundos e tente de novo.`, { codigo: 'limite', origem, status });
     }
+    esperado += pausa;
     await REDE_DEPS.espera(pausa);
   }
 }

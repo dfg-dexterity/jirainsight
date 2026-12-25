@@ -165,10 +165,13 @@ export async function cacheLe(ctx, ck, nocache) {
   return e.v;
 }
 // Grava o cache com o instante em que o PEDIDO começou (conservador: uma leitura longa não "rejuvenesce" o dado) e fecha o
-// estado do cabeçalho X-JI-Marcas. `minutos` ausente = TTL padrão do util.
+// estado do cabeçalho X-JI-Marcas. `minutos` ausente = TTL padrão do util. Se o cache já tem uma leitura que começou DEPOIS desta
+// (um ↻ que terminou antes), ela fica: o pedido recebe o que leu, mas não troca o dado novo pelo velho.
 export async function cacheGrava(ctx, ck, payload, minutos) {
   const m = await ctx.marcasP;
   if (m && m.ok) ctx.marcasOk = true;
+  const atual = cacheGetMeta(ck);
+  if (atual && atual.em > ctx.t0) return payload;
   return minutos ? cacheSetTTL(ck, payload, minutos, ctx.t0) : cacheSet(ck, payload, ctx.t0);
 }
 

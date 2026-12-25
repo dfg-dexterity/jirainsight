@@ -250,6 +250,15 @@ export function filaJira() {
   return _filaJira.fila;
 }
 
+// Um lote (até 100 ids ou chaves). O Jira pode devolver páginas menores que 100: lê até o fim, e o que ainda vier cortado é ERRO —
+// ticket faltando viraria projeto "—" em silêncio. Com páginas cheias os pedidos são os mesmos.
+const LOTE_PAGINAS_MAX = 10;
+async function buscaLote(campo, lote, fields, ctl) {
+  const r = await jiraSearchAll({ jql: `${campo} in (${lote.join(',')})`, fields, pageSize: 100, maxPages: LOTE_PAGINAS_MAX, ctl });
+  if (r.truncado) throw new Error(`Jira: a busca de ${lote.length} tickets voltou incompleta (${r.issues.length} em ${r.pages} páginas).`);
+  return r;
+}
+
 // O resolvedor por trás do jiraResolveIssues: recebe os ids AOS POUCOS (as páginas do Clockwork) e busca enquanto o resto chega.
 //   add(ids, { fecha }) — tira os repetidos na ordem de chegada; sai um lote a cada 100 ids novos, até JIRA_PARALELO por vez. O lote
 //                         incompleto só sai com fecha:true (provável última página) ou no fim().
@@ -261,14 +270,7 @@ function resolvedorIssues(ctl) {
   const vistos = new Set(); let espera = []; const lotes = []; let parou = false;
   const despacha = () => {
     const lote = espera.slice(0, 100); espera = espera.slice(100);
-    // maxPages 2 cobre o caso raro de o Jira devolver uma página menor que 100.
-    const busca = async () => (parou ? { issues: [] } : jiraSearchAll({
-      jql: `id in (${lote.join(',')})`,
-      fields: ['project', 'issuetype', 'summary', 'parent', ...CAMPOS_AMS_IDS],
-      pageSize: 100,
-      maxPages: 2,
-      ctl,
-    }));
+    const busca = async () => (parou ? { issues: [] } : buscaLote('id', lote, ['project', 'issuetype', 'summary', 'parent', ...CAMPOS_AMS_IDS], ctl));
     const p = vez.roda(() => (comum ? comum.roda(busca) : busca()));
     p.catch(() => { parou = true; });   // tratado já na criação: ninguém espera por ele antes do fim()
     lotes.push(p);
@@ -331,7 +333,7 @@ async function montaResolvidos(resultados, { limite, comum, ctl }) {
     const epicoDoPai = {};
     const lotesPai = [];
     for (let i = 0; i < paisKeys.length; i += 100) lotesPai.push(paisKeys.slice(i, i + 100));
-    const rs = await emParalelo(lotesPai, limite, (lote) => jiraSearchAll({ jql: `key in (${lote.join(',')})`, fields: ['parent', 'summary', 'issuetype', ...CAMPOS_AMS_IDS], pageSize: 100, maxPages: 2, ctl }), { fila: comum });
+    const rs = await emParalelo(lotesPai, limite, (lote) => buscaLote('key', lote, ['parent', 'summary', 'issuetype', ...CAMPOS_AMS_IDS], ctl), { fila: comum });
     for (const { issues } of rs) {
       for (const it of issues) {
         const fp = it.fields || {}; const par = fp.parent; epicoDoPai[it.key] = (par && par.key) || '';
@@ -428,6 +430,8 @@ export async function clockworkRaw(startDate, endDate, opts) {
     });
     const r = await pedeJson(`${CW_BASE}/worklogs?${qs}`, { headers }, { origem: 'Clockwork', prazoMs: lerEnv('CLOCKWORK_PRAZO_MS', 60000), ctl });
     if (!r.ok) throw new Error(`Clockwork ${r.status}: ${r.texto.slice(0, 400)}`);
+    // Só a lista vazia encerra a leitura: um 200 com outra coisa (aviso, erro em JSON) contado como fim daria horas a menos sem aviso.
+    if (!Array.isArray(r.dados)) throw new Error('Clockwork: resposta inesperada (não é uma lista de apontamentos).');
     return r.dados;
   };
   const paralelo = Math.max(1, Math.floor(lerEnv('CLOCKWORK_PARALELO', 3)));
@@ -445,7 +449,7 @@ export async function clockworkRaw(startDate, endDate, opts) {
     const onda = Array.from({ length: largura }, (_, i) => { const p = pede(inicio + i * L); p.catch(() => {}); return p; });
     for (const p of onda) {
       const lote = await p;
-      if (!Array.isArray(lote) || lote.length === 0) return out;
+      if (lote.length === 0) return out;
       const pri = lote[0] || {}; const ult = lote[lote.length - 1] || {};
       const assinatura = `${lote.length}:${pri.id || pri.started || ''}:${ult.id || ult.started || ''}`;
       if (assinatura === assinaturaAnterior) return out;
