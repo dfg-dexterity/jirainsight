@@ -243,6 +243,7 @@ function inboxPlanoDecisoes(){
 }
 function inboxZeraPd(){   // trocou/esqueceu a identidade: nada da pessoa anterior fica
   try{ const mp=estado.minhasemana||{}; mp.decisoes=[]; mp.meu={}; mp.meuB={}; if(estado.inbox) estado.inbox.pdVistos=new Set(); }catch(e){}
+  try{ if(typeof mphZera==='function') mphZera(); }catch(e){}   // 💬 resposta ao gestor em edição (04b)
 }
 function inboxPend(){
   const conv=(estado.apontar.convites||[]).length;
@@ -329,6 +330,7 @@ function renderInbox(){
   // (até "✓ Visto", abrir ou 7 dias). Texto de fora (nome, comentário) só por esc/escA.
   const secPd=pds.length?`<div class="card full" id="ib-pd">
     <h2>📋 Seu planejamento — decisão do gestor <span>o plano que você enviou foi respondido</span></h2>
+    ${typeof mphAbre==='function'?'<button class="lnk-btn ib-pd-hist" data-mph-abre="1">🕓 Histórico das decisões</button>':''}
     <div class="cv-lista">${pds.map(d=>{ const dev=d.status==='devolvido'; const s=isoSemana(d.semana);
       return `<div class="cv-row ib-pd-row" data-ib-pd="${escA(d.chave)}">
         <span class="badge ib-pd-st ${dev?'dev':'apr'}">${dev?'↩ Devolvido':'✅ Aprovado'}</span>
@@ -337,9 +339,11 @@ function renderInbox(){
         ${(d.versao||1)>1?`<span class="badge" data-tip="Versão do plano">v${esc(d.versao)}</span>`:''}
         <span class="spacer"></span>
         <button class="btn primario" data-ib-pd-abre="${escA(d.semana)}" data-ib-pd-k="${escA(d.chave)}">${dev?'Corrigir e reenviar →':'Abrir o plano →'}</button>
+        ${typeof mphInboxBotoesHTML==='function'?mphInboxBotoesHTML(d):''}
         ${dev?`<button class="btn" data-ib-pd-visto="${escA(d.chave)}" data-tip="Dispensa este aviso do SEU Inbox (o plano continua devolvido até você reenviar)">✕</button>`
              :`<button class="btn" data-ib-pd-visto="${escA(d.chave)}">✓ Visto</button>`}
         ${d.comentario?`<div class="ib-pd-q">“${esc(d.comentario)}”</div>`:''}
+        ${typeof mphInboxRespostaHTML==='function'?mphInboxRespostaHTML(d):''}
       </div>`; }).join('')}</div>
   </div>`:'';
   // 🧭 Pendências de projeto — o gerente pediu atualização (tela 🧭 Pendências do projeto): abre a lista já

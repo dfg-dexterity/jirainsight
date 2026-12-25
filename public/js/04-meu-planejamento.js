@@ -333,6 +333,7 @@ function renderMinhaSemana(){
       ${st==='enviado'?`<span class="mp-dim">Enviado${p&&p.enviadoEm?` em ${esc(fmtBR((p.enviadoEm||'').slice(0,10)))}`:''} · versão ${(p&&p.versao)||1} — edição bloqueada enquanto aguarda decisão.</span>
         <button class="mp-btn" data-mp-retirar="1">Retirar envio</button>`:''}
       ${st==='aprovado'?'<button class="mp-btn" data-mp-reabrir="1">Reabrir planejamento</button>':''}
+      ${typeof mphAbre==='function'?`<button class="mp-lnk" data-mph-abre="1" data-mph-sem="${escA(w)}">🕓 Histórico das decisões</button>`:''}
       ${legado.length?`<button class="mp-lnk" data-mp-legado="1">Modelo anterior desta semana (${legado.length} itens, somente leitura)</button>`:''}
     </div>
   </div>`;
