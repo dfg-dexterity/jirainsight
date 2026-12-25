@@ -10,7 +10,8 @@
 import {
   cacheGet, cacheSetTTL, jiraSearchAll, jiraBase, jiraAuthHeader, json, configCompartilhada,
 } from './_lib/util.js';
-import { medeResposta, cacheLe, cacheGrava } from './_lib/marcas.js';
+import { medeResposta, cacheLe, cacheGrava, cacheOuCalcula, ctlDaRota } from './_lib/marcas.js';
+import { dentroDoOrcamento, erroHttp } from './_lib/rede.js';
 
 import { bqLista, bqEstado, bqComentarios, bqCampoFlag, bqNoIdx, bqFlagLigado } from './_lib/bloqueios.js';
 
@@ -758,57 +759,57 @@ export default async function handler(req, res) {
     const ate = RE_DATA.test(q.ate || '') ? q.ate : hojeSP();
     const semVenc = q.incluirSemVenc === '1';          // também trazer chamados SEM data de vencimento
     const ck = `venc:${ate}:${semVenc ? 'sv' : 'nv'}`;
-    {
-      const cached = await cacheLe(ctx, ck, q.nocache === '1');
-      if (cached) return json(res, 200, cached);
-    }
+    const payload = await cacheOuCalcula(ctx, ck, q.nocache === '1', async () => {
+      const ctl = ctlDaRota(ctx, 'ROTA_ORCAMENTO_MS', 50000);   // abaixo dos 60 s da função (vercel.json)
+      // Vencidos/vencendo até a data; opcionalmente também os SEM vencimento (para programar).
+      const filtroVenc = semVenc ? `(duedate <= "${ate}" OR duedate IS EMPTY)` : `duedate <= "${ate}"`;
+      const { issues, truncado } = await jiraSearchAll({
+        jql: `${filtroVenc} AND statusCategory != Done ORDER BY duedate ASC`,
+        fields: ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'priority', 'timespent', 'updated', 'timeoriginalestimate', 'parent'],
+        pageSize: 100,
+        maxPages: 5,                       // até 500 chamados em aberto
+        ctl,
+      });
 
-    // Vencidos/vencendo até a data; opcionalmente também os SEM vencimento (para programar).
-    const filtroVenc = semVenc ? `(duedate <= "${ate}" OR duedate IS EMPTY)` : `duedate <= "${ate}"`;
-    const { issues, truncado } = await jiraSearchAll({
-      jql: `${filtroVenc} AND statusCategory != Done ORDER BY duedate ASC`,
-      fields: ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'priority', 'timespent', 'updated', 'timeoriginalestimate', 'parent'],
-      pageSize: 100,
-      maxPages: 5,                       // até 500 chamados em aberto
-    });
-
-    const projetos = {};                 // key -> {nome,categoria}
-    const tickets = issues.map((it) => {
-      const f = it.fields || {};
-      const proj = f.project || {};
-      const pk = proj.key || '—';
-      if (!projetos[pk]) {
-        projetos[pk] = {
-          nome: proj.name || pk,
-          categoria: (proj.projectCategory && proj.projectCategory.name) || 'Sem categoria',
+      const projetos = {};                 // key -> {nome,categoria}
+      const tickets = issues.map((it) => {
+        const f = it.fields || {};
+        const proj = f.project || {};
+        const pk = proj.key || '—';
+        if (!projetos[pk]) {
+          projetos[pk] = {
+            nome: proj.name || pk,
+            categoria: (proj.projectCategory && proj.projectCategory.name) || 'Sem categoria',
+          };
+        }
+        const ass = f.assignee || {};
+        return {
+          k: it.key,
+          resumo: f.summary || '',
+          p: pk,
+          t: (f.issuetype && f.issuetype.name) || '—',
+          tIcon: (f.issuetype && f.issuetype.iconUrl) || '',   // ícone do tipo (épico/tarefa/bug…) no Jira
+          status: (f.status && f.status.name) || '—',
+          venc: f.duedate || '',
+          respId: ass.accountId || '',
+          resp: ass.displayName || '',
+          prio: (f.priority && f.priority.name) || '',
+          prioIcon: (f.priority && f.priority.iconUrl) || '',  // ícone da prioridade no Jira
+          seg: Number(f.timespent || 0),   // segundos já apontados no ticket (total)
+          up: f.updated || '',             // última atividade (qualquer alteração no ticket)
+          est: Number(f.timeoriginalestimate || 0),  // estimativa original (segundos), se houver
+          pai: (f.parent && f.parent.key) || '',     // épico/pai (para o "Ajustar épicos" e a 🧩 cadeia do Apontar)
+          sub: !!(f.issuetype && f.issuetype.subtask),
+          n: nivelDe(f.issuetype),                   // nível na hierarquia do Jira: -1 sub-tarefa · 0 tarefa/história · 1 épico
         };
-      }
-      const ass = f.assignee || {};
-      return {
-        k: it.key,
-        resumo: f.summary || '',
-        p: pk,
-        t: (f.issuetype && f.issuetype.name) || '—',
-        tIcon: (f.issuetype && f.issuetype.iconUrl) || '',   // ícone do tipo (épico/tarefa/bug…) no Jira
-        status: (f.status && f.status.name) || '—',
-        venc: f.duedate || '',
-        respId: ass.accountId || '',
-        resp: ass.displayName || '',
-        prio: (f.priority && f.priority.name) || '',
-        prioIcon: (f.priority && f.priority.iconUrl) || '',  // ícone da prioridade no Jira
-        seg: Number(f.timespent || 0),   // segundos já apontados no ticket (total)
-        up: f.updated || '',             // última atividade (qualquer alteração no ticket)
-        est: Number(f.timeoriginalestimate || 0),  // estimativa original (segundos), se houver
-        pai: (f.parent && f.parent.key) || '',     // épico/pai (para o "Ajustar épicos" e a 🧩 cadeia do Apontar)
-        sub: !!(f.issuetype && f.issuetype.subtask),
-        n: nivelDe(f.issuetype),                   // nível na hierarquia do Jira: -1 sub-tarefa · 0 tarefa/história · 1 épico
-      };
-    });
-    const pais = await resolvePais(issues);    // 🧩 todos os ancestrais (até 4 níveis), para o caminho "Épico › História › este"
+      });
+      const pais = await dentroDoOrcamento(resolvePais(issues), ctl.orc);    // 🧩 todos os ancestrais (até 4 níveis), para o caminho "Épico › História › este"
 
-    const payload = { meta: { ate, hoje: hojeSP(), total: tickets.length, truncado, semVenc }, projetos, tickets, pais };
-    return json(res, 200, await cacheGrava(ctx, ck, payload, 5));   // TTL curto: tela de ação
+      return { meta: { ate, hoje: hojeSP(), total: tickets.length, truncado, semVenc }, projetos, tickets, pais };
+    }, 5);   // TTL curto: tela de ação
+    return json(res, 200, payload);
   } catch (err) {
-    return json(res, 500, { erro: String(err && err.message ? err.message : err) });
+    const { status, corpo } = erroHttp(err);
+    return json(res, status, corpo);
   }
 }

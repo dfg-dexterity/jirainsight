@@ -26,6 +26,7 @@ export async function coletaAtividade(r) {
     expand: 'changelog',
     pageSize: 100,
     ...(r.maxPages > 0 ? { maxPages: r.maxPages } : {}),
+    ctl: r.ctl,   // orçamento e medidor da rota (opcional)
   });
 
   const eventos = [];            // {k,p,t,a,e,d}

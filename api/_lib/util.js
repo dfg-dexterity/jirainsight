@@ -538,7 +538,7 @@ export async function worklogsEnriquecidos(startDate, endDate, opts) {
 const idDaLinha = (w) => String((w.issue && (w.issue.id || w.issueId)) || w.issueId || '');
 
 // Chaves de projeto válidas, em maiúsculas e sem repetição. Nenhuma = erro.
-function chavesDeProjeto(lista) {
+export function chavesDeProjeto(lista) {
   const l = [...new Set((Array.isArray(lista) ? lista : []).map((k) => String(k || '').trim().toUpperCase()).filter((k) => /^[A-Z][A-Z0-9_]*$/.test(k)))];
   if (!l.length) throw new Error('worklogsEnriquecidos: projetos sem chave válida');
   return l;

@@ -149,6 +149,16 @@ export function emVoo(chave, fn) {
   return p;
 }
 
+// `promessa` ou, se o orçamento da rota acabar antes, ErroOrigem 'prazo'. Para trabalho que não recebe o `ctl` (o que já saiu termina
+// sozinho, com o erro dele tratado pelo race).
+export function dentroDoOrcamento(promessa, orc, origem = 'Jira') {
+  let t;
+  const estouro = new Promise((_, falha) => {
+    t = setTimeout(() => falha(new ErroOrigem(`tempo esgotado — a leitura passou do tempo que tinha consultando o ${origem}.`, { codigo: 'prazo', origem })), Math.min(PRAZO_TETO_MS, orc.resta()));
+  });
+  return Promise.race([promessa, estouro]).finally(() => clearTimeout(t));
+}
+
 // Erro → resposta da rota. O que não é ErroOrigem responde como sempre: 500 { erro }.
 const HTTP_DO_CODIGO = { prazo: 504, limite: 503, rede: 502 };
 export function erroHttp(err) {
