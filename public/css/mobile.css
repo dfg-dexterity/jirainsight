@@ -319,8 +319,9 @@
   .ib-tela .ib-pd-row>.btn{min-height:44px;box-sizing:border-box}
   .ib-tela .ib-pd-q{flex:1 1 100%;font-size:13px}
   /* 🕓 histórico do plano e 💬 resposta (R307) */
-  .ib-tela .ib-pd-hist{min-height:44px}
+  .ib-tela .ib-pd-hist,.ib-tela .ib-pd-row>[data-mph-abre]{min-height:44px;min-width:44px}
   .ms-tela .mp-acoes>[data-mph-abre]{min-height:44px;padding:0 8px}
+  :is(.ms-tela,.plr-tela) .mp-btn[data-mph-abre],.ms-tela #mph-resps .mp-btn{min-height:44px}
   #modal-body .mph .mp-btn{min-height:44px;min-width:44px;box-sizing:border-box}
   #modal-body #mph-form .mp-form-acoes>.mp-btn{flex:1 1 100%}
 

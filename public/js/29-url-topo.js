@@ -71,6 +71,7 @@ function leURL(){
   if(vURL==='statusrep'&&estado.srr&&/^\d{4}-\d{2}-\d{2}$/.test(p.get('srw')||'')) estado.srr.ver=p.get('srw');   // 📌 registro semanal aberto (a segunda da semana)
   if(['exec','gestor','minha','proj'].includes(p.get('paud'))) estado.planrel.aud=p.get('paud');
   if(vURL==='minhasemana'&&/^\d{4}-\d{2}-\d{2}$/.test(p.get('w')||'')&&estado.minhasemana){ const mp=estado.minhasemana; mp.w=semChave(p.get('w')); mp.aba='plano'; }   // 📋 Meu Planejamento: a semana do link (aviso de aprovação/devolução no Teams ou no push)
+  if(vURL==='minhasemana'&&p.get('mpa')==='aprovacoes'&&estado.minhasemana) estado.minhasemana.aba='aprovacoes';   // 💬 aviso de resposta a uma decisão (Teams/push) → aba Aprovações
   if(vURL==='cockpit'&&estado.cockpit){ const ck=estado.cockpit;   // 🧭 Meus projetos: cke=t (👥 Todos) · ckc categoria · ckg gerente · cko ordem — nomes próprios, não disputam cat/proj
     if(p.get('cke')==='t') ck.escopo='todos';
     if(/^[A-Z]{2,5}$/.test(p.get('ckc')||'')) ck.cat=p.get('ckc');

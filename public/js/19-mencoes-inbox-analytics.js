@@ -447,6 +447,7 @@ function renderInbox(){
         <span class="badge" data-tip="Total planejado na semana">${mpH(p.total)}</span>
         ${p.enviadoEm?`<span class="badge" data-tip="Enviado em">📨 ${esc(fmtBR((p.enviadoEm||'').slice(0,10)))}</span>`:''}
         ${(p.versao||1)>1?`<span class="badge" data-tip="Plano reenviado após devolução">v${p.versao}</span>`:''}
+        ${p.conversa&&(p.conversa.respostas||[]).length?'<span class="badge" data-mph-badge="1" data-tip="A pessoa respondeu à última decisão deste plano — a resposta está nas aprovações">💬 respondeu</span>':''}
         <span class="spacer"></span>
         <button class="btn primario" data-ib-plano="1">Revisar e decidir →</button>
       </div>`; }).join('')}</div>

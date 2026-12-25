@@ -242,7 +242,34 @@ function mphInboxBotoesHTML(d){
 }
 function mphInboxRespostaHTML(d){
   const u=d.ultimaResposta; if(!u) return '';
-  return `<div class="ib-pd-resp">💬 Você respondeu em ${esc(mphQuando(u.em,true))}: “${esc(u.texto)}”${d.respostas>1?` · ${esc(d.respostas)} respostas`:''}</div>`;
+  return `<div class="ib-pd-resp">💬 Você respondeu em ${esc(mphQuando(u.em,true))}: “${esc(u.texto)}${String(u.texto||'').length>=200?'…':''}”${d.respostas>1?` · ${esc(d.respostas)} respostas`:''}</div>`;
+}
+
+// ---- trechos usados pelo gestor: Aprovações e 👤 análise da pessoa (04) ----
+function mphBotaoHTML(acc, nome, sem, rot){
+  return `<button class="mp-btn" data-mph-abre="1" data-mph-acc="${escA(acc)}" data-mph-nome="${escA(nome||'')}" data-mph-sem="${escA(sem||'')}">${esc(rot)}</button>`;
+}
+// A última decisão do plano e o que a pessoa respondeu a ela. Sem conversa (ou com a leitura falha: conversa null) o cartão fica como sempre.
+function mphConversaHTML(pl){
+  const c=pl.conversa; if(!c||!c.decisao) return ''; const d=c.decisao, rs=c.respostas||[];
+  if(d.status!=='devolvido'&&!rs.length) return '';
+  return `<div class="mph-conv" data-mph-conv="${escA(pl.id)}">
+    <div class="mph-ev" data-mph-t="${escA(d.status)}"><div class="mph-ev-h"><b>${d.status==='devolvido'?'↩ Devolvido antes':'✅ Aprovado antes'}</b> <span class="mp-dim">por ${esc(d.por||'gestor')} · ${esc(mphQuando(d.em))}</span></div>${d.comentario?`<div class="mph-q">${esc(d.comentario)}</div>`:''}</div>
+    ${rs.map(r=>`<div class="mph-ev" data-mph-t="resposta"><div class="mph-ev-h"><b>💬 ${esc(r.por||pl.nome||'A pessoa')} respondeu</b> <span class="mp-dim">${esc(mphQuando(r.em))}</span></div><div class="mph-q">${esc(r.texto)}</div></div>`).join('')}
+  </div>`;
+}
+// null = não consegui ler (diz isso); lista vazia = sem cartão.
+function mphRespostasCardHTML(lista){
+  if(lista&&!lista.length) return '';
+  return `<div class="card full mp-card" id="mph-resps"><h2>💬 Respostas recentes <span>o que o time respondeu às decisões nos últimos 14 dias</span></h2>
+    ${lista?lista.map(r=>{ const s=isoSemana(r.semana); const nome=r.nome||nomePessoaDe(r.accountId); const d=r.decisao;
+      const sobre=d?`respondeu à ${d.status==='aprovado'?'aprovação':'devolução'} ${r.minha?'que você fez':`de ${esc(d.por||'gestor')}`}`:'respondeu';
+      return `<div class="mph-resp-row" data-mph-r="${escA(r.chave)}">
+        <div class="mph-ev-h"><b>${esc(nome)}</b> <span class="mp-dim">${sobre} · ${esc(mphQuando(r.em))}</span></div>
+        <div class="mph-q">${esc(r.texto)}</div>
+        <div class="mph-resp-pe"><span class="badge">Semana ${s.num}/${s.ano} · ${esc(fmtBR(r.semana))}</span> <span class="badge" data-tip="Situação do plano agora">${esc(MP_STATUS[r.statusPlano]||r.statusPlano)}</span><span class="spacer"></span>${mphBotaoHTML(r.accountId,nome,r.semana,'🕓 Histórico')}</div>
+      </div>`; }).join(''):'<div class="erro">Não consegui ler as respostas agora. <button class="mp-btn" data-mp-repend="1">Tentar de novo</button></div>'}
+  </div>`;
 }
 
 document.addEventListener('click',(e)=>{

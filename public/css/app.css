@@ -3164,6 +3164,11 @@
   .mph-ev[data-mph-t="aprovado"] .mph-q{border-left-color:var(--musgo)}
   .mph-ev[data-mph-t="resposta"] .mph-q{border-left-color:var(--cerceta)}
   .mph-todas{padding:4px 0}
+  .mph-conv{margin-top:10px;padding:2px 10px 6px;border:1px solid var(--linha);border-radius:10px;overflow-wrap:anywhere}
+  .mph-resp-row{padding:10px 0;border-top:1px solid var(--linha);font-size:13px;overflow-wrap:anywhere}
+  #mph-resps>h2+.mph-resp-row{border-top:0}
+  .mph-resp-row .mph-q{border-left-color:var(--cerceta)}
+  .mph-resp-pe{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
   .rg-pessoas{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:2px 12px;
     max-height:230px;overflow:auto;border:1px solid var(--linha);border-radius:8px;padding:10px;margin-top:6px}
   .rg-pessoas .check{padding-bottom:2px}

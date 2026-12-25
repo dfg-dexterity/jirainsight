@@ -292,6 +292,7 @@ function renderMinhaSemana(){
         :'<div class="estado">Carregando o seu planejamento…</div>'}</div></div>`));
     return;
   }
+  if(mp.aba==='aprovacoes'&&!mp.gestor) mp.aba='plano';   // link ?mpa=aprovacoes aberto por quem não decide: nem pede as pendências
   mpCarregaRascunho(w);
   const p=mpPlano(w);
   const st=(p&&p.status)||'elaboracao';
@@ -410,7 +411,7 @@ function mpGarantePend(forca){
   if(mp.pendB) return false;
   mp.pendB=1;
   mpApi({acao:'pendencias'}).then(j=>{ mp.pendB=0;
-    mp.pend=j&&j.ok?{lista:j.pendencias||[]}:{erro:(j&&j.erro)||'Falha ao carregar.'};
+    mp.pend=j&&j.ok?{lista:j.pendencias||[], respostas:Array.isArray(j.respostas)?j.respostas:null}:{erro:(j&&j.erro)||'Falha ao carregar.'};
     if(estado.vista==='minhasemana') renderMinhaSemana();
   }).catch(e=>{ mp.pendB=0; mp.pend={erro:humanizaErro(e)}; if(estado.vista==='minhasemana') renderMinhaSemana(); });
   return false;
@@ -420,7 +421,8 @@ function mpRenderAprovacoes(){
   if(!mpGarantePend(false)&&!mp.pend) return '<div class="card full mp-card"><h2>Aprovações pendentes</h2><div class="estado">Carregando pendências…</div></div>';
   if(mp.pend.erro) return `<div class="card full mp-card"><h2>Aprovações pendentes</h2><div class="erro">${esc(mp.pend.erro)} <button class="btn" data-mp-repend="1">Tentar de novo</button></div></div>`;
   const lista=mp.pend.lista||[];
-  if(!lista.length) return '<div class="card full mp-card"><h2>Aprovações pendentes</h2><div class="estado">Nenhum planejamento aguardando decisão.</div><div class="mp-ferr"><button class="mp-btn" data-mp-repend="1">Atualizar</button></div></div>';
+  const resps=typeof mphRespostasCardHTML==='function'?mphRespostasCardHTML(mp.pend.respostas):'';   // 💬 o que o time respondeu às decisões (04b)
+  if(!lista.length) return `<div class="card full mp-card"><h2>Aprovações pendentes</h2><div class="estado">Nenhum planejamento aguardando decisão.</div><div class="mp-ferr"><button class="mp-btn" data-mp-repend="1">Atualizar</button></div></div>${resps}`;
   const cards=lista.map(pl=>{
     const cap=mpCapSem(pl.accountId, pl.semana);
     const s=isoSemana(pl.semana);
@@ -441,6 +443,7 @@ function mpRenderAprovacoes(){
         <div><span class="mp-h3">Por dia</span> ${Object.entries(porDia).sort().map(([d,h])=>`<span class="mp-tag">${esc(fmtBR(d).slice(0,5))} ${mpH(h)}</span>`).join(' ')||'—'}</div>
         <div><span class="mp-h3">Por projeto</span> ${Object.entries(porProj).sort((a,b)=>b[1]-a[1]).map(([pj,h])=>`<span class="mp-tag" data-tip="${escA(pj)}">${esc(projNome(pj))} ${mpH(h)}</span>`).join(' ')||'—'}</div>
       </div>
+      ${typeof mphConversaHTML==='function'?mphConversaHTML(pl):''}
       ${obs.length?`<div class="mp-dim">Observações: ${esc(obs.join(' · '))}</div>`:''}
       <details class="mp-det"><summary>Ver as ${(pl.itens||[]).length} atividades</summary>
         <table class="mp-tab-mini"><thead><tr><th>Data</th><th>Projeto</th><th>Descrição</th><th class="num">Horas</th><th>Categoria</th></tr></thead>
@@ -449,11 +452,12 @@ function mpRenderAprovacoes(){
       <div class="mp-form-acoes">
         <button class="mp-btn mp-btn-p" data-mp-aprovar="${escA(pl.id)}" data-mp-base="${escA(pl.atualizadoEm||'')}">Aprovar</button>
         <button class="mp-btn" data-mp-devolver="${escA(pl.id)}" data-mp-base="${escA(pl.atualizadoEm||'')}">Devolver para ajustes</button>
+        ${typeof mphBotaoHTML==='function'?mphBotaoHTML(pl.accountId,pl.nome,pl.semana,'🕓 Histórico'):''}
       </div>
     </div>`;
   }).join('');
   return `<div class="card full mp-card"><h2>Aprovações pendentes <span>${lista.length} planejamento(s) aguardando decisão</span></h2>
-    <div class="mp-ferr"><button class="mp-btn" data-mp-repend="1">Atualizar</button></div>${cards}</div>`;
+    <div class="mp-ferr"><button class="mp-btn" data-mp-repend="1">Atualizar</button></div>${cards}</div>${resps}`;
 }
 
 // ---------------- gráficos do planejamento (HTML/CSS, sem bibliotecas) -------
@@ -913,6 +917,7 @@ function mpRelPessoaBloco(dados, f, porSem, nomeFn){
       <div class="mp-kpi"><div class="v">${st.aprovado} · ${st.enviado} · ${st.devolvido}</div><div class="l">Aprovados · Enviados · Devolvidos</div></div>
       <div class="mp-kpi"><div class="v">${semPlano}</div><div class="l">Semanas SEM plano</div></div>
     </div>
+    ${typeof mphBotaoHTML==='function'&&(souAprovador()||a===(idApontar()||{}).accountId)?`<div class="mp-ferr">${mphBotaoHTML(a,nomeFn(a),'',`🕓 Histórico das decisões de ${nomeFn(a)}`)}</div>`:''}
     <table class="mp-tab-mini"><thead><tr><th>Semana</th><th>Plano</th><th class="num">Planejado</th><th class="num">Realizado</th><th class="num">Dif.</th><th class="num">Execução</th></tr></thead>
     <tbody>${rows||'<tr><td colspan="6" class="mp-dim">Sem semanas no intervalo.</td></tr>'}</tbody></table>
     ${(()=>{ // 📆 dia a dia da pessoa — o nível mais fino, com drill até o ticket
