@@ -69,6 +69,7 @@ import { avisaTeamsDM } from './apontar.js';
 import { botHoras } from './_lib/botHoras.js';
 import { botRelato } from './_lib/botRelato.js';
 import { botLinkChave, botLinkAssina, botLinkVerifica, botLinkUrl, botLinkChaveHash } from './_lib/botLink.js';
+import { botCliqueModo, botCliqueAcao } from './_lib/botClique.js';
 import { conviteRecusaBot } from './apontar.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { montaFotoSemanal, gravaFoto, marcaRealFechado, anotaFoto, leFotos, comparaFotos, segundaDe, diaFotoSemana, dataValida } from './_lib/semanal.js';
@@ -926,6 +927,11 @@ function cartaoAviso(titulo, linhas, link, mencoes) {
 // pedido vira UM ticket. O botão "✓ Confirmar agora" do pedido de horas abre o APP (?cvc=<id do convite>): quem lança o worklog é o app, com o
 // token da pessoa — o bot continua sem gravar worklog nem guardar token.
 //
+// 🖱 BOTÕES NO CHAT (R334): com TEAMS_BOT_SUBMIT=1 E `"botoes":"chat"` dentro de `bot` (o fluxo dizendo que sabe devolver o clique), os botões
+// ✅ Criar / ✕ Cancelar / ✕ Desistir saem como Action.Submit com um token só-de-chat (via:'chat') e a resposta ganha `aguarda:true` (o fluxo
+// espera o clique). Faltou uma das duas chaves, o e-mail ou o segredo → os links de sempre, sem campo novo. "✓ Confirmar agora" abre o app
+// nos dois modos. Contrato em api/_lib/botClique.js.
+//
 // Credenciais do Jira: TEAMS_BOT_JIRA_EMAIL / TEAMS_BOT_JIRA_TOKEN (caem para as
 // da Alexa e depois para a conta de serviço). O ticket sai na conta do bot, mas o
 // RELATOR é a pessoa que pediu, casada pelo e-mail do Teams com o Jira.
@@ -1028,6 +1034,8 @@ function botCartao(titulo, linhas, acoes) {
   if (acoes && acoes.length) card.actions = acoes;
   return { type: 'message', attachments: [{ contentType: 'application/vnd.microsoft.card.adaptive', content: card }] };
 }
+// Cartão com botão que responde no chat: `aguarda:true` no topo (o fluxo espera o clique). Sem botão destes, o corpo não muda.
+const botComEspera = (c) => ((c.attachments[0].content.actions || []).some((a) => a.type === 'Action.Submit') ? { ...c, aguarda: true } : c);
 const botLink = (k) => `[${k}](${jiraBase()}/browse/${encodeURIComponent(k)})`;
 function botLinhasPrevia(p) {
   const dBR = (d) => (d ? d.split('-').reverse().join('/') : '');
@@ -1077,6 +1085,7 @@ async function botHandler(res, pedido) {
   }
   const texto = botTextoLimpo(pedido.texto);
   const quem = pedido.usuario || {};
+  const chat = botCliqueModo(pedido);
   const chave = botNorm(quem.email || quem.id || quem.nome || 'anon') || 'anon';
   const base = jiraBase();
   const headers = { Authorization: 'Basic ' + Buffer.from(`${email}:${token}`).toString('base64'),
@@ -1096,8 +1105,8 @@ async function botHandler(res, pedido) {
 
   // ⏱ Horas pelo chat (R116): "aponte 2h no COPEL-42" cria um CONVITE PARA SI MESMO (a pessoa confirma no 📥 Inbox, com o token dela — o bot
   // nunca grava worklog) e "quanto eu apontei hoje?" só lê. Só com verbo + chave + tempo; sem chave o texto segue para o mágico, como sempre.
-  const rh = await botHoras({ texto, quem, resolveEu: () => botAchaJira(quem.email), headersBot: headers, baseJira: base, painel: APP_URL });
-  if (rh) return json(res, 200, botCartao(rh.titulo, rh.linhas, rh.acoes));
+  const rh = await botHoras({ texto, quem, resolveEu: () => botAchaJira(quem.email), headersBot: headers, baseJira: base, painel: APP_URL, chat });
+  if (rh) return json(res, 200, botComEspera(botCartao(rh.titulo, rh.linhas, rh.acoes)));
 
   // 🧾 Relato (R085): "hoje fiz … no projeto …" separa as atividades e deixa a lista pronta no painel (🧾 Preciso criar meus tickets); a pessoa confirma lá,
   // com o token dela — o bot não cria, não aponta e não guarda token. Só com o gatilho no INÍCIO; "crie…"/"aponte…" seguem os fluxos de sempre.
@@ -1164,6 +1173,14 @@ async function botHandler(res, pedido) {
   }
   const chaveLink = botLinkChave();
   const kh = botLinkChaveHash(chave);
+  if (chat) {   // só quem pediu usa estes botões; por isso não há link de reserva (o link vale para quem o tiver) — a reserva é o "sim"/"não"
+    const tok = (ac) => botLinkAssina({ t: 'pv', k: kh, n: nonce, ac, via: 'chat' });
+    return json(res, 200, botComEspera(botCartao('🎫 Confira antes de eu criar', [
+      ...botLinhasPrevia(p),
+      '',
+      'Toque em **Criar** (ou responda **sim**) para eu criar, ou em **Cancelar** (ou **não**). Só quem pediu pode usar os botões. A prévia vale por 30 minutos.',
+    ], [botCliqueAcao('hub-criar', '✅ Criar', tok('confirmar')), botCliqueAcao('hub-cancelar', '✕ Cancelar', tok('cancelar'))])));
+  }
   const acoes = chaveLink ? [
     { type: 'Action.OpenUrl', title: '✅ Criar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: kh, n: nonce, ac: 'confirmar' }), 'confirmar') },
     { type: 'Action.OpenUrl', title: '✕ Cancelar', url: botLinkUrl(APP_URL, botLinkAssina({ t: 'pv', k: kh, n: nonce, ac: 'cancelar' }), 'cancelar') },
@@ -1186,6 +1203,7 @@ async function botLinkRota(res, b) {
   const pedida = b && ['ver', 'confirmar', 'cancelar'].includes(b.acao) ? b.acao : 'ver';
   const v = botLinkVerifica(b && b.tok);
   if (!v) return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido ou vencido', linhas: ['Este link não vale mais (eles duram 30 minutos). Peça de novo ao bot.'] });
+  if (v.via === 'chat') return resp({ ok: false, estado: 'invalido', titulo: 'Link inválido ou vencido', linhas: ['Este link não vale mais (eles duram 30 minutos). Peça de novo ao bot.'] });   // token de botão do chat não vale no navegador
   // A ação vale a do TOKEN (assinada): o fragmento `a=` e o corpo do POST não escolhem nada. Pedido de ação diferente da do token = só ver.
   const ac = v.t === 'cv' ? 'cancelar' : (v.ac === 'confirmar' || v.ac === 'cancelar' ? v.ac : '');
   const acao = pedida !== 'ver' && pedida === ac ? pedida : 'ver';
@@ -1321,7 +1339,7 @@ export default async function handler(req, res) {
     if (q.bot === '1') {
       if (segredo && !bearerOk(auth, segredo)) return json(res, 401, { erro: 'Não autorizado.' });
       return await botHandler(res, { texto: String(q.texto || ''),
-        usuario: { nome: String(q.nome || 'Teste'), email: String(q.email || '') } });
+        usuario: { nome: String(q.nome || 'Teste'), email: String(q.email || '') }, botoes: String(q.botoes || '') });
     }
 
     if (segredo && !bearerOk(auth, segredo)) return json(res, 401, { erro: 'Não autorizado.' });

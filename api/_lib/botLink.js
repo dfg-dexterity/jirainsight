@@ -7,6 +7,10 @@
 // FORMATO v1 (token) = base64url(JSON) + '.' + base64url(HMAC-SHA256(corpo, chave))
 //   JSON = { t:'pv', k:<hash da chave da pessoa: botLinkChaveHash>, n:<nonce 16 hex>, ac:'confirmar'|'cancelar', exp:<ms> }   prévia de ticket
 //        | { t:'cv', id:<id do convite>, a:<accountId>, exp:<ms> }                       pedido de horas do bot (só cancelar; ver)
+//   via:'chat' (opcional, ASSINADO; R334) = token de um botão que responde no próprio chat (Action.Submit, api/_lib/botClique.js):
+//        { t:'pv', k, n, ac, via:'chat', exp } | { t:'cv', id, a, ac:'cancelar', via:'chat', exp }
+//        Token COM via:'chat' só vale na rota do clique ({botclique}) e token SEM `via` só vale na do navegador ({botlink}): o `data` do botão é
+//        legível por quem inspeciona a mensagem do canal, e no navegador ninguém confere quem está clicando.
 //   A AÇÃO VALE A DO TOKEN (`ac`; no `cv` sempre cancelar): o servidor trata pedido de ação diferente da do token como `ver`, então o `a=` do
 //   fragmento da URL não escolhe nada. `k` é sha256(chave) em hex (16): a chave é o e-mail da pessoa e a URL é legível (base64url, sem cifra).
 //   chave = sha256('bot-link|' + (HUB_SEGREDO || TEAMS_BOT_SECRET || CRON_SECRET)); sem nenhum dos três botLinkChave() = null e os cartões
@@ -36,20 +40,29 @@ export function botLinkAssina(obj, { ttlMs = BOT_LINK_TTL_MS } = {}) {
   return `${corpo}.${b64(hmac(chave, corpo))}`;
 }
 
-/** O objeto do token, ou null (sem chave, formato errado, assinatura que não confere, vencido, tipo desconhecido). */
-export function botLinkVerifica(tok) {
+/**
+ * Lê o token dizendo POR QUE não vale. → { ok:true, o } | { ok:false, motivo:'sem-chave'|'formato'|'assinatura'|'tipo'|'vencido', o? }
+ * (`o` só acompanha 'vencido': ali a assinatura conferiu).
+ */
+export function botLinkLe(tok) {
+  const nao = (motivo) => ({ ok: false, motivo });
   const chave = botLinkChave();
-  if (!chave || typeof tok !== 'string' || tok.length > 2000) return null;
+  if (!chave) return nao('sem-chave');
+  if (typeof tok !== 'string' || tok.length > 2000) return nao('formato');
   const partes = tok.split('.');
-  if (partes.length !== 2 || !partes[0] || !partes[1]) return null;
+  if (partes.length !== 2 || !partes[0] || !partes[1]) return nao('formato');
   let esperado; let dado;
-  try { esperado = hmac(chave, partes[0]); dado = Buffer.from(partes[1], 'base64url'); } catch (e) { return null; }
-  if (dado.length !== esperado.length || !crypto.timingSafeEqual(dado, esperado)) return null;
+  try { esperado = hmac(chave, partes[0]); dado = Buffer.from(partes[1], 'base64url'); } catch (e) { return nao('formato'); }
+  if (dado.length !== esperado.length || !crypto.timingSafeEqual(dado, esperado)) return nao('assinatura');
   let o;
-  try { o = JSON.parse(Buffer.from(partes[0], 'base64url').toString('utf8')); } catch (e) { return null; }
-  if (!o || typeof o !== 'object' || !TIPOS.has(o.t) || !(Number(o.exp) > Date.now())) return null;
-  return o;
+  try { o = JSON.parse(Buffer.from(partes[0], 'base64url').toString('utf8')); } catch (e) { return nao('formato'); }
+  if (!o || typeof o !== 'object' || !TIPOS.has(o.t)) return nao('tipo');
+  if (!(Number(o.exp) > Date.now())) return { ok: false, motivo: 'vencido', o };
+  return { ok: true, o };
 }
+
+/** O objeto do token, ou null (sem chave, formato errado, assinatura que não confere, vencido, tipo desconhecido). */
+export function botLinkVerifica(tok) { const r = botLinkLe(tok); return r.ok ? r.o : null; }
 
 /** Hash curto (16 hex) da chave da pessoa no teams_bot — é o que vai no token no lugar do e-mail. */
 export function botLinkChaveHash(chave) { return crypto.createHash('sha256').update(String(chave || '')).digest('hex').slice(0, 16); }
