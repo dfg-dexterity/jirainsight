@@ -1,5 +1,7 @@
 // Utilitários compartilhados pelas funções serverless.
-// Sem dependências externas: usa fetch global (Node >= 18).
+// Sem dependências externas: usa fetch global (Node >= 18). Os pedidos ao Jira e ao Clockwork passam pela api/_lib/rede.js
+// (prazo por chamada, 429/Retry-After e orçamento da rota).
+import { pedeJson, emVoo, lerEnv } from './rede.js';
 
 // ---------------------------------------------------------------------------
 // Cache simples em memória (best-effort por instância "quente" do serverless).
@@ -166,7 +168,9 @@ export function jiraAuthHeader() {
 
 // Busca de issues via endpoint atual /rest/api/3/search/jql (o antigo /search foi
 // removido em 2025). Paginação por nextPageToken. Retorna todas as issues.
-export async function jiraSearchAll({ jql, fields, expand, maxPages = 60, pageSize = 100 }) {
+// `porPagina(issues, pagina)` (opcional; pagina = 1, 2, 3…): recebe cada página e NADA é acumulado — volta `issues: []` e `total`
+// (quantas passaram). `ctl` (opcional) = orçamento e medidor da rota (api/_lib/rede.js).
+export async function jiraSearchAll({ jql, fields, expand, maxPages = 60, pageSize = 100, porPagina, ctl }) {
   const url = `${jiraBase()}/rest/api/3/search/jql`;
   const headers = {
     Authorization: jiraAuthHeader(),
@@ -175,6 +179,7 @@ export async function jiraSearchAll({ jql, fields, expand, maxPages = 60, pageSi
   };
   let nextPageToken;
   let pages = 0;
+  let total = 0;
   const out = [];
   do {
     const body = { jql, maxResults: pageSize };
@@ -182,18 +187,17 @@ export async function jiraSearchAll({ jql, fields, expand, maxPages = 60, pageSi
     if (expand) body.expand = expand;
     if (nextPageToken) body.nextPageToken = nextPageToken;
 
-    const resp = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
-    if (!resp.ok) {
-      const txt = await resp.text();
-      throw new Error(`Jira ${resp.status}: ${txt.slice(0, 400)}`);
-    }
-    const data = await resp.json();
-    (data.issues || []).forEach((i) => out.push(i));
-    nextPageToken = data.isLast ? undefined : data.nextPageToken;
+    const r = await pedeJson(url, { method: 'POST', headers, body: JSON.stringify(body) }, { origem: 'Jira', prazoMs: lerEnv('JIRA_PRAZO_MS', 25000), ctl });
+    if (!r.ok) throw new Error(`Jira ${r.status}: ${r.texto.slice(0, 400)}`);
+    const data = r.dados;
+    const issues = data.issues || [];
     pages += 1;
+    total += issues.length;
+    if (porPagina) await porPagina(issues, pages); else issues.forEach((i) => out.push(i));
+    nextPageToken = data.isLast ? undefined : data.nextPageToken;
   } while (nextPageToken && pages < maxPages);
 
-  return { issues: out, pages, truncado: !!nextPageToken };
+  return { issues: out, pages, truncado: !!nextPageToken, ...(porPagina ? { total } : {}) };
 }
 
 // Campos customizados do Jira usados na aba AMS (IDs estáveis por instância; podem
@@ -312,17 +316,19 @@ export async function jiraUsuariosTodos() {
   const copia = (m) => Object.fromEntries(Object.entries(m).map(([k, v]) => [k, { ...v }]));   // quem chama pode mexer no resultado
   const hit = cacheGet(ckU);
   if (hit) return { ativos: copia(hit.ativos), inativos: copia(hit.inativos) };
+  // Cache frio com dois pedidos ao mesmo tempo = uma varredura só.
+  const { ativos, inativos } = await emVoo(ckU, () => varreUsuarios(ckU));
+  return { ativos: copia(ativos), inativos: copia(inativos) };
+}
+async function varreUsuarios(ckU) {
   const base = jiraBase();
   const headers = { Authorization: jiraAuthHeader(), Accept: 'application/json' };
   const ativos = {}; const inativos = {};
   const max = 100;
   for (let startAt = 0, page = 0; page < 30; page += 1, startAt += max) {
-    const resp = await fetch(`${base}/rest/api/3/users/search?startAt=${startAt}&maxResults=${max}`, { headers });
-    if (!resp.ok) {
-      const txt = await resp.text();
-      throw new Error(`Jira users ${resp.status}: ${txt.slice(0, 300)}`);
-    }
-    const lote = await resp.json();
+    const r = await pedeJson(`${base}/rest/api/3/users/search?startAt=${startAt}&maxResults=${max}`, { headers }, { origem: 'Jira', prazoMs: lerEnv('JIRA_PRAZO_MS', 25000) });
+    if (!r.ok) throw new Error(`Jira users ${r.status}: ${r.texto.slice(0, 300)}`);
+    const lote = r.dados;
     if (!Array.isArray(lote) || lote.length === 0) break;
     for (const u of lote) {
       if (u.accountType !== 'atlassian') continue;     // só pessoas (exclui app/customer)
@@ -331,7 +337,7 @@ export async function jiraUsuariosTodos() {
     if (lote.length < max) break;
   }
   if (Object.keys(ativos).length) cacheSetTTL(ckU, { ativos, inativos }, 30);
-  return { ativos: copia(ativos), inativos: copia(inativos) };
+  return { ativos, inativos };
 }
 // Só os ativos (contrato antigo — convites, Teams, criação por IA).
 export async function jiraUsuariosAtivos() {
@@ -352,7 +358,9 @@ export function ehFaturavel(tipo, descricaoTipo) {
 // Clockwork: worklogs brutos + worklogs enriquecidos com projeto/tipo/faturável.
 const CW_BASE = 'https://api.clockwork.report/v1';
 export const CLOCKWORK_TETO = 200000;   // linhas brutas por leitura; bater aqui = lista possivelmente cortada
-export async function clockworkRaw(startDate, endDate) {
+// opts.ctl (opcional) = orçamento e medidor da rota (api/_lib/rede.js).
+export async function clockworkRaw(startDate, endDate, opts) {
+  const ctl = opts && opts.ctl;
   const token = process.env.CLOCKWORK_API_TOKEN;
   if (!token) throw new Error('CLOCKWORK_API_TOKEN não configurada');
   const headers = { Authorization: `Token ${token}` };
@@ -370,9 +378,9 @@ export async function clockworkRaw(startDate, endDate) {
       starting_at: startDate, ending_at: endDate,
       expand: 'issues,authors,emails,worklogs', tz: 'America/Sao_Paulo', offset: String(offset),
     });
-    const resp = await fetch(`${CW_BASE}/worklogs?${qs}`, { headers });
-    if (!resp.ok) { const txt = await resp.text(); throw new Error(`Clockwork ${resp.status}: ${txt.slice(0, 400)}`); }
-    const lote = await resp.json();
+    const r = await pedeJson(`${CW_BASE}/worklogs?${qs}`, { headers }, { origem: 'Clockwork', prazoMs: lerEnv('CLOCKWORK_PRAZO_MS', 60000), ctl });
+    if (!r.ok) throw new Error(`Clockwork ${r.status}: ${r.texto.slice(0, 400)}`);
+    const lote = r.dados;
     if (!Array.isArray(lote) || lote.length === 0) break;
     const pri = lote[0] || {}; const ult = lote[lote.length - 1] || {};
     const assinatura = `${lote.length}:${pri.id || pri.started || ''}:${ult.id || ult.started || ''}`;
