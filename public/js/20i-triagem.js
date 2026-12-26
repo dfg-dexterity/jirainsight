@@ -168,7 +168,7 @@ function renderTriagem(){
   const graves=rec.filter(t=>t.naFila&&t.sinais.includes('sem-resp')&&t.seg>0);
   const grave=!cl&&!s.sinal&&graves.length?`<div class="card full trg-grave" id="trg-grave"><h3>🚨 ${graves.length===1?'1 ticket sem responsável já recebeu':`${graves.length} tickets sem responsável já receberam`} ${fmtH(N.semResp.seg)}</h3>
     ${graves.slice(0,5).map(t=>`<div class="trg-g-l"><button type="button" class="trg-key" data-trg-ficha="${escA(t.k)}" title="Abrir a ficha do ticket">${esc(t.k)}</button><span class="trg-res">${esc(t.resumo||'(sem título)')}</span><b>${fmtH(t.seg)}</b><button type="button" class="btn" data-trg-atr="${escA(t.k)}">👤 Atribuir…</button></div>`).join('')}
-    ${graves.length>5?`<button type="button" class="trg-lnk" data-trg-f="sem-resp">ver todos os ${graves.length}</button>`:''}</div>`:'';
+    ${graves.length>5?`<button type="button" class="trg-lnk" data-trg-f="sem-resp">ver todos (${graves.length})</button>`:''}</div>`:'';
   const avisos=(s.erro?`<div class="aviso" id="trg-erro">⚠ Não consegui atualizar: ${esc(s.erro)} Os dados abaixo são de ${esc(hora)}. <button type="button" class="btn" id="trg-retry">↻ Tentar de novo</button></div>`:'')
     +(T.cand||T.class?`<div class="aviso" id="trg-corte">⚠ Lista cortada em ${s.dados.itens.length} tickets — os de menos horas ficaram de fora${s.chave.endsWith('|')?'; filtre por projeto para ver o resto':''}.</div>`:'')
     +(_trgM&&(_trgM.rodando||trgPend(_trgM).length)&&!trgMAberto()?`<div class="aviso" id="trg-volta">${_trgM.rodando?'⏳ A gravação da triagem ainda está em andamento.':`⚠ A última gravação deixou ${trgPend(_trgM).length} ticket(s) sem resultado.`} <button type="button" class="btn" data-trg-ver="1">Ver</button></div>`:'');

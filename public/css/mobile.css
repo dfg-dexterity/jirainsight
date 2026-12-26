@@ -2601,6 +2601,8 @@
   .trg-lote{position:fixed;left:0;right:0;bottom:0;z-index:45;margin:0;border-radius:12px 12px 0 0;padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px));gap:8px}
   .trg-lote .n{flex:1 1 100%} .trg-lote .btn{min-height:44px;flex:1 1 auto}
   #trg:has(.trg-lote){padding-bottom:150px}
+  /* sinais (ou motivos) dois a dois: com números de 3 dígitos o texto quebra dentro do chip, em vez de um chip por linha */
+  .trg-sin{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px} .trg-sin .chip{padding:4px 8px;line-height:1.25;white-space:normal}
   /* o modal da triagem ocupa a tela */
   #modal .modal:has(#trg-m){max-width:100%;min-height:100vh;min-height:100dvh;border-radius:0;box-sizing:border-box}
   .trg-mots{grid-template-columns:minmax(0,1fr)} .trg-mot{min-height:44px;box-sizing:border-box} .trg-mot input,.trg-ciente input{width:20px;height:20px}
