@@ -17,13 +17,15 @@
 let _agc=null;   // { evId, uid, gravando, res, motivo, jira, jiraTocado, st, stKey, stErro } — o modal #agc; zerado quando ele fecha (agcAberto)
 const _agcDesfazendo={};   // uid → true enquanto o POST de desfazer está no ar (duplo clique)
 
+const AGC_INDO='Desfazendo…';
 function agcPode(ev){ return !!(ev&&ev.uid&&!ev.privado&&estado.agenda.semTrava!==true); }
 function agcQuandoTxt(c){ const t=Date.parse((c&&c.em)||''); if(!isFinite(t)) return '';
   try{ return new Intl.DateTimeFormat('pt-BR',{ timeZone:'America/Sao_Paulo', day:'2-digit', month:'2-digit', hour:'2-digit', minute:'2-digit' }).format(new Date(t)).replace(',',''); }catch(e){ return ''; } }
 function agcQuem(c){ return String((c&&c.nome)||'').trim().split(/\s+/)[0]||'Alguém'; }
 function agcBotaoHTML(ev){
   if(!agcPode(ev)) return '';
-  if(agCancelada(ev)) return `${typeof aghBotaoHTML==='function'?aghBotaoHTML(ev):''}<button class="btn agc-btn" data-agc-desfaz="${escA(ev.id)}" data-tip="Desfaz o registro desta ocorrência (o ticket, se foi cancelado no Jira, continua Cancelado — reabra lá; convites já cancelados não voltam)">↩ desfazer</button>`;
+  const indo=!!_agcDesfazendo[ev.uid];   // o ↩ está no ar: a linha pode ser redesenhada no meio
+  if(agCancelada(ev)) return `${typeof aghBotaoHTML==='function'?aghBotaoHTML(ev):''}<button class="btn agc-btn" data-agc-desfaz="${escA(ev.id)}" ${indo?'disabled':''} data-tip="Desfaz o registro desta ocorrência (o ticket, se foi cancelado no Jira, continua Cancelado — reabra lá; convites já cancelados não voltam)">${indo?AGC_INDO:'↩ desfazer'}</button>`;
   return `<button class="btn agc-btn" data-agc-abre="${escA(ev.id)}" data-tip="Registra para o time que ESTA ocorrência não aconteceu — as próximas da série continuam valendo; se já tem ticket, ele pode ir para Cancelado no Jira">🚫 não aconteceu</button>`;
 }
 // A ÚNICA fonte do selo "🚫 não aconteceu" (Agenda, Início, 📆 Hoje…): quem registrou, quando e o motivo vão no tooltip.
@@ -143,17 +145,17 @@ function agcAvisoJira(m, ev, key){
 // `avisar` só no registro novo (reunião já registrada antes: o botão "📣 Avisar quem tem horas" fica no modal das horas).
 function agcLeHoras(m, ev, avisar){
   if(typeof aghPost!=='function'||(ev.inicio||'').slice(0,10)>hojeSP()) return;
-  m.lanc={ lendo:true };
+  m.lanc={ lendo:true }; m.avisar=!!avisar;
   aghPost(ev.uid, avisar?{ avisar:1 }:null).then(j=>{ m.lanc=j; if(_agc===m&&m.res&&agcAberto()) agcDesenha(); if(j.ok&&aghEu(j)&&typeof inboxAghRele==='function') inboxAghRele(ev.uid); });
 }
 function agcHorasHTML(m, r){
   const l=m.lanc; const ja=r.horas?`<div class="aviso agc-lin" data-agc-horas>⏱ ${r.horas}</div>`:'';
   if(!r.key||!l) return ja;
   if(l.lendo) return '<div class="muted small agc-lin" data-agc-lendo role="status">⏱ Conferindo no Jira quem já tinha lançado horas…</div>';
-  if(!l.ok) return `${ja}<div class="aviso agc-lin" data-agc-horas>⚠ Não consegui conferir as horas lançadas — abra "⏱ horas lançadas" depois.</div>`;
+  if(!l.ok) return `${ja}<div class="aviso agc-lin" data-agc-horas>⚠ Não consegui conferir as horas lançadas — ${m.avisar?(l.codigo?'ninguém foi avisado ainda. Abra':'e não sei se quem tem horas foi avisado. Abra'):'abra'} "⏱ horas lançadas"${m.avisar?' e use "📣 Avisar quem tem horas"':' depois'}.</div>`;
   const t=l.total||{}; const eu=aghEu(l); const a=l.aviso; const cortada=l.truncado?' ⚠ O ticket tem apontamentos demais: a conta pode estar incompleta.':'';
   if(!t.pessoas) return `<div class="agc-lin" data-agc-horas>${l.truncado?'⚠ Este ticket tem apontamentos demais — não consegui conferir quem tinha horas neste dia.':'⏱ Ninguém tinha horas lançadas neste ticket neste dia.'}</div>`;
-  const aviso=!a||t.pessoas===(eu?1:0)?'':a.falhas>0?` ⚠ Não consegui avisar ${a.falhas} pessoa(s) — fale direto com elas.`:' Quem tem horas foi avisado.';
+  const aviso=!a||t.pessoas===(eu?1:0)?'':a.falhas>0?` ⚠ Não consegui avisar ${a.falhas} pessoa(s) — tente de novo em "⏱ horas lançadas" ou fale com elas.`:' Quem tem horas foi avisado.';
   return `<div class="aviso agc-lin" data-agc-horas>⏱ Horas já lançadas: <b>${t.pessoas} pessoa${t.pessoas>1?'s':''}, ${esc(fmtH(t.seg))}</b>.${aviso}${cortada}
     <button class="lnk-btn" data-agh-abre="${escA(m.uid)}">${eu?'ver e estornar as minhas':'ver quem tem horas'}</button></div>`;
 }
@@ -214,7 +216,7 @@ async function agcConfirma(){
   const tvAntes=agTravaDe(ev)||{};
   agcFb('Registrando…', false);
   let j=null;
-  try{ j=await agTravaPost(Object.assign({ agtrava:'cancelar', motivo }, agTravaMeta(ev))); }catch(e){ j={ ok:false, erro:humanizaErro(e) }; }
+  try{ j=await agTravaPost(Object.assign({ agtrava:'cancelar', motivo, hora:ev.diaTodo?'':String(ev.inicio||'').slice(11,16) }, agTravaMeta(ev))); }catch(e){ j={ ok:false, erro:humanizaErro(e) }; }
   if(!(j&&j.ok)){
     m.gravando=false;
     const msg=(j&&j.criando)?(j.criando.minha?'Você está criando o ticket desta reunião em outra aba — termine lá ou espere 3 min.'
@@ -257,9 +259,10 @@ async function agcDesfaz(evId){
   if(!confirm(key?`Desfazer o registro de "${ev.titulo}"? O ticket ${key}, se foi cancelado, continua Cancelado no Jira — reabra lá — e os convites de apontamento já cancelados não voltam (peça de novo se precisar). Horas que alguém estornou não voltam sozinhas — cada pessoa recebe o aviso para relançar.`
       :`Desfazer o registro de "${ev.titulo}"? A reunião volta às pendências.`)) return;
   _agcDesfazendo[ev.uid]=true;
+  const pinta=(indo)=>document.querySelectorAll(`[data-agc-desfaz="${CSS.escape(ev.id)}"]`).forEach(b=>{ b.disabled=indo; b.textContent=indo?AGC_INDO:'↩ desfazer'; }); pinta(true);   // quem estornou é avisado: pode levar alguns segundos
   let j=null;
   try{ j=await agTravaPost({ agtrava:'cancelar', uid:ev.uid, desfazer:1 }); }catch(e){ j={ ok:false, erro:humanizaErro(e) }; }
-  delete _agcDesfazendo[ev.uid];
+  delete _agcDesfazendo[ev.uid]; pinta(false);
   if(!(j&&j.ok)){ toast(`⚠ Não consegui desfazer o registro${j&&j.erro?` (${j.erro})`:''} — tente de novo.`,'warn'); return; }
   agGuardaTrava(ev, j.trava||null);
   logAcao({ acao:'agenda-nao-aconteceu-desfeito', t:key||String(ev.titulo||''), para:key?String(ev.titulo||'').slice(0,100):'', ok:true }, false);

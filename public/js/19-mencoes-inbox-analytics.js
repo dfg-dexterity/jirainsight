@@ -232,9 +232,9 @@ function inboxAvisosAgenda(){
 function inboxAlertasAgenda(){ return (estado.inbox&&estado.inbox.agAlertas)||[]; }
 // 🚫 Horas de reunião não realizada (R363): reunião registrada como não realizada em que EU tenho horas (`pend`), o que já estornei e ainda
 // posso relançar (`est`, 30 dias) e a que voltou a valer (`desfeita`). Linha própria no servidor (/api/reunioes {aghoras}); nada na config.
-// Os itens valem só para a conta que os leu (`aghDe`); `aghOcultos` = o "Manter as horas" otimista. Leitura que falha mantém o que havia.
+// Os itens valem só para a conta que os leu (`aghDe`); `aghOcultos` = o "Manter as horas" otimista (conta|reunião). Leitura que falha mantém o que havia.
 function inboxAgh(){ const ib=estado.inbox||{}; const id=idApontar();
-  return (id&&id.accountId&&ib.aghDe===id.accountId&&Array.isArray(ib.aghItens))?ib.aghItens.filter(i=>!(ib.aghOcultos&&ib.aghOcultos.has(i.uid))):[]; }
+  return (id&&id.accountId&&ib.aghDe===id.accountId&&Array.isArray(ib.aghItens))?ib.aghItens.filter(i=>!(ib.aghOcultos&&ib.aghOcultos.has(`${id.accountId}|${i.uid}`))):[]; }
 function inboxAghN(){ return inboxAgh().filter(i=>i.st==='pend'||i.st==='desfeita').length; }   // o já estornado não é pendência
 function inboxAghLe(){
   const ib=estado.inbox; const id=idApontar(); if(!(id&&id.accountId)||typeof agTravaPost!=='function') return Promise.resolve(true);
@@ -244,15 +244,17 @@ function inboxAghLe(){
 function inboxAghRepinta(){ pintaBadgeInbox(); if(estado.vista==='inbox') renderInbox(); }
 function inboxAghRele(){ inboxAghLe().then(()=>inboxAghRepinta()); }   // depois de estornar/relançar (03c)
 function inboxAghSemHoras(uid){ if(inboxAgh().some(i=>i.uid===uid&&i.st==='pend')) inboxAghDispensa(uid, true); }   // a lista do Jira não traz nada meu
-// "Manter as horas" (pendente) ou ✕ (não quero relançar): some na hora; se o servidor não gravou, volta com aviso.
+// "Manter as horas" (pendente) ou ✕ (não quero relançar agora): some na hora; se o servidor não gravou, volta com aviso. O pedido leva o estado
+// que a tela mostrava: se a reunião mudou nesse meio-tempo, nada é dispensado e a tela mostra como ela está. A cópia do que estornei fica.
 function inboxAghDispensa(uid, quieto){
-  const ib=estado.inbox; ib.aghOcultos=ib.aghOcultos||new Set(); if(ib.aghOcultos.has(uid)) return;
-  ib.aghOcultos.add(uid); inboxAghRepinta();
-  agTravaPost({aghoras:'dispensar', uid}).then(j=>!!(j&&j.ok), ()=>false).then(ok=>{
-    ib.aghOcultos.delete(uid);
-    if(ok) ib.aghItens=(ib.aghItens||[]).filter(i=>i.uid!==uid||(i.st==='pend'&&i.est.some(x=>!x.rl))).map(i=>i.uid===uid?Object.assign({}, i, { st:'est', seg:0, n:0 }):i);   // a cópia do que já estornei fica
+  const ib=estado.inbox; const it=inboxAgh().find(i=>i.uid===uid); if(!it) return; const acc=ib.aghDe, chave=`${acc}|${uid}`;
+  ib.aghOcultos=ib.aghOcultos||new Set(); ib.aghOcultos.add(chave); inboxAghRepinta();
+  agTravaPost({aghoras:'dispensar', uid, st:it.st}).then(j=>j||{}, ()=>({})).then(j=>{
+    ib.aghOcultos.delete(chave); if(ib.aghDe!==acc) return;   // trocou de pessoa no meio: a lista na tela é de outra
+    if(j.ok) ib.aghItens=(ib.aghItens||[]).filter(i=>i.uid!==uid||i.est.some(x=>!x.rl)).map(i=>i.uid===uid?Object.assign({}, i, { st:'est', seg:0, n:0 }):i);
+    else if(j.codigo==='mudou') ib.aghItens=(ib.aghItens||[]).map(i=>i.uid===uid?j.item:i).filter(Boolean);
     inboxAghRepinta();
-    if(!ok&&!quieto) toast('Não consegui gravar a sua escolha — tente de novo.','warn');
+    if(!j.ok&&!quieto) toast(j.codigo==='mudou'?'Esta reunião mudou enquanto a tela estava aberta — confira como ela está agora.':'Não consegui gravar a sua escolha — tente de novo.','warn');
   });
 }
 // Menções sem resposta (as ignoradas não contam) — alimenta o Inbox e o contador da aba 💬 Menções (fase 4).
@@ -420,7 +422,7 @@ function renderInbox(){
   </div>`:'';
 
   // 🚫 Horas de reunião não realizada (R363): decidir (estornar ou manter) e, por 30 dias, relançar o que foi estornado.
-  const aghCopia=(i,x)=>`<div class="ib-agh-copia"><span>${x.conf===false?'⚠ estorno sem confirmação':'✓ estornado'} <b>${esc(fmtH(x.seg))}</b>${x.hora?` (${esc(x.hora)})`:''}${x.em?` em ${esc(mpDiaSP(x.em))}`:''}</span>
+  const aghCopia=(i,x)=>`<div class="ib-agh-copia"><span>${x.conf===false?'⚠ estorno sem confirmação':'✓ estornado'} <b>${esc(fmtH(x.seg))}</b>${x.hora?` (${x.dia&&x.dia!==i.dia?`${esc(fmtBR(x.dia))} `:''}${esc(x.hora)}${x.k&&x.k!==i.k?`, ${esc(x.k)}`:''})`:''}${x.em?` em ${esc(mpDiaSP(x.em))}`:''}</span>
     <button class="btn" data-ib-agh-rl="${escA(x.id)}" data-ib-agh-uid="${escA(i.uid)}" ${ib.aghRl&&ib.aghRl.has(x.id)?'disabled':''} data-tip="Lança de novo no Jira, no seu usuário, com o mesmo dia, hora e tempo">↩ Relançar</button></div>`;
   const secAgh=aghs.length?`<div class="card full" id="ib-agh">
     <h2>🚫 Horas de reunião não realizada <span>a reunião foi registrada como não realizada e você tinha horas no ticket dela</span></h2>
@@ -429,12 +431,12 @@ function renderInbox(){
         <strong>${esc(i.titulo||'(sem título)')}</strong>
         <span class="badge">${esc(alxDataBR(i.dia))}</span>
         <a href="${jiraBase()}/browse/${encodeURIComponent(i.k)}" target="_blank" rel="noopener">${esc(i.k)} ↗</a>
-        <span>${i.st==='pend'?`você tem <b>${esc(fmtH(i.seg))}</b> neste ticket nesse dia`:i.st==='desfeita'?`a reunião voltou a valer — você estornou <b>${esc(fmtH(est))}</b>`:''}</span>
+        <span>${i.st==='pend'?`você tem <b>${esc(fmtH(i.seg))}</b> neste ticket ${i.dias&&String(i.dias)!==String(i.dia)?`em ${esc(i.dias.map(fmtBR).join(' e '))}`:'nesse dia'}`:i.st==='desfeita'?`a reunião voltou a valer — você estornou <b>${esc(fmtH(est))}</b>`:''}</span>
         ${i.st==='pend'&&i.por?`<span class="badge">registrado por ${esc(String(i.por).split(' ')[0])}</span>`:''}
         <span class="spacer"></span>
         ${i.st==='pend'?`<button class="btn primario" data-agh-abre="${escA(i.uid)}">Ver e estornar →</button>
         <button class="btn" data-ib-agh-manter="${escA(i.uid)}" data-tip="O tempo foi mesmo gasto: nada muda no Jira e este aviso sai do seu Inbox">Manter as horas</button>`:''}
-        ${i.st==='desfeita'?`<button class="btn" data-ib-agh-manter="${escA(i.uid)}" aria-label="Dispensar" data-tip="Não quero relançar — dispensa este aviso (a cópia sai)">✕</button>`:''}
+        ${i.st==='desfeita'?`<button class="btn" data-ib-agh-manter="${escA(i.uid)}" aria-label="Dispensar" data-tip="Não quero relançar agora — sai das pendências (a cópia fica guardada até completar 30 dias)">✕</button>`:''}
         ${cop.map(x=>aghCopia(i,x)).join('')}
       </div>`; }).join('')}</div>
   </div>`:'';
@@ -547,7 +549,8 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   const rl=e.target.closest&&e.target.closest('[data-ib-agh-rl]'); if(!rl||typeof aghRelanca!=='function') return;
   const idWl=rl.getAttribute('data-ib-agh-rl'); const ib=estado.inbox; ib.aghRl=ib.aghRl||new Set(); if(ib.aghRl.has(idWl)) return;
   ib.aghRl.add(idWl); rl.disabled=true;
-  aghRelanca(rl.getAttribute('data-ib-agh-uid'), idWl).then(r=>{ ib.aghRl.delete(idWl); if(r) toast(r.ok?`↩ ${r.txt}`:`⚠ ${r.txt}`, r.ok?'ok':'warn'); inboxAghRepinta(); });
+  const uid=rl.getAttribute('data-ib-agh-uid'); const it=inboxAgh().find(i=>i.uid===uid); const cop=it&&it.est.find(x=>x.id===idWl);
+  aghRelanca(uid, idWl).then(r=>{ ib.aghRl.delete(idWl); if(r&&r.pede&&cop) aghRepete(uid, { id:idWl, k:cop.k||it.k, dia:cop.dia||it.dia, seg:cop.seg, hora:cop.hora }, r); else if(r) toast(r.ok?`↩ ${r.txt}`:`⚠ ${r.txt}`, r.ok?'ok':'warn'); inboxAghRepinta(); });
 });
 // 📋 Decisão do plano: abrir (aprovado já conta como visto) e ✕/✓ Visto (otimista; o servidor guarda por pessoa).
 function inboxPdVisto(chave){

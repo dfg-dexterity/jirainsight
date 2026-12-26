@@ -8,7 +8,9 @@ const { hubAssina } = await import('../api/_lib/sessao.js');
 const T0 = Date.parse('2026-12-14T15:00:00Z');
 let m;
 beforeEach(() => { m = criaMundo(); RELOGIO.t = T0; globalThis.fetch = m.fetch; ligaAvisos(m, lib.AGH_DEPS || {}); });
-const estorna = (ids, quem = ANA, o) => m.chama('apontar', { estornar: { uid: UID, ids: [].concat(ids).map(String) } }, quem, o);
+const estorna = (ids, quem = ANA, o) => m.chama('apontar', { estornar: { uid: UID, itens: m.vistos(ids) } }, quem, o);
+const registra = (quem = BETO, extra = {}) => m.chama('reunioes', { agtrava: 'cancelar', uid: UID, titulo: 'Copel — Status', dia: DIA, ...extra }, quem);
+const desfaz = (quem = BETO) => m.chama('reunioes', { agtrava: 'cancelar', uid: UID, desfazer: 1 }, quem);
 const relanca = (id, quem = ANA, o) => m.chama('apontar', { relancar: { uid: UID, id: String(id) } }, quem, o);
 const lancadas = (extra = {}, quem = ANA) => m.chama('reunioes', { agtrava: 'lancadas', uid: UID, ...extra }, quem);
 const meus = async (quem = ANA) => (await m.chama('reunioes', { aghoras: 'ler' }, quem)).itens;
@@ -73,9 +75,10 @@ test('sem conseguir guardar a cópia, não apaga', async () => {
   m.sbFalha = (met, tab, q, corpo) => met !== 'GET' && corpo.includes('"itens"');
   const r = await estorna(1); assert.equal(r.ok, false); assert.equal(r.codigo, 'banco'); assert.equal(m.dels().length, 0); assert.deepEqual(vivos(), ['1']);
 });
-test('formato: uid, ids fora do formato, nenhum ou mais de 20 = 400, sem tocar no Jira', async () => {
-  m.poeTrava();
-  for (const c of [{ uid: 'x', ids: ['1'] }, { uid: UID, ids: [] }, { uid: UID }, { uid: UID, ids: ['1a'] }, { uid: UID, ids: ['../2'] }, { uid: UID, ids: Array.from({ length: 21 }, (_, i) => String(i + 1)) }]) {
+test('formato: uid ou itens fora do formato, sem o que a pessoa viu, repetidos ou mais de 20 = 400, sem tocar no Jira', async () => {
+  m.poeTrava(); m.poeWl(1, ANA); const i = (id, o = {}) => ({ id, seg: 3600, hora: '14:00', ...o });
+  for (const c of [{ uid: 'x', itens: [i('1')] }, { uid: UID, itens: [] }, { uid: UID }, { uid: UID, itens: [i('1a')] }, { uid: UID, itens: [i('../2')] }, { uid: UID, itens: Array.from({ length: 21 }, (_, n) => i(String(n + 1))) },
+    { uid: UID, itens: [i('1'), i('1')] }, { uid: UID, ids: ['1'] }, { uid: UID, itens: [{ id: '1' }] }, { uid: UID, itens: [i('1', { seg: '' })] }, { uid: UID, itens: [i('1', { hora: '9h' })] }, { uid: UID, itens: [null] }]) {
     assert.equal((await m.chama('apontar', { estornar: c })).status, 400, JSON.stringify(c).slice(0, 60));
   }
   assert.equal((await m.chama('apontar', { relancar: { uid: UID, id: '' } })).status, 400);

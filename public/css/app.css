@@ -620,7 +620,8 @@
   .agc-modal label.check.agc-lin{display:flex;align-items:center;gap:8px;font-size:13.5px}
   .agc-modal .agc-res .agc-lin:first-child{margin-top:12px}
   /* ⏱ horas lançadas numa reunião não realizada (R363, 03c): lista por pessoa, confirmação e resultado do estorno */
-  .agh-modal{max-width:620px}
+  .agh-modal{max-width:620px;outline:none}
+  .agh-modal .agh-rep{flex-wrap:wrap;border-bottom:0}
   .agh-modal .agh-sub{margin-top:4px;line-height:1.5}
   .agh-modal .agh-lin{margin-top:10px;line-height:1.5}
   .agh-modal .agh-bloco{margin-top:16px}

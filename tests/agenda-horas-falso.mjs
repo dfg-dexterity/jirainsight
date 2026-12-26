@@ -2,6 +2,7 @@
 // `globalThis.fetch`. Sem rede e sem depender do dia de hoje (relógio da lib em RELOGIO.t).
 //   criaMundo() → m: sb (sb-falso), convites[], jira.wls[], jira.registro[] ({metodo, caminho, auth}), avisos[] (o que iria ao Teams/push)
 //   m.jira.falha = (metodo, caminho, quem) => status | {status, corpo} | 'rede' | undefined   ·   m.sbFalha = (metodo, tabela, caminho) => true → 500
+//   m.vistos(ids) → os `itens` do pedido de estorno como a lista os mostraria agora ({id, seg, hora})
 //   m.chama(rota, corpo, quem) → {status, ...json}   (rota 'reunioes' | 'apontar', handler REAL; quem = e-mail)
 import { createHash } from 'node:crypto';
 import { criaSbFalso } from './sb-falso.mjs';
@@ -62,7 +63,7 @@ export function criaMundo() {
     }
     if (metodo === 'POST') {
       const c = JSON.parse(o.body);
-      const w = { id: String(++j.seq), issueId, author: { accountId: q.p.accountId, displayName: q.p.displayName }, started: c.started, timeSpentSeconds: c.timeSpentSeconds, comment: c.comment };
+      const w = { id: String(++j.seq), issueId, author: { accountId: q.p.accountId, displayName: q.p.displayName }, started: c.started, created: new Date(RELOGIO.t).toISOString(), timeSpentSeconds: c.timeSpentSeconds, comment: c.comment, ...(c.visibility ? { visibility: c.visibility } : {}) };
       j.wls.push(w); return resp(201, JSON.parse(JSON.stringify(w)));
     }
     const de = Number(u.searchParams.get('startedAfter')) || -Infinity; const ate = Number(u.searchParams.get('startedBefore')) || Infinity;
@@ -91,6 +92,7 @@ export function criaMundo() {
     await h(req, res);
     return { status: res.statusCode, ...(res.body ? JSON.parse(res.body) : {}) };
   };
+  m.vistos = (ids) => [].concat(ids).map((id) => { const w = m.jira.wls.find((x) => x.id === String(id)); const t = w ? new Date(Date.parse(w.started.replace(/(\d{2})(\d{2})$/, '$1:$2')) - 3 * 3600000).toISOString() : ''; return { id: String(id), seg: w ? w.timeSpentSeconds : 3600, hora: w ? t.slice(11, 16) : '14:00' }; });
   m.dels = () => m.jira.registro.filter((r) => r.metodo === 'DELETE');
   m.linha = (email) => { const r = sb.rows.get(`aghr_${PESSOAS[email].accountId}`); return r ? r.data : null; };
   m.item = (email, uid = UID) => ((m.linha(email) || { itens: [] }).itens.find((i) => i.uid === uid)) || null;
@@ -99,7 +101,7 @@ export function criaMundo() {
     por: { acc: 'acc:ana', nome: 'Ana Souza' }, em: '2026-12-12T12:00:00.000Z', tok: '', canc: { acc: 'acc:ana', nome: 'Ana Souza', em: '2026-12-12T18:00:00.000Z', motivo: '' }, ...extra }, '2026-12-12T18:00:00.000Z');
   // worklog: quem (e-mail), hora em São Paulo, segundos, comentário
   m.poeWl = (id, quem, { hora = '14:00', dia = DIA, seg = 3600, com = 'Reunião: Copel — Status', k = 'COP-1', started } = {}) => {
-    m.jira.wls.push({ id: String(id), issueId: m.jira.issues[k], author: { accountId: PESSOAS[quem].accountId, displayName: PESSOAS[quem].displayName }, started: started || `${dia}T${hora}:00.000-0300`, timeSpentSeconds: seg, comment: com ? adf(com) : undefined });
+    m.jira.wls.push({ id: String(id), issueId: m.jira.issues[k], author: { accountId: PESSOAS[quem].accountId, displayName: PESSOAS[quem].displayName }, started: started || `${dia}T${hora}:00.000-0300`, created: new Date(RELOGIO.t).toISOString(), timeSpentSeconds: seg, comment: com ? adf(com) : undefined });
   };
   m.poeConvite = (worklogId, quem, extra = {}) => convites.push({ id: `c${worklogId}`, issue: 'COP-1', inicio: DIA, status: 'confirmado', account_id: PESSOAS[quem].accountId, comentario: 'Reunião: Copel — Status', criado_por: 'acc:ana', worklog_id: String(worklogId), erro: '', ...extra });
   return m;

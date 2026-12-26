@@ -16,7 +16,7 @@ const cert = (r, id) => ((eu(r) || {}).itens || []).find((i) => i.id === String(
 test('certo: o id do worklog é o de um convite desta reunião; provável: só o comentário; candidato: o resto', async () => {
   m.poeTrava();
   m.poeWl(1, ANA); m.poeConvite(1, ANA);
-  m.poeWl(2, ANA, { hora: '15:00' });
+  m.poeWl(2, ANA);
   m.poeWl(3, ANA, { hora: '16:00', com: 'Ajuste da carga' });
   m.poeWl(4, ANA, { hora: '17:00', com: '' });
   const r = await lancadas();
@@ -33,8 +33,8 @@ test('o que o convite diz ser de outra reunião, do bot ou de outra hora nunca v
   m.poeWl(5, ANA); m.poeConvite(5, ANA, { status: 'pendente' });   // pendente não prova nada: vale o comentário
   const r = await lancadas({ hora: '14:00' });
   assert.deepEqual([1, 2, 3, 4, 5].map((i) => cert(r, i)), ['candidato', 'candidato', 'candidato', 'certo', 'provavel']);
-  const semHora = await lancadas();   // pedido sem hora: não há como separar as duas ocorrências
-  assert.equal(cert(semHora, 3), 'certo');
+  assert.equal(m.trava().canc.hora, '14:00');   // o registro sem hora aprendeu a da ocorrência…
+  assert.deepEqual([3, 4].map((i) => cert(r, i)), ['candidato', 'certo']); assert.equal(cert(await lancadas(), 3), 'candidato');   // …e o pedido sem hora a usa
 });
 test('convite de outra pessoa e "direto" com id que não existe no Jira não provam nada', async () => {
   m.poeTrava();
@@ -175,7 +175,7 @@ test('aghoras: cada um lê e dispensa só a própria linha', async () => {
   m.poeTrava(); m.poeWl(1, ANA); m.poeWl(2, BETO); await lancadas({ avisar: 1 });
   const l = await m.chama('reunioes', { aghoras: 'ler' }, BETO);
   assert.equal(l.itens.length, 1);
-  assert.deepEqual(l.itens[0], { uid: UID, k: 'COP-1', dia: DIA, titulo: 'Copel — Status', por: 'Ana Souza', em: new Date(T0).toISOString(), st: 'pend', seg: 3600, n: 1, est: [] });
+  assert.deepEqual(l.itens[0], { uid: UID, k: 'COP-1', dia: DIA, dias: [DIA], hora: '', titulo: 'Copel — Status', por: 'Ana Souza', em: new Date(T0).toISOString(), st: 'pend', seg: 3600, n: 1, est: [] });
   assert.equal((await m.chama('reunioes', { aghoras: 'dispensar', uid: UID }, BETO)).ok, true);
   assert.equal((await m.chama('reunioes', { aghoras: 'dispensar', uid: UID }, BETO)).ok, true);
   assert.deepEqual((await m.chama('reunioes', { aghoras: 'ler' }, BETO)).itens, []);
@@ -203,7 +203,7 @@ test('desfazer: o pendente sai do Inbox e quem estornou é avisado uma vez para 
   assert.deepEqual(m.avisos.map((a) => a.acc), ['acc:caio']); assert.match(m.avisos[0].texto, /tinha estornado \*\*1h\*\*/);
   assert.equal((await desfaz()).nada, true); assert.equal(m.avisos.length, 1);
   assert.equal((await m.chama('reunioes', { aghoras: 'ler' }, CAIO)).itens[0].st, 'desfeita');
-  await m.chama('reunioes', { aghoras: 'dispensar', uid: UID }, CAIO); assert.equal(m.item(CAIO), null);
+  await m.chama('reunioes', { aghoras: 'dispensar', uid: UID, st: 'desfeita' }, CAIO); assert.equal(m.item(CAIO).st, 'est');   // a cópia fica até vencer
 });
 test('desfazer: quem desfez não recebe a mensagem, mas o item dele vira "desfeita"; falha no aviso não derruba', async () => {
   m.poeTrava(); m.trava().canc.av = { em: 'x', accs: ['acc:caio'] }; itemDe('acc:caio', 'est', [est()]);
