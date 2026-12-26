@@ -7,6 +7,9 @@
 // `excl` = tipos de item que não entram no relatório).
 // GET /api/vencimentos?bloqueios=1[&resolvidos=1][&nocache=1] -> 🚧 tickets com bloqueio aberto (ou os desbloqueados nos últimos 30 dias): comentários marcados
 // + flag de impedimento + label `bloqueio-aberto` (formato e regras em api/_lib/bloqueios.js). Cache de 3 min; erro do Jira = 502 sem cache.
+// GET /api/vencimentos?triagem=1[&dias=30|90|180][&projetos=A,B][&nocache=1] -> 🧟 fila de triagem dos tickets parados (R319; formato e regras em
+// api/_lib/triagem.js). Cache de 3 min; falha = erro sem cache, nunca lista pela metade. A lista principal e o ?analytics=1 ganham `tg` {m,rev,vencida}
+// só nos tickets com rótulo de triagem.
 import {
   cacheGet, cacheSetTTL, jiraSearchAll, jiraBase, jiraAuthHeader, json, configCompartilhada,
 } from './_lib/util.js';
@@ -14,6 +17,7 @@ import { medeResposta, cacheLe, cacheGrava, cacheOuCalcula, ctlDaRota } from './
 import { dentroDoOrcamento, erroHttp } from './_lib/rede.js';
 
 import { bqLista, bqEstado, bqComentarios, bqCampoFlag, bqNoIdx, bqFlagLigado } from './_lib/bloqueios.js';
+import { trgLe, trgDias, trgDaLista } from './_lib/triagem.js';
 
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -270,9 +274,11 @@ export async function buscaAbertos({ projetos, inicioId, maxPages, ordem, ctl } 
     jql: `${filtroProjetosJql(projetos)}statusCategory != Done ORDER BY updated ${ordem === 'asc' ? 'ASC' : 'DESC'}`,
     fields: fieldsA, pageSize: 100, maxPages: maxPages || 8, ctl,
   });
+  const hoje = hojeSP();
   const abertos = rA.issues.map((it) => {
     const f = it.fields || {};
     const ass = f.assignee || {};
+    const tg = trgDaLista(f.labels, hoje);     // 🧟 antes do corte dos rótulos, logo abaixo
     return {
       k: it.key,
       resumo: f.summary || '',
@@ -293,6 +299,7 @@ export async function buscaAbertos({ projetos, inicioId, maxPages, ordem, ctl } 
       labels: (f.labels || []).slice(0, 10),
       pai: (f.parent && f.parent.key) || '',
       inicio: inicioId ? String(f[inicioId] || '').slice(0, 10) : '',
+      ...(tg ? { tg } : {}),
     };
   });
   return { abertos, truncado: !!rA.truncado };
@@ -751,6 +758,17 @@ async function bloqueiosRota(q, res, ctx) {
   return json(res, 200, await cacheGrava(ctx, ck, out, 3));
 }
 
+// 🧟 GET ?triagem=1 — a fila de triagem (conta de serviço). A escrita é o POST /api/transicao {triagem}.
+async function triagemRota(q, res, ctx) {
+  const dias = trgDias(q.dias);
+  const projBruto = String(q.projetos || '').trim();
+  const projetos = [...new Set(projBruto.split(',').map((p) => p.trim().toUpperCase()).filter((p) => RE_PROJ_V.test(p)))].sort();
+  if (projBruto && !projetos.length) return json(res, 400, { erro: 'projetos: nenhuma chave válida (ex.: ACME,BETA).' });
+  const payload = await cacheOuCalcula(ctx, `venc:triagem:${dias}:${projetos.join(',')}`, q.nocache === '1',
+    () => trgLe({ dias, projJql: filtroProjetosJql(projetos), ctl: ctlDaRota(ctx, 'ROTA_ORCAMENTO_MS', 50000) }), 3);
+  return json(res, 200, payload);
+}
+
 export default async function handler(req, res) {
   // 🏷 todos os modos com cache conferem a marca de `listas` (api/_lib/marcas.js) e dizem o resultado no Server-Timing.
   const ctx = medeResposta(res, { tipo: 'listas' });
@@ -758,6 +776,7 @@ export default async function handler(req, res) {
     const q = req.query || {};
     if (q.statusrep) return await statusReport(q, res, ctx);
     if (q.bloqueios === '1') return await bloqueiosRota(q, res, ctx);
+    if (q.triagem === '1') return await triagemRota(q, res, ctx);
     if (q.mencoes === '1') return await mencoesDe(q, res, ctx);
     if (q.reuniao === '1') return await baseReuniao(q, res, ctx);
     if (q.detalhe) return await detalheTicket(q, res, ctx);
@@ -773,15 +792,17 @@ export default async function handler(req, res) {
       const filtroVenc = semVenc ? `(duedate <= "${ate}" OR duedate IS EMPTY)` : `duedate <= "${ate}"`;
       const { issues, truncado } = await jiraSearchAll({
         jql: `${filtroVenc} AND statusCategory != Done ORDER BY duedate ASC`,
-        fields: ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'priority', 'timespent', 'updated', 'timeoriginalestimate', 'parent'],
+        fields: ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'priority', 'timespent', 'updated', 'timeoriginalestimate', 'parent', 'labels'],
         pageSize: 100,
         maxPages: 5,                       // até 500 chamados em aberto
         ctl,
       });
 
       const projetos = {};                 // key -> {nome,categoria}
+      const hoje = hojeSP();
       const tickets = issues.map((it) => {
         const f = it.fields || {};
+        const tg = trgDaLista(f.labels, hoje);   // 🧟 motivo da triagem, só em quem tem o rótulo
         const proj = f.project || {};
         const pk = proj.key || '—';
         if (!projetos[pk]) {
@@ -809,6 +830,7 @@ export default async function handler(req, res) {
           pai: (f.parent && f.parent.key) || '',     // épico/pai (para o "Ajustar épicos" e a 🧩 cadeia do Apontar)
           sub: !!(f.issuetype && f.issuetype.subtask),
           n: nivelDe(f.issuetype),                   // nível na hierarquia do Jira: -1 sub-tarefa · 0 tarefa/história · 1 épico
+          ...(tg ? { tg } : {}),
         };
       });
       const pais = await dentroDoOrcamento(resolvePais(issues), ctl.orc);    // 🧩 todos os ancestrais (até 4 níveis), para o caminho "Épico › História › este"
