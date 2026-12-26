@@ -34,6 +34,8 @@ const TABELA = 'jirainsight_config';
 const DIAS_GUARDA = 30;
 const MAX_ITENS = 40;
 const PAGINA = 1000; const MAX_PAGINAS = 5;
+const COM_MAX = 2000;                  // comentário guardado na cópia (relançar devolve o texto; a formatação do Jira não volta)
+const RELANCO_VOO_MS = 60000;          // relançamento reivindicado há menos disto = em andamento noutro pedido
 const AVISO_TETO_MS = 15000;           // o Teams lento não segura a resposta além disto (a marca já foi gravada: ninguém é avisado de novo)
 const BOT = 'bot:teams';               // = CONVITE_ORIGEM_BOT do api/apontar.js
 const RE_ACC = /^[A-Za-z0-9:_-]{1,80}$/;
@@ -282,4 +284,81 @@ export async function aghAoDesfazer({ uid, k, dia, titulo, accs, quem, host }) {
     } catch (e) { /* melhor esforço: a marca já saiu */ }
   });
   await envia([...seg.keys()].filter((a) => a !== quem.acc).map((acc) => ({ acc })), (acc) => aghMsgs({ tipo: 'desfeita', quem: quem.nome, titulo, dia, k, seg: seg.get(acc) || 0, uid, host }));
+}
+
+// ---------------------------------------------------------------------------------------------- estornar e relançar (rotas no api/apontar.js)
+const itemNovo = (uid, trava) => ({ uid, k: trava.k, dia: trava.dia, titulo: String(trava.titulo || '').slice(0, 200), por: { nome: String((trava.canc && trava.canc.nome) || '').slice(0, 120) },
+  em: iso(AGH_DEPS.agora()), st: 'est', seg: 0, n: 0, est: [] });
+const semSobra = (itens, i) => { if (i.st === 'est' && !i.est.length) itens.splice(itens.indexOf(i), 1); };   // sem horas a decidir nem cópia: nada a mostrar
+
+// Guarda a cópia ANTES do DELETE (`pre`): se o banco ou a função cair no meio, a pessoa não perde o que foi apagado. Lança se não guardou —
+// quem chama então NÃO apaga. `w` = aghWorklog.
+export async function aghGuardaCopia(acc, uid, trava, w) {
+  await muta(acc, (itens) => {
+    let i = itens.find((x) => x.uid === uid);
+    if (!i) { i = itemNovo(uid, trava); itens.push(i); }
+    const copia = { id: w.id, seg: w.seg, ini: w.ini, hora: w.hora, com: w.com.slice(0, COM_MAX), em: iso(AGH_DEPS.agora()), pre: true };
+    const p = i.est.findIndex((e) => e.id === w.id);
+    if (p < 0) i.est.push(copia); else if (i.est[p].pre) i.est[p] = copia; else return false;   // outro aparelho já apagou e confirmou este
+    return true;
+  });
+}
+// O resultado dos DELETEs. feitos/ja = ids que não existem mais no Jira · recusados = ids que continuam lá (a cópia sai). Os incertos não vêm:
+// a cópia deles segue `pre`.
+export async function aghRegistraEstorno(acc, uid, { feitos = [], ja = [], recusados = [] }) {
+  await muta(acc, (itens) => {
+    const i = itens.find((x) => x.uid === uid);
+    if (!i) return false;
+    const somem = new Set(feitos); let seg = 0; let n = 0;
+    i.est.forEach((e) => { if (e.pre && (somem.has(e.id) || ja.includes(e.id))) { delete e.pre; seg += Number(e.seg) || 0; n += 1; } });
+    n += ja.filter((id) => !i.est.some((e) => e.id === id)).length;   // apagado direto no Jira: não há cópia, mas deixou de estar pendente
+    i.est = i.est.filter((e) => !(e.pre && recusados.includes(e.id)));
+    if (i.st === 'pend') {
+      i.n = Math.max(0, (Number(i.n) || 0) - n); i.seg = i.n ? Math.max(0, (Number(i.seg) || 0) - seg) : 0;
+      if (!i.n) i.st = 'est';
+    }
+    semSobra(itens, i);
+    return true;
+  });
+}
+
+// Recria um apontamento estornado, uma vez por cópia em qualquer aparelho: a reivindicação (`rl`) é gravada antes de criar.
+// `cria({issue, segundos, inicio, hora, comentario})` → {ok, worklogId} | {ok:false, erro[, tokenInvalido][, incerto]} (com o token da pessoa).
+//   → {ok:true, worklogId, k, dia, segundos} | {ok:false, codigo:'ja'|'existe'|'sem-registro'|'jira'|'incerto'|'banco'[, tokenInvalido], erro}
+export async function aghRelanca({ acc, uid, id, cria }) {
+  const acha = (itens) => { const i = itens.find((x) => x.uid === uid && vivo(x, AGH_DEPS.agora())); return { i, e: i && i.est.find((x) => x.id === id) }; };
+  const nao = (codigo, erro, extra) => ({ ok: false, codigo, erro, ...extra });
+  const confirma = (novo) => muta(acc, (itens) => { const { e } = acha(itens); if (!e) return false; e.rl = { em: iso(AGH_DEPS.agora()), id: novo || '?' }; delete e.pre; return true; });
+  const banco = () => nao('banco', 'Não consegui ler a cópia guardada agora — tente de novo em instantes; ela vale 30 dias.');
+  let i; let e;
+  try { ({ i, e } = acha(itensDe(await leLinha(acc)))); } catch (x) { return banco(); }
+  if (!e) return nao('sem-registro', 'Não há cópia guardada deste apontamento (ela vale 30 dias).');
+  if (e.rl && e.rl.id) return nao('ja', 'Este apontamento já foi relançado.');
+  const andando = () => nao('ja', 'Este apontamento está sendo relançado agora — confira em instantes.');
+  if (e.rl && AGH_DEPS.agora() - msDe(e.rl.em) < RELANCO_VOO_MS) return andando();
+  if (e.pre || e.rl) {   // o estorno ou um relançamento anterior ficou sem resposta: o Jira diz como está
+    let wls;
+    try { wls = (await aghLeWorklogs(i.k, i.dia)).worklogs; } catch (x) { return nao('jira', `Não consegui conferir no Jira se este apontamento ainda existe (${msgDe(x)}) — tente de novo.`); }
+    if (wls.some((w) => w.id === id)) {
+      try { await muta(acc, (itens) => { const a = acha(itens); if (!a.e) return false; a.i.est.splice(a.i.est.indexOf(a.e), 1); semSobra(itens, a.i); return true; }); } catch (x) { /* a cópia a mais sai na próxima */ }
+      return nao('existe', 'Este apontamento continua no Jira — não há o que relançar.');
+    }
+    const conhecidos = new Set(i.est.flatMap((x) => [x.id, (x.rl && x.rl.id) || '']));
+    const igual = e.rl && wls.find((w) => w.acc === acc && !conhecidos.has(w.id) && w.seg === e.seg && w.hora === e.hora && mesmoTexto(w.com.slice(0, COM_MAX), e.com));
+    if (igual) { try { await confirma(igual.id); } catch (x) { /* a próxima leitura acha de novo */ } return nao('ja', 'Este apontamento já foi relançado.'); }
+  }
+  const lido = (e.rl && e.rl.em) || ''; const ficha = iso(AGH_DEPS.agora());
+  try {
+    const minha = await muta(acc, (itens) => { const a = acha(itens); if (!a.e || ((a.e.rl && a.e.rl.em) || '') !== lido) return false; a.e.rl = { em: ficha }; return true; });
+    if (!minha) return andando();
+  } catch (x) { return banco(); }
+  let r;
+  try { r = await cria({ issue: i.k, segundos: e.seg, inicio: i.dia, hora: e.hora, comentario: e.com }); } catch (x) { r = { ok: false, incerto: true }; }
+  if (r.ok) {
+    try { await confirma(r.worklogId); } catch (x) { /* fica reivindicado: a próxima tentativa acha o apontamento criado e não duplica */ }
+    return { ok: true, worklogId: r.worklogId, k: i.k, dia: i.dia, segundos: e.seg };
+  }
+  if (r.incerto) return nao('incerto', 'O Jira não respondeu — confira no ticket se o apontamento voltou; se não voltou, tente de novo em 1 minuto.');
+  try { await muta(acc, (itens) => { const a = acha(itens); if (!a.e || !a.e.rl || a.e.rl.id || a.e.rl.em !== ficha) return false; delete a.e.rl; return true; }); } catch (x) { /* solta sozinha em 1 min */ }
+  return nao('jira', r.erro, r.tokenInvalido ? { tokenInvalido: true } : {});
 }
