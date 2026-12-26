@@ -60,7 +60,7 @@
 //               de tickets. Cada comp vem em % (0–100) ou null.
 //   vencidos/parados/semVenc/semResp/estZero/semDesc  sobre os ABERTOS de hoje (a mesma base do
 //               ?analytics=1) com as definições dos ANL_CHECKS do painel: vencido = venc < hoje; parado =
-//               em andamento sem `up` há ≥ N dias; semVenc = sem due date fora épico/história; semResp =
+//               em andamento sem `up` há ≥ N dias, fora os ⏸/📦 postos de lado na 🧟 triagem com a revisão no futuro (`tg`, R319); semVenc = sem due date fora épico/história; semResp =
 //               sem responsável; estZero = em andamento sem estimativa (fora épico/história, reunião e
 //               rotina); semDesc = descrição < 40 caracteres (fora épico/história).
 //   diasVazios  dias úteis da semana, ANTES do dia da foto, sem worklog e sem ausência (o dia da foto
@@ -77,6 +77,7 @@ import { ehUtilBR, addDias, diaSemana, rpVendEntre } from './rentab.js';
 import { buscaAbertos } from '../vencimentos.js';
 import { carregaCatalogoProjetos } from './projetos.js';
 import { planItensLe } from './planItens.js';
+import { trgForaDaCobranca } from './triagem.js';
 
 export const SEMANAL_V = 1;
 export const SEMANAL_MAX = 104;        // fotos guardadas (2 anos de sextas)
@@ -183,7 +184,7 @@ export function contaAbertos(lista, hoje, N) {
     c.n += 1; if (!agrup) c.nNaoAgrup += 1;
     if (t.venc) { if (!agrup) c.comVenc += 1; if (t.venc < hoje) { c.vencidos += 1; if (reu) c.reuVenc += 1; } }
     else if (!agrup) c.semVenc += 1;
-    if (emAnd && (dUp == null ? 999 : dUp) >= N) c.parados += 1;
+    if (emAnd && (dUp == null ? 999 : dUp) >= N && !trgForaDaCobranca(t.tg, hoje)) c.parados += 1;   // 🧟 posto de lado (⏸/📦 com revisão no futuro) não é "parado"
     if (!t.respId) c.semResp += 1;
     if (dUp != null && dUp < N) c.atualizados += 1;
     if (emAnd && !agrup && !reu && !RE_ROTINA.test(t.t || '')) { c.emAnd += 1; if (Number(t.est) > 0) c.emAndEst += 1; else c.estZero += 1; }
@@ -343,7 +344,7 @@ export function calculaFoto(inp) {
     wl.forEach((w) => { if ((w.p || '—') !== k) return; const P = porPessoa[w.a] = porPessoa[w.a] || { real: 0, vencidos: 0, parados: 0 }; P.real += Number(w.s) || 0; });
     lista.forEach((t) => { if (!t.respId) return; const P = porPessoa[t.respId] = porPessoa[t.respId] || { real: 0, vencidos: 0, parados: 0 };
       if (t.venc && t.venc < hoje) P.vencidos += 1;
-      if (t.statCat === 'indeterminate' && (diasDesde(hoje, t.up) == null ? 999 : diasDesde(hoje, t.up)) >= N) P.parados += 1; });
+      if (t.statCat === 'indeterminate' && (diasDesde(hoje, t.up) == null ? 999 : diasDesde(hoje, t.up)) >= N && !trgForaDaCobranca(t.tg, hoje)) P.parados += 1; });
     const criados = criProj[k] || 0; const concluidos = concProj[k] || 0;
     const ger = Array.isArray(projGer[k]) ? [...new Set(projGer[k].map(gerenteId).filter(Boolean))] : [];
     projetos[k] = {

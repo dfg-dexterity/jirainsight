@@ -391,7 +391,7 @@ function renderAlertas(){
           <span class="alx-pill dias ${crit?'crit':''}">${t.dias}d em atraso</span>
           ${t.prio?`<span class="alx-pill prio">${esc(t.prio)}</span>`:''}
           ${!t.respId?'<span class="alx-pill sr">sem responsável</span>':''}
-          <span class="alx-pill st">${esc(t.status)}</span>
+          <span class="alx-pill st">${esc(t.status)}</span>${typeof trgSeloHTML==='function'?trgSeloHTML(t):''}
           ${rep?`<span class="alx-pill reprog" data-tip="de ${escA(alxDataBR(rep.de))} → ${escA(alxDataBR(rep.para))} · ${escA(rep.motivo)}">↺ reprogramado</span>`:''}
         </div>
         <div class="alx-tit" data-tip="${escA(t.resumo||'')}">${esc(t.resumo||'(sem título)')}</div>

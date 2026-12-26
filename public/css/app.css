@@ -4516,6 +4516,7 @@ span.ckp-num{cursor:default}
 .trg-sug,.trg-lnk{font:inherit;font-size:12px;border:0;background:none;padding:0 2px;color:var(--muted);cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px} .trg-sug:hover,.trg-lnk:hover{color:var(--cerceta)}
 .trg-lnk{margin-top:6px;font-size:13px}
 .trg-acs{display:flex;flex-wrap:wrap;gap:5px} .trg-acs .btn,.trg-g-l .btn{padding:4px 10px;font-size:12.5px;border-color:var(--linha);white-space:nowrap} .trg-acs .btn.trg-arma{border-color:var(--err);color:var(--err);font-weight:700}
+#gp-delado>summary{cursor:pointer;margin-bottom:6px} .badge+.trg-selo,.alx-pill+.trg-selo{margin:2px 0 2px 4px} #gp-delado .trg-selo,.gp-c-st .trg-selo,.gx-lrow .trg-selo,.kb-meta .trg-selo{white-space:normal}
 #trg-mais{margin-top:12px;border-color:var(--linha)}
 .trg-lote{position:sticky;bottom:66px;z-index:6;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 14px;border-radius:10px;background:var(--cartao);border:1px solid var(--cerceta);box-shadow:0 6px 24px rgba(0,0,0,.18)} .trg-lote .btn:not(.primario){border-color:var(--linha)}
 .trg-m .trg-m-s,.trg-m-l{margin:4px 0 12px;font-size:13px;overflow-wrap:anywhere} .trg-m-l summary{cursor:pointer;font-weight:600} .trg-m-l ul{margin:8px 0 0;padding-left:18px;max-height:180px;overflow:auto}

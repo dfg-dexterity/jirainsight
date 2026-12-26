@@ -58,7 +58,7 @@ const trgEu=()=>{ const id=idApontar(); return id?String(id.accountId||id.email|
 const trgProjNome=(p)=>{ const x=(estado.triagem.projs||{})[p]||(_projetosCache||[]).find(y=>y&&y.key===p); return x&&x.nome&&x.nome!==p?`${p} — ${x.nome}`:p; };
 
 // ---------------------------------------------------------------- contrato público (15, 20, 20b, 20f)
-function trgForaCobranca(t){ return trgForaCobrancaEm(t&&t.tg, hojeSP()); }
+function trgForaCobranca(t, hoje){ return trgForaCobrancaEm(t&&t.tg, hoje||hojeSP()); }
 function trgSeloHTML(t){
   const g=t&&t.tg; const m=g&&trgMotDe(g.m); if(!m) return '';
   const venc=!!(g.rev&&g.rev<=hojeSP()); const quando=g.rev?(venc?` · ⏰ revisão venceu em ${fmtBR(g.rev)}`:` · revisar em ${fmtBR(g.rev)}`):'';
@@ -231,7 +231,15 @@ async function trgPede(k, triagem){
   return { s:'duvida', j, msg:(j&&j.codigo==='nao-confirmado'&&j.erro)||`o servidor não confirmou (HTTP ${r.status})` };
 }
 // O que o servidor confirmou entra na lista na hora.
-function trgAplica(k, tg){ const t=trgItem(k); if(!t) return; t.tg=tg?{ m:tg.m, rev:tg.rev||'', vencida:!!(tg.rev&&tg.rev<=hojeSP()) }:null; trgRecalcula(t); delete estado.triagem.sel[k]; }
+function trgAplica(k, tg){
+  const g=tg?{ m:tg.m, rev:tg.rev||'', vencida:!!(tg.rev&&tg.rev<=hojeSP()) }:null; delete estado.triagem.sel[k];
+  const t=trgItem(k); if(t){ t.tg=g; trgRecalcula(t); }
+  // o selo e a conta dos parados das outras telas mudam junto, sem esperar a releitura delas
+  const poe=(l)=>(Array.isArray(l)?l:[]).forEach(x=>{ if(x&&x.k===k){ if(g) x.tg=g; else delete x.tg; } });
+  const e=estado; const an=(e.cockpit&&e.cockpit.an&&e.cockpit.an.m)||{};
+  [e.gestao&&e.gestao.dados,e.alertas&&e.alertas.dados,e.acoes&&e.acoes.venc,...Object.values((e.apontar&&e.apontar.porData)||{})].forEach(d=>poe(d&&d.tickets));
+  [e.gp&&e.gp.dados,e.analytics&&e.analytics.dados,...Object.values(an).map(x=>x&&x.dados)].forEach(d=>poe(d&&d.abertos));
+}
 
 async function trgLimpa(k){
   const s=estado.triagem; const t=trgItem(k); if(!t||!t.tg||s.gravando[k]) return;
@@ -442,6 +450,8 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
     if(s.arma!==k){ s.arma=k; clearTimeout(s._armaT); s._armaT=setTimeout(()=>{ if(s.arma===k){ s.arma=''; if(estado.vista==='triagem') renderTriagem(); } },4000); renderTriagem(); }
     else if(e.detail<=1) trgLimpa(k); }   // clique duplo não arma e confirma de uma vez
 });
+// 🧟 triar: entrada das outras telas, já no projeto
+document.addEventListener('click',(e)=>{ const b=e.target.closest&&e.target.closest('[data-trg-ir]'); if(b) trgVai({ proj:b.getAttribute('data-trg-ir') }); });
 document.getElementById('conteudo').addEventListener('change',(e)=>{
   if(estado.vista!=='triagem') return; const s=estado.triagem; const t=e.target; const muda=(o)=>{ Object.assign(s,{ mostra:TRG_PAG },o); renderTriagem(); estadoParaURL(); };
   if(t.id==='trg-proj') muda({ proj:t.value }); else if(t.id==='trg-resp') muda({ resp:t.value }); else if(t.id==='trg-adm') muda({ admin:t.checked });

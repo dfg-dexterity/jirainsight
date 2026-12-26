@@ -643,7 +643,7 @@ function renderApontar(){
       ${aphCadeiaHTML(t, pula)}
       <div class="ap-l1">
         <a href="${url}" target="_blank" rel="noopener">${esc(t.k)} ↗</a>
-        ${typeof bqSeloHTML==='function'?bqSeloHTML(t.k):''}
+        ${typeof bqSeloHTML==='function'?bqSeloHTML(t.k):''}${typeof trgSeloHTML==='function'?trgSeloHTML(t):''}
         <span class="ap-resumo">${esc(t.resumo||'')}</span>
         <span class="spacer"></span>
         ${pilulaHoras(t.seg)}${extras||''}

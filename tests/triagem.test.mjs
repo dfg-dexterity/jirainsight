@@ -422,3 +422,23 @@ test('comentar com `interno` continua como era: AMS = nota interna, categoria qu
   const t = T('OUT-1', {}); jira.estado.intercepta = (m, c) => (c.includes('/project/') ? [500, {}] : null);
   assert.equal((await comenta('OUT-1')).corpo.ok, true); assert.ok(!t.comentarios[0].properties);
 });
+
+// ================================================================================================================ cobrança: postos de lado fora dos parados
+const { contaAbertos, calculaFoto } = await import('../api/_lib/semanal.js');
+const { calculaSaude } = await import('../api/_lib/kpi.js');
+const tgDe = (m, rev) => ({ m, rev, vencida: rev <= HOJE });
+const parado = (k, x) => ({ k, p: 'AAA', t: 'Tarefa', statCat: 'indeterminate', up: '2026-12-01T10:00:00.000-0300', venc: '', respId: 'acc-ana', est: 0, descLen: 80, ...x });
+const PARADOS = [parado('AAA-1'), parado('AAA-2', { tg: tgDe('despriorizado', '2027-01-15') }), parado('AAA-3', { tg: tgDe('backlog', '2027-01-15') }), parado('AAA-4', { tg: tgDe('despriorizado', HOJE) }), parado('AAA-5', { tg: tgDe('fantasma', '2027-01-15') })];
+
+test('fotos: ⏸/📦 com a revisão no futuro não contam como parado; vencida, 👻 e sem rótulo contam', () => {
+  const c = contaAbertos(PARADOS, HOJE, 5); assert.equal(c.parados, 3); assert.equal(c.n, 5); assert.equal(c.semVenc, 5);
+  assert.equal(contaAbertos(PARADOS, '2027-01-15', 5).parados, 5);                       // no dia da revisão voltam a contar
+  const foto = calculaFoto({ seg: '2026-12-21', fotoEm: '2026-12-25T18:00:00Z', cfg: {}, abertos: PARADOS, usuarios: { 'acc-ana': { nome: 'Ana' } }, projetosCat: { AAA: { nome: 'A', categoria: '' } }, parado: 5 });
+  assert.deepEqual([foto.time.parados, foto.projetos.AAA.parados, foto.projetos.AAA.porPessoa['acc-ana'].parados, foto.pessoas['acc-ana'].parados], [3, 3, 3, 3]);
+  assert.ok(!JSON.stringify(foto).includes('"tg"'));                                     // o formato da foto não muda
+});
+
+test('KPIs: a saúde da semana usa a mesma conta', () => {
+  const s = calculaSaude({ abertos: PARADOS, hoje: HOJE, parado: 5 });
+  assert.equal(s.parados, 3); assert.equal(s.porProj.AAA.parados, 3);
+});

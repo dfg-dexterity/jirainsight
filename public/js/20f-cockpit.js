@@ -117,7 +117,9 @@ function ckpLinhas(F, o){
       const A=aPor[k]||[]; const excl=exclSet(k);
       const vencido=(t)=>!!(t.venc&&t.venc<hoje);
       l.abertos=A.length; l.venc=A.filter(vencido).length;
-      l.parados=A.filter(t=>t.statCat==='indeterminate'&&ckpDiasDesde(hoje,t.up)>=N).length;
+      const lado=(t)=>typeof trgForaCobranca==='function'&&trgForaCobranca(t,hoje);   // 🧟 postos de lado (R319): fora dos parados, como na 🧭 Pendências e na foto
+      l.parados=A.filter(t=>t.statCat==='indeterminate'&&ckpDiasDesde(hoje,t.up)>=N&&!lado(t)).length;
+      const nl=A.filter(lado).length; if(nl) l.deLado=nl;
       const rel=A.filter(t=>{ if(excl&&excl.has&&excl.has(ckpNorm(t.t))) return false; return !!(t.venc&&t.venc<=dom)||CKP_RE_BUG.test(t.t||''); });
       l.rel=rel.length; l.relVenc=rel.filter(vencido).length;
     }
@@ -344,7 +346,7 @@ function ckpLinhaHTML(l, S, N){
   const sr=l.srOk?`<button type="button" class="ckp-num ${velho?'ruim':''}" data-ckp-ir="statusrep" data-tip="${escA(srTip)}">${esc(ckpSrDiasTxt(l))}</button>${reg1}${resumo1}`:nd('srs');
   const dlt=(d,tip)=>(d==null||d===0)?'':`<span class="ckp-d ${d>0?'ruim':'bom'}" data-tip="${escA(tip)}">${d>0?'▲':'▼'}${Math.abs(d)}</span>`;
   const venc=l.anOk?`<button type="button" class="ckp-num ${l.venc?'ruim':'zero'}" data-ckp-ir="gp" data-tip="Tickets abertos com vencimento anterior a hoje — a mesma conta da 🧭 Pendências">${l.venc}</button>${dlt(l.dVenc,'Diferença para a foto de sexta')}`:nd('an');
-  const par=l.anOk?`<button type="button" class="ckp-num ${l.parados?'aten':'zero'}" data-ckp-ir="gp" data-tip="${escA(`Tickets em andamento sem atualização há ${N} dias ou mais (a mesma regra da 🧭 Pendências)`)}">${l.parados}</button>${dlt(l.dPar,'Diferença para a foto de sexta')}`:nd('an');
+  const par=l.anOk?`<button type="button" class="ckp-num ${l.parados?'aten':'zero'}" data-ckp-ir="gp" data-tip="${escA(`Tickets em andamento sem atualização há ${N} dias ou mais (a mesma regra da 🧭 Pendências, fora os ⏸ postos de lado na triagem)`)}">${l.parados}</button>${dlt(l.dPar,'Diferença para a foto de sexta')}${l.deLado?`<div class="muted small" data-ckp-lado="${l.deLado}" title="Despriorizados ou backlog, com a revisão no futuro: fora da conta dos parados">⏸ ${l.deLado} posto${l.deLado>1?'s':''} de lado</div>`:''}`:nd('an');
   const bq=l.bqOk?`<button type="button" class="ckp-num ${l.bqVenc?'ruim':(l.bqCrit?'aten':'zero')}" data-ckp-ir="bloqueios" data-tip="Bloqueios abertos (🔴 crítico e 🟡 importante; 🔵 ciência não conta) e quantos estão com o prazo vencido">${l.bqAb}${l.bqVenc?` · ${l.bqVenc} vencido${l.bqVenc>1?'s':''}`:''}</button>`:nd('bq');
   let hor;
   if(l.horas){ const H=l.horas; const sim=H.cor==='ok'?'✓':(H.cor==='nd'?'∅':(H.desvio!=null&&H.desvio<0?'▼':'▲'));
