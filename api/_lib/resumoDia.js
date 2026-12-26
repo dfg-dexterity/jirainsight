@@ -1,6 +1,7 @@
 // 📰 RESUMO DO DIA para quem gere (R317, 2026-12-26; sugestão de Jéssica Cavalheiro, GitHub #94): um texto de ~15 linhas com quem apontou e
 // quem falta, os alertas abertos agora e os tickets que receberam horas no dia e estão sem gestão — para copiar ou publicar no Teams.
-// Esta lib é a fonte ÚNICA do cálculo, do texto, do cartão e da assinatura. As funções da 1ª parte são PURAS (o relógio entra por RDG_DEPS.agora).
+// Esta lib é a fonte ÚNICA do cálculo, do texto, do cartão, da assinatura e da publicação. A 1ª parte é PURA (o relógio entra por RDG_DEPS.agora); a 2ª
+// lê o Clockwork e o Jira, grava a marca do envio e publica. Rota: POST /api/config?resumodia=1 (rdgAtende; as respostas estão no fim deste cabeçalho).
 //
 // FORMATO v1 DO RESUMO (o que o servidor devolve, assina e recebe de volta para publicar)
 //   { v:1, dia, hoje, geradoEm:ISO, hora:'HH:MM' (SP), util:bool,
@@ -27,11 +28,31 @@
 //   • Texto e cartão saem da MESMA `rdgLinhas`.
 //   • Assinatura (`sel`): HMAC do resumo E dos dois textos que ele gera, com validade de 20 min. O servidor só publica o que ele mesmo montou e a
 //     pessoa viu; se o texto mudaria (outra versão no ar, outro endereço), a assinatura não confere e a tela pede uma prévia nova.
+//   • Resumo com alguma leitura falha nunca entra no cache.
+//
+// PUBLICAR (não tem volta: um pedido vira UMA publicação)
+//   Marca na linha `rdg_<dia da leitura>` de jirainsight_config (nunca na config; 30 dias), gravada ANTES do envio por escrita condicional ao updated_at:
+//     { v:1, dia, envios:[{ rid, em, por:<nome>, destino, rk:'*'|'KEY,KEY', ref:<dia do resumo>, ok:null|true|false }] }   (até 40 por dia)
+//     ok:null = reivindicado e sem resultado confirmado · true = o Teams aceitou · false = certeza de que não saiu.
+//   Mesmo `rid`: ok true → `ja` (nada sai) · null → `incerto` (nada sai) · false → tenta de novo na mesma linha.
+//   Outro `rid` com o mesmo canal + recorte + dia e ok ≠ false → 409 `repetido`, a não ser com `denovo:true`. "Só para mim" nunca é repetido.
+//   Só 4xx é falha CERTA; tempo esgotado, rede e 5xx são incertos (a mensagem pode ter saído). Banco fora = 502 e nada sai.
+//
+// ROTA — todas exigem identidade e respondem no-store; nenhuma devolve e-mail, accountId ou o endereço de um canal
+//   {acao:'previa', dia?:'ant'|AAAA-MM-DD, projetos?, nocache?} → { ok, anterior:<último dia útil>, resumo, sel, expira, texto, textoSemNomes, destinos, publicados:null|[{em,por,destino,rk,ref,certo}], parcial }
+//   {acao:'publicar', resumo, sel, destino, rid, denovo?} → { ok:true, publicado|ja:true, destino, em, por } | { ok:false, incerto:true, … } |
+//       { ok:false, codigo:'pedido'|'assinatura'|'vencido'|'sem-papel'|'sem-webhook'|'sem-email'|'sem-segredo'|'repetido'|'limite'|'banco'|'teams', erro }
+//   Quem não recebeu a resposta repete o MESMO pedido (mesmo rid): ou descobre que já saiu, ou publica agora, nunca as duas coisas.
 import crypto from 'node:crypto';
+import { jiraSearchAll, worklogsEnriquecidos, jiraUsuariosAtivos, cacheGetMeta } from './util.js';
+import { cacheOuCalcula, cacheValeDepoisDaMarca, ctlDaRota, MARCA_FOLGA } from './marcas.js';
+import { dentroDoOrcamento, orcamento } from './rede.js';
 import { discPublico, discEhUtil, discUtilAnterior, discDiaSP, discHoraSP } from './disciplina.js';
 import { papeisDe, meusProjetos, foraVigencia, metaSegDe, RE_AGRUP } from './semanal.js';
 import { addDias } from './rentab.js';
-import { bqAbertos, bqVencido, bqOrdem } from './bloqueios.js';
+import { podaPrefixo } from './rentabFoto.js';
+import { bqAbertos, bqVencido, bqOrdem, bqLista } from './bloqueios.js';
+import { avisaTeamsDM } from '../apontar.js';
 
 export const RDG_V = 1;
 export const RDG_MAX = { vencidos: 3, hoje: 3, semResp: 3, bloqueios: 3, semGestao: 8, nomes: 12, titulo: 60, projetos: 12, bytes: 24 * 1024 };
@@ -39,7 +60,18 @@ export const RDG_MAX = { vencidos: 3, hoje: 3, semResp: 3, bloqueios: 3, semGest
 export const RDG_NOMES = { eu: true, gestores: true, time: false };
 export const RDG_SEL_TTL_MS = 20 * 60 * 1000;
 export const RDG_JANELA_PROJ_DIAS = 14;
-export const RDG_DEPS = { agora: () => Date.now() };
+const RDG_ENVIOS_MAX = 40;
+const RDG_DIAS_MAX = 30;
+/** Trocáveis em teste. */
+export const RDG_DEPS = {
+  agora: () => Date.now(),
+  worklogs: (...a) => worklogsEnriquecidos(...a),
+  busca: (...a) => jiraSearchAll(...a),
+  usuarios: (...a) => jiraUsuariosAtivos(...a),
+  bloqueios: (...a) => bqLista(...a),
+  dm: (...a) => avisaTeamsDM(...a),
+  fetch: (...a) => globalThis.fetch(...a),
+};
 
 const RE_DIA = /^\d{4}-\d{2}-\d{2}$/;
 const RE_PROJ = /^[A-Z][A-Z0-9_]*$/;
@@ -98,8 +130,8 @@ function nomesDe(...mapas) {
 /** O pedido da prévia → { dia, projetos:[] (vazio = time inteiro) } ou { erro }. Recorte errado nunca vira "o time inteiro". */
 export function rdgValida(corpo, { hoje, cfg }) {
   const c = corpo && typeof corpo === 'object' ? corpo : {};
-  const dia = c.dia == null || c.dia === '' ? hoje : String(c.dia);
-  if (dia !== hoje && dia !== discUtilAnterior(hoje, cfg)) return { erro: 'dia: use hoje ou o último dia útil.' };
+  const ant = discUtilAnterior(hoje, cfg); const dia = c.dia == null || c.dia === '' ? hoje : c.dia === 'ant' ? ant : String(c.dia);
+  if (dia !== hoje && dia !== ant) return { erro: 'dia: use hoje ou o último dia útil.' };
   if (c.projetos == null) return { dia, projetos: [] };
   if (!Array.isArray(c.projetos)) return { erro: 'projetos: envie uma lista de chaves.' };
   const ks = [...new Set(c.projetos.map((k) => String(k == null ? '' : k).trim().toUpperCase()))].sort();
@@ -394,5 +426,206 @@ export function rdgDestinos({ cfg, quem, resumo, env = process.env }) {
   });
 }
 
-/** Hoje (SP) pelo relógio da lib. */
-export const rdgHoje = () => discDiaSP(new Date(RDG_DEPS.agora()).toISOString());
+// ================================================================================================ leituras
+const CAMPOS = ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'resolutiondate'];
+const ticketDe = (it) => {
+  const f = it.fields || {}; const a = f.assignee || {};
+  return { k: it.key, p: (f.project && f.project.key) || String(it.key).split('-')[0], t: f.summary || '', tipo: (f.issuetype && f.issuetype.name) || '', venc: f.duedate || '',
+    statCat: (f.status && f.status.statusCategory && f.status.statusCategory.key) || '', respId: a.accountId || '', resp: a.displayName || '', resolvido: discDiaSP(f.resolutiondate) };
+};
+async function leAbertos(projetos, hoje, ctl) {
+  const onde = projetos.length ? `project in (${projetos.map((k) => `"${k}"`).join(', ')}) AND ` : '';
+  const r = await RDG_DEPS.busca({ jql: `${onde}statusCategory != Done AND (duedate <= "${hoje}" OR assignee is EMPTY) ORDER BY duedate ASC`, fields: CAMPOS, pageSize: 100, maxPages: 5, ctl });
+  return { itens: r.issues.map(ticketDe), truncado: !!r.truncado };
+}
+// Os tickets que receberam horas, por chave. O Jira recusa a busca INTEIRA (400) por causa de uma chave que a conta não enxerga: tira as que o erro cita ou
+// parte ao meio, com poucas buscas a mais. O que ficar de fora não entra no mapa e o resumo diz quantos não puderam ser lidos.
+const TK_MAX = 300; const TK_BUSCAS = 9;
+async function leTickets(ks, ctl) {
+  const mapa = {}; let buscas = 0; let truncado = ks.length > TK_MAX;
+  const le = async (lote) => {
+    if (!lote.length || buscas >= TK_BUSCAS) return;
+    buscas += 1;
+    try {
+      const r = await RDG_DEPS.busca({ jql: `key in (${lote.map((k) => `"${k}"`).join(', ')})`, fields: CAMPOS, pageSize: 100, maxPages: 10, ctl });
+      r.issues.forEach((it) => { mapa[it.key] = ticketDe(it); }); truncado = truncado || !!r.truncado;
+    } catch (e) {
+      const msg = String((e && e.message) || e);
+      if (!/^Jira 400\b/.test(msg)) throw e;
+      const citadas = new Set(msg.match(/[A-Z][A-Z0-9_]*-\d+/g) || []); const boas = lote.filter((k) => !citadas.has(k));
+      if (boas.length < lote.length) { await le(boas); return; }
+      if (lote.length > 1) { const m = Math.ceil(lote.length / 2); await le(lote.slice(0, m)); await le(lote.slice(m)); }
+    }
+  };
+  for (let i = 0; i < Math.min(ks.length, TK_MAX); i += 100) await le(ks.slice(i, Math.min(i + 100, TK_MAX)));
+  return { mapa, truncado };
+}
+/** Lê tudo em paralelo e monta o resumo. Leitura que falha vira bloco null; sem horas, sem tickets E sem bloqueios lança. */
+export async function rdgCalcula({ cfg, dia, hoje, projetos, ctl }) {
+  const tenta = (rot, p) => Promise.resolve(p).catch((e) => { console.error(`resumo-dia: ${rot}: ${String((e && e.message) || e).slice(0, 200)}`); return null; });
+  const chama = async (fn) => fn();
+  // O time inteiro mesmo com recorte: "já apontou hoje?" olha qualquer projeto.
+  const pHoras = tenta('horas', chama(() => RDG_DEPS.worklogs(projetos.length ? addDias(dia, 1 - RDG_JANELA_PROJ_DIAS) : dia, dia, { ctl })));
+  const pTickets = pHoras.then((h) => {
+    if (!h) return null;
+    const seg = {};   // projeto '—' = o Jira já não devolveu o ticket: nem pergunta por ele
+    h.worklogs.forEach((w) => { if (diaDoWl(w) === dia && w.k && w.p !== '—' && (!projetos.length || projetos.includes(w.p))) seg[w.k] = (seg[w.k] || 0) + (Number(w.s) || 0); });
+    return tenta('tickets com horas', leTickets(Object.keys(seg).sort((a, b) => seg[b] - seg[a] || cmp(a, b)), ctl));
+  });
+  const [horas, tickets, abertos, bloqueios, pessoas] = await Promise.all([
+    pHoras, pTickets, tenta('tickets abertos', leAbertos(projetos, hoje, ctl)),
+    tenta('bloqueios', chama(() => dentroDoOrcamento(RDG_DEPS.bloqueios(), orcamento(Math.min(15000, ctl.orc.resta()))))
+      .then((b) => ({ itens: b.itens, truncado: !!(b.meta && b.meta.truncado && (b.meta.truncado.itens || b.meta.truncado.comentarios)) }))),
+    tenta('pessoas', chama(() => dentroDoOrcamento(RDG_DEPS.usuarios(), ctl.orc))),
+  ]);
+  if (!horas && !abertos && !bloqueios) throw new Error('nenhuma leitura funcionou');
+  return rdgMonta({ cfg, dia, hoje, projetos, pessoas, horas, abertos, tickets, bloqueios });
+}
+class Parcial extends Error { constructor(resumo) { super('resumo com leitura falha'); this.resumo = resumo; } }
+async function resumoDoCache({ ctx, cfg, dia, hoje, projetos, nocache }) {
+  const ck = `rdg:${hoje}:${dia}:${projetos.join(',') || '*'}`;
+  // A rota confere a marca de horas (medeResposta); a de tickets é conferida aqui: quem acabou de arrumar um ticket não publica o alerta antigo.
+  const m = ctx.marcasP ? await ctx.marcasP : null; const guardado = cacheGetMeta(ck);
+  const velho = !!(m && m.ok && guardado && !cacheValeDepoisDaMarca(guardado.em, m.listas, MARCA_FOLGA.listas));
+  try {
+    return await cacheOuCalcula(ctx, ck, nocache || velho, async () => {
+      const r = await rdgCalcula({ cfg, dia, hoje, projetos, ctl: ctlDaRota(ctx, 'RESUMO_DIA_ORCAMENTO_MS', 40000) });
+      if (r.falhas.length) throw new Parcial(r);
+      return r;
+    }, 2);
+  } catch (e) { if (e instanceof Parcial) return e.resumo; throw e; }
+}
+
+// ================================================================================================ marca do envio (rdg_<dia>)
+const TABELA = 'jirainsight_config';
+const enc = encodeURIComponent;
+const rowId = (dia) => `rdg_${dia}`;
+const emMs = (s) => { const t = Date.parse(String(s || '')); return Number.isFinite(t) ? t : 0; };
+async function linhas(sb, caminho, opts, onde) {
+  const r = await RDG_DEPS.fetch(`${sb.base}/rest/v1/${caminho}`, { ...(opts || {}), headers: { 'Content-Type': 'application/json', ...sb.headers, ...((opts || {}).headers || {}) } });
+  if (!r.ok) throw new Error(`Supabase ${r.status} (${onde})`);
+  const l = await r.json();
+  return Array.isArray(l) ? l : [];
+}
+async function leMarca(sb, dia) { return (await linhas(sb, `${TABELA}?id=eq.${enc(rowId(dia))}&select=id,data,updated_at`, null, 'ler a marca do resumo'))[0] || null; }
+const enviosDe = (row) => lista(row && row.data && row.data.envios).filter((x) => x && x.rid);
+/** Lê, muda (`fn(envios)` → envios novos, ou null para não gravar) e grava se ninguém mexeu no meio. Conflito repetido ou banco fora: lança. */
+async function mudaMarca(sb, dia, fn) {
+  for (let t = 0; t < 4; t += 1) {
+    const atual = await leMarca(sb, dia); const envios = fn(enviosDe(atual).map((x) => ({ ...x })));
+    if (!envios) return;
+    const data = { v: 1, dia, envios }; const updated_at = new Date(Math.max(Date.now(), emMs(atual && atual.updated_at) + 1)).toISOString();
+    const gravou = atual
+      ? await linhas(sb, `${TABELA}?id=eq.${enc(rowId(dia))}&updated_at=${atual.updated_at ? `eq.${enc(atual.updated_at)}` : 'is.null'}`, { method: 'PATCH', headers: { Prefer: 'return=representation' }, body: JSON.stringify({ data, updated_at }) }, 'gravar a marca do resumo')
+      : await linhas(sb, `${TABELA}?on_conflict=id`, { method: 'POST', headers: { Prefer: 'return=representation,resolution=ignore-duplicates' }, body: JSON.stringify([{ id: rowId(dia), data, updated_at }]) }, 'criar a marca do resumo');
+    if (gravou.length) return;
+  }
+  throw new Error('conflito repetido na marca do resumo');
+}
+/** Reserva o envio ANTES de publicar → { minha:true } | { ja|incerto|repetido|outro: envio } | { limite:true }. */
+async function reivindica(sb, dia, novo, denovo) {
+  let saida;
+  await mudaMarca(sb, dia, (envios) => {
+    const meu = envios.find((x) => x.rid === novo.rid);
+    const igual = (x) => x.destino === novo.destino && x.rk === novo.rk && x.ref === novo.ref;
+    if (meu && !igual(meu)) { saida = { outro: meu }; return null; }
+    if (meu && meu.ok !== false) { saida = meu.ok ? { ja: meu } : { incerto: meu }; return null; }
+    const rep = novo.destino !== 'eu' && !denovo ? envios.filter((x) => x.rid !== novo.rid && igual(x) && x.ok !== false).pop() : null;
+    if (rep) { saida = { repetido: rep }; return null; }
+    if (!meu && envios.length >= RDG_ENVIOS_MAX) { saida = { limite: true }; return null; }
+    saida = { minha: true };
+    return [...envios.filter((x) => x.rid !== novo.rid), { ...novo, ok: null }];
+  });
+  return saida;
+}
+/** Grava o resultado. Nunca lança: na dúvida a marca fica ok:null e o próximo pedido pergunta antes de publicar de novo. */
+async function confirma(sb, dia, rid, ok) {
+  try { await mudaMarca(sb, dia, (envios) => { const x = envios.find((y) => y.rid === rid); if (!x) return null; x.ok = ok; return envios; }); }
+  catch (e) { console.error(`resumo-dia: não gravei o resultado do envio: ${String((e && e.message) || e).slice(0, 120)}`); }
+}
+let _podaDia = '';
+export const rdgPodaReinicia = () => { _podaDia = ''; };   // só para teste
+async function poda(sb, hoje) {
+  if (_podaDia === hoje) return;
+  _podaDia = hoje;
+  try { await podaPrefixo('rdg_', RDG_DIAS_MAX, /^rdg_\d{4}-\d{2}-\d{2}$/, sb); } catch (e) { /* fica para o próximo dia */ }
+}
+
+// ================================================================================================ envio e rota
+const certaPeloHttp = (s) => s >= 400 && s < 500 && s !== 408;   // 5xx e 408 podem ter publicado
+/** → { ok:true } | { ok:false, certo:true, erro, codigo? } (não saiu) | { ok:false, certo:false } (não dá para saber) */
+async function enviaCanal(url, cartao) {
+  try {
+    const r = await RDG_DEPS.fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cartao), signal: AbortSignal.timeout(6000) });
+    if (r.status >= 200 && r.status < 300) return { ok: true };
+    return certaPeloHttp(r.status) ? { ok: false, certo: true, http: r.status } : { ok: false, certo: false };
+  } catch (e) { return { ok: false, certo: false }; }
+}
+async function enviaDM(quem, resumo, painel) {
+  try {
+    // Os fluxos de mensagem direta usam o `texto` ou o `cartao`; no texto, cada linha vira parágrafo (o Teams junta quebras simples).
+    const r = await RDG_DEPS.dm([{ accountId: quem.accountId, nome: quem.nome, email: quem.email }], () => ({ titulo: `📰 Resumo do dia — ${resumo.recorte.rot}`,
+      texto: rdgTexto(resumo, { nomes: RDG_NOMES.eu, painel }).replace(/\n+/g, '\n\n'), cartao: rdgCartao(resumo, { nomes: RDG_NOMES.eu, painel }) }));
+    if (r && r.enviados > 0) return { ok: true };
+    if (!r || lista(r.semEmail).length) return { ok: false, certo: true, codigo: r ? 'sem-email' : 'sem-webhook' };
+    const http = Number((/HTTP (\d{3})$/.exec(String(lista(r.falhas)[0] || '')) || [])[1]);
+    return certaPeloHttp(http) ? { ok: false, certo: true, http } : { ok: false, certo: false };
+  } catch (e) { return { ok: false, certo: false }; }
+}
+const ERROS = {
+  assinatura: [400, 'Esta prévia não confere mais com o que o servidor montou — atualize o resumo e publique de novo.'],
+  vencido: [409, 'Esta prévia passou de 20 minutos — atualize o resumo e publique de novo.'],
+  'sem-segredo': [200, 'A publicação não está disponível neste ambiente.'],
+  'sem-papel': [403, 'Só gestores — ou o gerente de todos os projetos do recorte — publicam num canal.'],
+  'sem-webhook': [200, 'Este canal ainda não foi configurado no servidor.'],
+  'sem-email': [200, 'A sua conta não tem e-mail no Jira para receber a mensagem.'],
+  limite: [429, 'Já houve publicações demais hoje — copie o texto e cole no Teams.'],
+  banco: [502, 'Não consegui registrar a publicação agora, então nada foi enviado. Tente de novo em instantes.'],
+};
+const nega = (codigo, extra) => ({ status: ERROS[codigo][0], corpo: { ok: false, codigo, erro: ERROS[codigo][1], ...(extra || {}) } });
+const pedidoRuim = (erro) => ({ status: 400, corpo: { ok: false, codigo: 'pedido', erro } });
+const RE_RID = /^[a-z0-9]{8,32}$/;
+
+async function publica({ corpo, quem, cfg, sb, painel }) {
+  const { resumo, sel, destino, rid } = corpo;
+  if (!RE_RID.test(String(rid || ''))) return pedidoRuim('rid inválido.');
+  if (!Object.hasOwn(RDG_DESTINOS, String(destino))) return pedidoRuim('Destino desconhecido.');
+  if (!resumo || typeof resumo !== 'object' || JSON.stringify(resumo).length > RDG_MAX.bytes) return pedidoRuim('Resumo inválido.');
+  const c = rdgConfere(resumo, sel, { painel });
+  if (!c.ok) return nega(c.motivo === 'sem-chave' ? 'sem-segredo' : c.motivo);
+  const d = rdgDestinos({ cfg, quem, resumo }).find((x) => x.id === destino);   // pelo recorte ASSINADO, nunca por campo solto do pedido
+  if (!d.pode) return nega(d.motivo);
+  const dia = resumo.hoje; const por = rdgLimpo(quem.nome) || 'alguém do time';   // a linha é a do dia da LEITURA: repetir depois da meia-noite cai na mesma
+  const novo = { rid, em: new Date(RDG_DEPS.agora()).toISOString(), por, destino, rk: resumo.recorte.projetos.join(',') || '*', ref: resumo.dia };
+  let r;
+  try { r = await reivindica(sb, dia, novo, corpo.denovo === true); } catch (e) { return nega('banco'); }
+  const dados = (x) => ({ destino: x.destino, em: x.em, por: x.por });
+  if (r.outro) return pedidoRuim('Este pedido já foi usado noutra publicação.');
+  if (r.ja) return { status: 200, corpo: { ok: true, ja: true, ...dados(r.ja) } };
+  if (r.incerto) return { status: 200, corpo: { ok: false, incerto: true, ...dados(r.incerto), erro: 'Este pedido já tinha saído e o Teams não confirmou — confira antes de publicar de novo.' } };
+  if (r.repetido) return { status: 409, corpo: { ok: false, codigo: 'repetido', repetido: { em: r.repetido.em, por: r.repetido.por, certo: r.repetido.ok === true }, erro: 'Este resumo já foi publicado neste canal hoje.' } };
+  if (r.limite) return nega('limite');
+  const env = destino === 'eu' ? await enviaDM(quem, resumo, painel)
+    : await enviaCanal(process.env[RDG_DESTINOS[destino].env], rdgCartao(resumo, { nomes: RDG_NOMES[destino], painel }));
+  if (env.ok || env.certo) await confirma(sb, dia, rid, env.ok);
+  await poda(sb, dia);
+  if (env.ok) return { status: 200, corpo: { ok: true, publicado: true, ...dados(novo) } };
+  if (!env.certo) return { status: 200, corpo: { ok: false, incerto: true, ...dados(novo), erro: 'Não tive resposta do Teams — confira antes de publicar de novo.' } };
+  return env.codigo ? nega(env.codigo) : { status: 200, corpo: { ok: false, codigo: 'teams', erro: `O Teams recusou a mensagem (HTTP ${env.http}). Nada foi publicado.` } };
+}
+
+/** O miolo da rota. `quem` = { accountId, nome, email } já conferido; `cfg` lida agora; `sb` = { base, headers }; `ctx` = medeResposta(res, { tipo:'horas' }). */
+export async function rdgAtende({ corpo, quem, cfg, sb, painel, ctx }) {
+  const c = corpo && typeof corpo === 'object' ? corpo : {}; const hoje = discDiaSP(new Date(RDG_DEPS.agora()).toISOString());
+  if (c.acao === 'publicar') return publica({ corpo: c, quem, cfg, sb, painel });
+  if (c.acao !== 'previa') return pedidoRuim('Ação desconhecida — use previa ou publicar.');
+  const v = rdgValida(c, { hoje, cfg });
+  if (v.erro) return pedidoRuim(v.erro);
+  let resumo;
+  try { resumo = await resumoDoCache({ ctx, cfg, dia: v.dia, hoje, projetos: v.projetos, nocache: c.nocache === true }); }
+  catch (e) { return { status: 502, corpo: { ok: false, erro: 'Não consegui ler o Jira nem o Clockwork agora — tente de novo em instantes.' } }; }
+  let publicados = null;   // null = não consegui conferir (a tela diz), diferente de "nada publicado"
+  try { publicados = enviosDe(await leMarca(sb, hoje)).filter((x) => x.destino !== 'eu' && x.ok !== false).map((x) => ({ em: x.em, por: x.por, destino: x.destino, rk: x.rk, ref: x.ref, certo: x.ok === true })); } catch (e) { /* null */ }
+  return { status: 200, corpo: { ok: true, anterior: discUtilAnterior(hoje, cfg), resumo, ...rdgAssina(resumo, { painel }), texto: rdgTexto(resumo, { nomes: true, painel }), textoSemNomes: rdgTexto(resumo, { nomes: false, painel }),
+    destinos: rdgDestinos({ cfg, quem, resumo }), publicados, parcial: resumo.falhas.length > 0 } };
+}

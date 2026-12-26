@@ -101,12 +101,17 @@
 //                                           instância, orçamento de 45 s; devolve as contagens ({ok, verificadas, atualizadas, iguais, falhas, pendentes, completo,
 //                                           erros}) — a tela repete enquanto `pendentes > 0`. Sem NOTION_TOKEN → 200 { ok:false, semChave:true }.
 //
+// POST /api/config?resumodia=1 {acao:'previa'|'publicar', …} -> 📰 RESUMO DO DIA (R317, 2026-12-26): quem apontou e quem falta, os alertas abertos e os
+//                                           tickets que receberam horas e estão sem gestão, num texto para copiar ou publicar no Teams. Identidade obrigatória; canal só para
+//                                           gestor/admin ou gerente dos projetos do recorte. A prévia vai ASSINADA e publicar a manda de volta: sai o que a pessoa leu. Marca do
+//                                           envio em `rdg_<dia>` (nunca na config). Formato, regras e respostas em api/_lib/resumoDia.js.
+//
 // Guarda um único registro (id='default') na tabela `jirainsight_config` do Supabase.
 import crypto from 'node:crypto';
 import {
   json, jiraBase, jiraSearchAll, worklogsEnriquecidos, cacheGet, cacheSetTTL, jiraUsuariosAtivos,
 } from './_lib/util.js';
-import { ctlDaRota } from './_lib/marcas.js';
+import { ctlDaRota, medeResposta } from './_lib/marcas.js';
 import { emParalelo } from './_lib/rede.js';
 import { ajudaLeIndice, ajudaLeProc, ajudaLeBusca, ajudaRecorteIndice, ajudaSincroniza, RE_ARQ_AJUDA } from './_lib/ajuda.js';
 import { leFotos, papeisDe, recorteParaPapel, segundaDe, dataValida, meusProjetos } from './_lib/semanal.js';
@@ -115,6 +120,7 @@ import { parcGrava, parcLe, parcLeTudo, parcOrfas, parcOrfasExecuta, parcMeus, p
 import { entraCfg } from './_lib/entra.js';
 import { acoesAtende } from './_lib/acoes.js';
 import { lembAtende } from './_lib/lembretes.js';
+import { rdgAtende } from './_lib/resumoDia.js';
 import { srrAtende, srrUltimos } from './_lib/statusRegistro.js';
 import { sincronizaCustos } from './_lib/custosOdoo.js';
 import { notificaPessoas } from './_lib/notifica.js';
@@ -2281,6 +2287,25 @@ async function lembRota(req, res, base, headers) {
   return json(res, r.status, r.corpo);
 }
 
+// ============================================================================
+// 📰 Resumo do dia (POST /api/config?resumodia=1, R317, 2026-12-26) — cálculo, texto, assinatura e publicação em api/_lib/resumoDia.js.
+// ============================================================================
+async function resumoDiaRota(req, res, base, headers) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method !== 'POST') return json(res, 405, { ok: false, erro: 'Use POST' });
+  const ctx = medeResposta(res, { tipo: 'horas' });
+  const b = await lerBody(req);
+  const id = await identidade(req, b);
+  if (!id.ok) return json(res, id.status === 502 ? 502 : 401, { ok: false, erro: id.semCredencial ? 'Identifique-se (Microsoft ou e-mail + token do Jira).' : id.erro });
+  if (!id.accountId) return json(res, 401, { ok: false, erro: 'Sem accountId no Jira.' });
+  let cfg = null;   // quem pode publicar e quem é cobrado saem da config: sem ela não dá para seguir
+  try { const rows = await sbRows(await sbFetch(base, headers, `${TABELA}?id=eq.${ID}&select=data`)); cfg = (Array.isArray(rows) && rows[0] && rows[0].data) || {}; } catch (e) { /* null */ }
+  if (!cfg) return json(res, 502, { ok: false, codigo: 'banco', erro: 'Não consegui ler a configuração do time — tente de novo em instantes.' });
+  const r = await rdgAtende({ corpo: b, quem: { accountId: id.accountId, nome: id.nome || '', email: id.email || '' }, cfg, sb: { base, headers }, ctx,
+    painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+  return json(res, r.status, r.corpo);
+}
+
 export default async function handler(req, res) {
   const t0 = Date.now();
   if (hostEhPortal(req) && !(req.query && (req.query.pcli || req.query.portal))) {
@@ -2340,6 +2365,9 @@ export default async function handler(req, res) {
 
     // ⏰ Lembretes individuais: preferências da pessoa, o que o time liga e o exemplo (GET/POST, identidade obrigatória).
     if (req.query && req.query.lemb) return await lembRota(req, res, base, headers);
+
+    // 📰 Resumo do dia: prévia e publicação no Teams (POST, identidade obrigatória).
+    if (req.query && req.query.resumodia) return await resumoDiaRota(req, res, base, headers);
 
     // 📌 Registro semanal do status report (GET/POST, identidade obrigatória) — ANTES de srs/sr.
     if (req.query && req.query.srreg) return await srrRota(req, res, base, headers);

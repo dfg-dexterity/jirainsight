@@ -285,6 +285,7 @@ test('H1 dia: hoje ou o último dia útil; projetos: lista válida, ou erro — 
   const v = (c) => rd.rdgValida(c, { hoje: '2026-12-21', cfg: cfg() });
   assert.deepEqual(v({}), { dia: '2026-12-21', projetos: [] });
   assert.deepEqual(v({ dia: '2026-12-18', projetos: ['beta', 'ACME', 'acme '] }), { dia: '2026-12-18', projetos: ['ACME', 'BETA'] });
+  assert.equal(v({ dia: 'ant' }).dia, '2026-12-18');
   [{ dia: '2026-12-17' }, { dia: 'ontem' }, { projetos: ['!!'] }, { projetos: ['ACME', ''] }, { projetos: 'ACME' }, { projetos: Array.from({ length: 13 }, (_, i) => `P${i}`) }]
     .forEach((c) => assert.ok(v(c).erro, JSON.stringify(c)));
 });
