@@ -160,6 +160,10 @@ function gpResumoTexto(c){
   L.push(`Lista: ${gpLinkPessoa(c.keys,'').url}`);
   return L.join('\n');
 }
+// 📰 Resumo do dia (20h) já no recorte desta tela; com mais de 12 projetos (ou todos) o recorte não cabe e o botão não aparece.
+function gpRdgBotao(){ const ks=gpEscopo()||[]; return ks.length&&ks.length<=12&&typeof rdgAbre==='function'
+  ?`
+    <button class="btn" data-rdg-abre="1" data-rdg-proj="${escA(ks.join(','))}" data-tip="Quem apontou e quem falta hoje, os alertas e os tickets que receberam horas e estão sem gestão, só nos projetos desta tela — para copiar ou publicar no Teams">📰 Resumo do dia</button>`:''; }
 function gpCopia(txt, ok){
   const fb=()=>{ try{ prompt('Copie o texto:', txt); }catch(e){} };
   if(navigator.clipboard&&navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(()=>toast(ok||'📋 Copiado.','ok')).catch(fb); else fb();
@@ -302,7 +306,7 @@ function renderGp(){
     ${kpi('b6','📅 reuniões vencidas',c.b.reunioes.length,ant.reunioes,c.b.reunioes.length?'bad':'good')}</div>`;
   const pend=gpPessoasPend(c);
   const acoes=`<div class="ap-vis gp-acoes-topo" id="gp-resumo">
-    <button class="btn" data-gp-resumo="1" data-tip="Copia um resumo em texto simples — para a reunião de status">📋 Copiar resumo do projeto</button>
+    <button class="btn" data-gp-resumo="1" data-tip="Copia um resumo em texto simples — para a reunião de status">📋 Copiar resumo do projeto</button>${gpRdgBotao()}
     <button class="btn" data-gp-gestao="1" data-tip="Abre 🛠 Tickets do time só com estes tickets, já selecionados — atribuir, status, reprogramar em massa">🛠 Abrir na Gestão</button>
     <button class="btn" data-gp-inbox-todos="1" ${pend.length?'':'disabled'} data-tip="Grava um aviso no 📥 Inbox de cada pessoa com pendência (uma gravação só)">📥 Avisar todos no Inbox (${pend.length})</button>
     ${(F&&F.truncado&&(F.truncado.abertos||F.truncado.atividade))?'<span class="muted small">⚠ foto de sexta truncada (tetos do Jira)</span>':''}

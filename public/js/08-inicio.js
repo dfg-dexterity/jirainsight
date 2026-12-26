@@ -1124,6 +1124,7 @@ function renderAcoes(){
       ${ar.linhas.length>8?`<div style="margin-top:6px"><button class="btn" id="apr-todos">${ax.semTodos?'▲ mostrar só os 8 primeiros':`▼ ver as ${ar.linhas.length} pessoas`}</button></div>`:''}
       <div class="ap-vis" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
         <button class="btn primario" data-hx-goto="apontar" data-tip="Lançar as suas horas agora">⏱ Apontar minhas horas</button>
+        ${typeof rdgAbre==='function'?'<button class="btn" data-rdg-abre="1" data-tip="Quem apontou e quem falta, os alertas abertos e os tickets que receberam horas e estão sem gestão — num texto para copiar ou publicar no Teams">📰 Resumo do dia</button>':''}
         <button class="btn" data-hx-goto="timesheet" data-tip="Grade completa pessoa × dia, com lacunas">📊 Timesheet completo</button>
         <button class="btn" data-hx-goto="ranking" data-tip="Ranking de apontamento e metas">🏆 Ranking</button>
         <span class="spacer"></span>

@@ -4499,6 +4499,26 @@ span.ckp-num{cursor:default}
 .srr-dif ul{margin:2px 0;padding-left:0;list-style:none}
 .srr-novo{color:var(--err)} .srr-fim{color:var(--musgo);text-decoration:line-through;text-decoration-thickness:1px} .srr-mant{color:var(--grafite)}
 .srr-d{white-space:nowrap;font-weight:600} .srr-up{color:var(--err)} .srr-down{color:var(--musgo)}
+/* 📰 Resumo do dia (20h, R317): o texto assinado pelo servidor, copiar e publicar no Teams em dois passos */
+.rdg-filtros{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.rdg-dias{display:inline-flex;flex-wrap:wrap;gap:6px}
+.rdg-filtros select{flex:0 1 260px;min-width:0;max-width:100%}
+.rdg-texto{white-space:pre-wrap;overflow-wrap:anywhere;max-height:46vh;overflow:auto;font-size:13.5px;line-height:1.55;color:var(--grafite);
+  background:var(--cartao2);border:1px solid var(--linha);border-radius:10px;padding:12px 14px}
+#rdg-parcial{margin:8px 0 0}
+.rdg-acoes{margin:10px 0 14px}
+.rdg-pub{border:1px solid var(--linha);border-radius:10px;padding:6px 14px 12px;margin:0;min-width:0}
+.rdg-pub legend{font-weight:700;font-size:13px;padding:0 6px;color:var(--grafite)}
+.rdg-dest{display:flex;gap:8px;align-items:baseline;padding:5px 0;font-size:13.5px;cursor:pointer}
+.rdg-dest.off{cursor:default;color:var(--muted)}
+#rdg-ja:not(:empty){margin:4px 0}
+#rdg-passo{margin-top:8px}
+.rdg-conf{border:1px solid var(--amarelo);border-radius:10px;padding:10px 12px}
+.rdg-conf p{margin:0 0 10px;font-size:13.5px;line-height:1.5}
+.rdg-conf-acoes{display:flex;flex-wrap:wrap;gap:8px}
+.rdg .btn[aria-disabled="true"]{opacity:.55;cursor:default}
+.rdg-msg{margin-top:8px;font-size:13px;font-weight:600;line-height:1.45}
+.rdg-msg.ok{color:var(--musgo)} .rdg-msg.err{color:var(--err)} .rdg-msg.warn{color:var(--grafite);border-left:3px solid var(--amarelo);padding-left:8px}
 @media print{
   body.srr-print *{visibility:hidden !important}
   body.srr-print #srr-ver,body.srr-print #srr-ver *{visibility:visible !important}

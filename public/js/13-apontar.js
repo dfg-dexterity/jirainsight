@@ -38,6 +38,7 @@ function idTrocou(ant, nova){   // só em evento (o 31b carrega depois): guard t
   try{ if(typeof inboxZeraPd==='function') inboxZeraPd(); }catch(e){}   // 📋 decisões do plano e "vistos" são da pessoa anterior
   try{ if(typeof aghZera==='function') aghZera(); }catch(e){}   // ⏱ (R363) o modal das horas lançadas é da pessoa anterior
   try{ if(typeof aphConvZera==='function') aphConvZera(); }catch(e){}   // 🧩 conversão em sub-tarefa (#276) de outra pessoa: para de consultar e descarta
+  try{ if(typeof rdgZera==='function') rdgZera(); }catch(e){}   // 📰 resumo do dia aberto por outra pessoa
   try{ if(typeof ajdZeraCache==='function'){ ajdZeraCache(); if(typeof ajdRender==='function') ajdRender(); } }catch(e){}   // ❓ a documentação em memória é da identidade anterior
   const mesmaPessoa=!!nova&&String(ant.email||'').trim().toLowerCase()===String(nova.email||'').trim().toLowerCase();   // só trocou o token: o push segue
   try{ if(!mesmaPessoa&&typeof pshSolta==='function') pshSolta(ant); }catch(e){}

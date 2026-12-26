@@ -2609,3 +2609,15 @@
   .ajd-tab{font-size:12px}
 }
 /* ---- fim: ajuda ---- */
+
+/* ---- 📱 grupo: resumo do dia (📰 modal — 20h) ---- */
+@media (max-width:760px){
+  .rdg>h2{padding-right:42px}   /* o × preso no topo não cobre o título */
+  .rdg-filtros select{flex:1 1 100%;min-height:44px;font-size:16px}
+  .rdg .chip,.rdg .btn{min-height:44px}
+  .rdg-texto{max-height:none;padding:10px 12px}
+  .rdg-acoes .btn,.rdg-conf-acoes .btn,#rdg-publicar{width:100%}
+  .rdg-dest{min-height:44px;align-items:center;padding:0}
+  .rdg-dest input{width:20px;height:20px;flex:none}
+}
+/* ---- fim: resumo do dia ---- */

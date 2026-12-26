@@ -924,3 +924,12 @@
   body.nav-lateral:not(.nav-recolhida) .ajd{max-width:calc(100vw - var(--ipad-lateral) - 16px)}
 }
 /* ---- fim: ajuda ---- */
+
+/* ---- 🍎 grupo: resumo do dia (📰 modal — 20h) ---- */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  .rdg .chip,.rdg .btn,.rdg-filtros select{min-height:var(--ipad-alvo)}
+  .rdg-filtros select{font-size:16px}
+  .rdg-dest{min-height:var(--ipad-alvo);align-items:center;padding:0}
+  .rdg-dest input{width:20px;height:20px;flex:none}
+}
+/* ---- fim: resumo do dia ---- */
