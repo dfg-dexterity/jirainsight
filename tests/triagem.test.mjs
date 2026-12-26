@@ -374,6 +374,8 @@ test('encerrar: recusa do Jira, resposta duvidosa e 401 depois da transição', 
   let t = T('AAA-1', {});
   tr(() => [400, { errorMessages: [], errors: { customfield_1: 'Informe o motivo.' } }]);
   let r = await envia('AAA-1', FIM); assert.deepEqual([r.corpo.codigo, r.corpo.erro], ['recusa', 'Informe o motivo.']);
+  { const w = T('DDD-1', {}); tr(() => { w.status = 'Concluído'; w.cat = 'done'; return [400, { errorMessages: ['transição indisponível'] }]; });   // o mesmo pedido chegou duas vezes: a 2ª acha encerrado
+    r = await envia('DDD-1', FIM); assert.deepEqual([r.corpo.ok, r.corpo.ja, w.comentarios.length], [true, true, 0]); }
   tr(() => [401, {}]); r = await envia('AAA-1', FIM); assert.equal(r.corpo.precisaToken, true);           // recusada: nada gravado, pode repetir
   jira.estado.registro.length = 0; tr(() => [500, {}]);
   r = await envia('AAA-1', FIM); assert.equal(r.corpo.codigo, 'nao-confirmado'); assert.equal(jira.pedidos('POST', /transitions/).length, 1); assert.equal(t.comentarios.length, 0);

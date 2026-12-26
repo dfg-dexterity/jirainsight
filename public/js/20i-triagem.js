@@ -1,12 +1,14 @@
 // Jira Insights · 20i · 🧟 FILA DE TRIAGEM DOS TICKETS PARADOS (R319, GitHub #98, #99 e #104): os tickets abertos que já receberam horas e estão sem
 // responsável, sem descrição, sem mudar de status ou com a revisão vencida, do que tem mais horas para o que tem menos. Um a um ou em lote, a pessoa
-// diz o MOTIVO (👻 Fantasma · 💤 Esquecido · ⏸ Despriorizado · 📦 Backlog puro) com a data de revisão. O motivo mora NO TICKET DO JIRA (rótulo +
+// diz o MOTIVO (👻 Fantasma · 💤 Esquecido · ⏸ Despriorizado · 📦 Backlog puro) com a data de revisão, ou ENCERRA o ticket. O motivo mora NO TICKET DO JIRA (rótulo +
 // comentário com marcador): quem monta e interpreta é o servidor (api/_lib/triagem.js, formato e regras no cabeçalho) — esta tela nunca escreve
 // rótulo nem marcador. Classificado sai da fila e volta sozinho na data. Prefixo `trg`.
 //
 // Regras desta tela:
 //   • leitura que falha NUNCA aparece como fila vazia; lista cortada é dita; administrativo fica de fora com a contagem à vista;
 //   • nada é gravado antes do botão do modal; a trava do envio é síncrona (antes de qualquer await); no máximo TRG_LOTE_MAX por vez, 3 em paralelo;
+//   • encerrar pede o porquê e, em lote, a caixa "Entendo que N tickets serão encerrados"; em lote só gestor, admin ou gerente do projeto (o
+//     servidor confere de novo: `lote:true`); encerrar UM é de qualquer pessoa, como já era pela mudança de status;
 //   • o que já foi feito não é reenviado; resposta sem confirmação (5xx, rede, corpo ilegível, `nao-confirmado`) vira ❓ e só se CONFERE, nunca se repete;
 //   • para as outras telas: `trgSeloHTML(t)`, `trgForaCobranca(t)` e `trgVai({proj})`, sempre com guarda `typeof`.
 
@@ -49,7 +51,7 @@ const TRG_TTL_MS=5*60*1000, TRG_LOTE_MAX=50, TRG_PARALELO=3, TRG_PAG=100, TRG_TX
 const TRG_DIAS=[30,90,180];
 estado.triagem={ dados:null, chave:'', lidoEm:0, carregando:'', erro:'', sujo:false, seq:0, cortou:false, projs:null,
   aba:'fila', proj:'', resp:'', sinal:'', motivo:'', dias:30, admin:false, busca:'', sel:{}, mostra:TRG_PAG, arma:'', gravando:{} };
-let _trgM=null;   // o modal: {modo, ks, itens, lote, motivo, rev, revTocada, txt, st:{K:{s,…}}, rodando, rodou, eu}
+let _trgM=null;   // o modal: {modo, ks, itens, lote, motivo, rev, revTocada, txt, dest, ciente, tr:{K:id}, st:{K:{s,…}}, rodando, rodou, eu}
 const trgHojeBR=(iso)=>iso?`${iso.slice(8,10)}/${iso.slice(5,7)}/${iso.slice(0,4)}`:'';
 const trgItem=(k)=>((estado.triagem.dados&&estado.triagem.dados.itens)||[]).find(t=>t.k===k)||null;
 const trgEu=()=>{ const id=idApontar(); return id?String(id.accountId||id.email||''):''; };
@@ -65,6 +67,13 @@ function trgSeloHTML(t){
   return `<span class="trg-selo trg-s-${escA(m.m)}${venc?' venc':''}" title="${escA(tip)}">${m.ic} ${esc(m.rot.toLowerCase())}${esc(quando)}</span>`;
 }
 function trgVai(o){ const s=estado.triagem; o=o||{}; Object.assign(s,{ aba:'fila', proj:o.proj||'', resp:'', sinal:o.sinal||'', motivo:'', busca:'', sel:{}, mostra:TRG_PAG }); vaiPara('triagem'); }
+// Encerrar em LOTE tickets deste projeto: gestor, admin ou gerente dele (o mesmo que o servidor confere).
+function trgPodeLote(p){
+  const ps=papeisDe(); if(ps.includes('gestor')||ps.includes('admin')) return true;
+  const id=idApontar()||{}; const eu=[id.accountId,id.email].filter(Boolean).map(x=>String(x).toLowerCase()); const g=(cfg.projGerentes&&typeof cfg.projGerentes==='object')?cfg.projGerentes[p]:null;
+  return Array.isArray(g)&&g.some(x=>eu.includes(String(x||'').trim().toLowerCase()));
+}
+const trgLoteFora=(ts)=>[...new Set(ts.map(t=>t.p).filter(p=>!trgPodeLote(p)))].sort();
 // Tickets na fila (aba e menu): só com a lista já lida; null = não sei.
 function trgFilaN(){ const d=estado.triagem.dados; return d?trgNumeros(trgRecorte(d.itens,{})).fila.n:null; }
 
@@ -104,7 +113,7 @@ function trgChipSinal(t,x){
 }
 function trgAcoesHTML(t){
   const k=escA(t.k); const cl=estado.triagem.aba==='class'; const g=!!estado.triagem.gravando[t.k];
-  return `<button type="button" class="btn" data-trg-cl="${k}"${g?' disabled':''}>${cl?'🏷 Reclassificar':'🏷 Classificar'}</button>`
+  return `<button type="button" class="btn" data-trg-cl="${k}"${g?' disabled':''}>${cl?'🏷 Reclassificar':'🏷 Classificar'}</button><button type="button" class="btn" data-trg-enc="${k}"${g?' disabled':''} title="Encerra o ticket no Jira (pede o porquê antes)">✅ Encerrar</button>`
     +(t.tg?`<button type="button" class="btn${estado.triagem.arma===t.k?' trg-arma':''}" data-trg-limpa="${k}"${g?' disabled':''} title="Tira o rótulo da triagem do ticket no Jira; ele volta para a fila se ainda tiver algum sinal">${g?'tirando…':(estado.triagem.arma===t.k?'Confirmar: tirar?':'✕ tirar a classificação')}</button>`:'');
 }
 function trgLinhaHTML(t){
@@ -188,14 +197,17 @@ function renderTriagem(){
   trgFocoVolta(cont,foco);
 }
 function trgLoteHTML(ts, total){
-  const seg=ts.reduce((a,t)=>a+Number(t.seg||0),0);
+  const seg=ts.reduce((a,t)=>a+Number(t.seg||0),0); const fora=ts.length>1?trgLoteFora(ts):[];
+  const pq=fora.length?`Encerrar em lote é para gestor, admin ou gerente do projeto — há marcados de ${fora.join(', ')}. Você pode encerrar um por vez.`:'';
   return `<div class="trg-lote" id="trg-lote" role="region" aria-label="Ações para os marcados"><span class="n"><b>${ts.length}</b> marcado${ts.length>1?'s':''} · ${fmtH(seg)}</span>
     <button type="button" class="btn primario" data-trg-lcl="1">🏷 Classificar ${ts.length>1?`os ${ts.length}`:'este'}…</button>
+    <button type="button" class="btn" data-trg-lenc="1"${pq?` disabled title="${escA(pq)}"`:''}>✅ Encerrar ${ts.length>1?`os ${ts.length}`:'este'}…</button>
     <button type="button" class="btn" data-trg-lx="1">desmarcar</button>
+    ${pq?`<span class="muted small" id="trg-lote-pq">${esc(pq)}</span>`:''}
     ${ts.length>=TRG_LOTE_MAX&&total>TRG_LOTE_MAX?`<span class="muted small">No máximo ${TRG_LOTE_MAX} por vez.</span>`:''}</div>`;
 }
 // O redesenho troca os nós: devolve o foco (e o cursor) ao mesmo controle.
-const TRG_ATRS=['data-trg-f','data-trg-aba','data-trg-x','data-trg-dias','data-trg-sel','data-trg-cl','data-trg-limpa','data-trg-atr','data-trg-ficha','data-trg-sug','data-trg-lx','data-trg-lcl'];
+const TRG_ATRS=['data-trg-mot','data-trg-f','data-trg-aba','data-trg-x','data-trg-dias','data-trg-sel','data-trg-cl','data-trg-limpa','data-trg-atr','data-trg-ficha','data-trg-sug','data-trg-lx','data-trg-lcl','data-trg-lenc','data-trg-enc','data-trg-dest','data-trg-tr'];
 function trgFocoGuarda(raiz){
   const a=document.activeElement; if(!a||!raiz.contains(a)) return null;
   const at=TRG_ATRS.find(x=>a.hasAttribute(x)); const sel=a.id?`#${a.id}`:(at?`[${at}="${CSS.escape(a.getAttribute(at))}"]`:''); if(!sel) return null;
@@ -241,16 +253,18 @@ function trgMostra(){ if(!_trgM) return; abreModal('<div id="trg-m" class="trg-m
 function trgAbre(o){
   if(_trgM&&_trgM.rodando){ trgMostra(); toast('Aguarde: a gravação anterior ainda está em andamento.','warn'); return; }
   const itens={}; const ks=[...new Set(o.ks||[])].filter(k=>{ const t=trgItem(k); if(t) itens[k]=Object.assign({},t); return !!t; }).slice(0,TRG_LOTE_MAX); if(!ks.length) return;
-  const verbo={ classificar:'classificar um ticket na triagem', atribuir:'atribuir um responsável' }[o.modo];
+  const verbo={ classificar:'classificar um ticket na triagem', encerrar:'encerrar um ticket', atribuir:'atribuir um responsável' }[o.modo];
   if(!idApontar()){ abreIdentidade(verbo,{ depois:()=>trgAbre(o) }); return; }
+  if(o.modo==='encerrar'&&ks.length>1){ const fora=trgLoteFora(ks.map(k=>itens[k])); if(fora.length){ toast(`Encerrar em lote é para gestor, admin ou gerente do projeto (${fora.join(', ')}).`,'warn'); return; } }
   const mot=trgMotDe(o.motivo)?o.motivo:(ks.length===1&&itens[ks[0]].tg?itens[ks[0]].tg.m:'');
-  _trgM={ modo:o.modo, ks, itens, lote:ks.length>1, motivo:mot, rev:mot?trgMais(hojeSP(),trgMotDe(mot).rev):'', revTocada:false, txt:'', pessoa:'', st:{}, rodando:false, rodou:false, eu:trgEu() };
+  _trgM={ modo:o.modo, ks, itens, lote:ks.length>1, motivo:mot, rev:mot?trgMais(hojeSP(),trgMotDe(mot).rev):'', revTocada:false, txt:'', dest:'concluir', ciente:false, tr:{}, pessoa:'', st:{}, rodando:false, rodou:false, eu:trgEu() };
   trgMostra();
-  const f=document.querySelector('#trg-m [data-trg-mot]:checked, #trg-m [data-trg-mot], #trg-m select'); if(f) f.focus({preventScroll:true});
+  const f=document.querySelector('#trg-m [data-trg-mot]:checked, #trg-m [data-trg-mot], #trg-m select, #trg-m textarea'); if(f) f.focus({preventScroll:true});
 }
 // O que falta para poder confirmar ('' = pode).
 function trgFalta(M){
   if(M.modo==='atribuir') return M.pessoa?'':'Escolha a pessoa.';
+  if(M.modo==='encerrar') return M.txt.trim().length<5?'Diga por que está encerrando (mínimo de 5 letras).':(M.lote&&!M.ciente?'Marque a caixa para confirmar.':'');
   if(!M.motivo) return 'Escolha o motivo.';
   const h=hojeSP(); const t=M.txt.trim();
   if(!M.rev) return M.motivo==='despriorizado'?'Diga quando revisar.':'';
@@ -261,11 +275,11 @@ function trgFalta(M){
 }
 function trgMTitulo(M){
   const n=M.ks.length; const t=M.itens[M.ks[0]]; const um=`${esc(t.k)}`;
-  return M.modo==='atribuir'?`👤 Atribuir ${um}`:(n>1?`🏷 Classificar ${n} tickets`:`🏷 Classificar ${um}`);
+  return M.modo==='atribuir'?`👤 Atribuir ${um}`:M.modo==='encerrar'?`✅ Encerrar ${n>1?`${n} tickets`:um}`:(n>1?`🏷 Classificar ${n} tickets`:`🏷 Classificar ${um}`);
 }
 function trgMSobreHTML(M){
   const seg=M.ks.reduce((a,k)=>a+Number(M.itens[k].seg||0),0); const t=M.itens[M.ks[0]];
-  return M.lote?`<details class="trg-m-l"><summary>${M.ks.length} tickets · ${fmtH(seg)} apontadas</summary><ul>${M.ks.map(k=>`<li><b>${esc(k)}</b> ${esc(M.itens[k].resumo||'')} <span class="muted">(${esc(M.itens[k].p)} · ${fmtH(M.itens[k].seg)})</span></li>`).join('')}</ul></details>`
+  return M.lote?`<details class="trg-m-l"${M.modo==='encerrar'&&!M.rodou?' open':''}><summary>${M.ks.length} tickets · ${fmtH(seg)} apontadas</summary><ul>${M.ks.map(k=>`<li><b>${esc(k)}</b> ${esc(M.itens[k].resumo||'')} <span class="muted">(${esc(M.itens[k].p)} · ${fmtH(M.itens[k].seg)})</span></li>`).join('')}</ul></details>`
     :`<p class="trg-m-s">${esc(t.resumo||'')} <span class="muted">— ${esc(trgProjNome(t.p))} · ${esc(t.status||'')} · ${fmtH(t.seg)} apontadas</span></p>`;
 }
 function trgFormHTML(M){
@@ -274,6 +288,12 @@ function trgFormHTML(M){
     return `<div class="alx-campo"><label for="trg-pessoa">Responsável</label><select id="trg-pessoa" class="alx-motivo"><option value="">— escolha a pessoa —</option>${id.accountId?`<option value="${escA(id.accountId)}"${M.pessoa===id.accountId?' selected':''}>para mim (${esc(id.nome||id.email)})</option>`:''}
       ${ps.map(([a,p])=>`<option value="${escA(a)}"${M.pessoa===a?' selected':''}>${esc(p.nome)}</option>`).join('')}</select></div>`;
   }
+  if(M.modo==='encerrar'){ const n=M.ks.length; const seg=M.ks.reduce((a,k)=>a+Number(M.itens[k].seg||0),0);
+    const op=(v,ic,rot,tx)=>`<label class="trg-mot${M.dest===v?' on':''}"><input type="radio" name="trg-dest" data-trg-dest="${v}" value="${v}"${M.dest===v?' checked':''}><span><b>${ic} ${rot}</b><small>${tx}</small></span></label>`;
+    return `<div class="alx-campo"><label for="trg-txt">Por que está encerrando? <span class="req">*</span></label><textarea id="trg-txt" class="alx-coment" maxlength="${TRG_TXT_MAX}">${esc(M.txt)}</textarea><div class="muted small" id="trg-cont">${M.txt.length}/${TRG_TXT_MAX}</div></div>
+    <fieldset class="trg-mots"><legend>Encerrar como</legend>${op('concluir','✅','Concluído','O trabalho existiu e terminou, ou não precisa continuar.')}${op('cancelar','🚫','Cancelado','Não vai ser feito. Pode sair dos relatórios de horas e de faturamento.')}</fieldset>
+    <p class="muted small">As horas apontadas continuam no ticket. O texto vai como comentário no Jira, com o seu nome — em projeto AMS, como 🔒 nota interna.</p>
+    ${M.lote?`<label class="trg-ciente"><input type="checkbox" id="trg-ciente"${M.ciente?' checked':''}> <span>Entendo que <b>${n} tickets</b> serão encerrados no Jira (${fmtH(seg)} apontadas).</span></label>`:''}`; }
   const h=hojeSP(); const desp=M.motivo==='despriorizado';
   return `<fieldset class="trg-mots"><legend>Por que está parado?</legend>${TRG_MOT.map(m=>`<label class="trg-mot${M.motivo===m.m?' on':''}"><input type="radio" name="trg-mot" data-trg-mot="${m.m}" value="${m.m}"${M.motivo===m.m?' checked':''}><span><b>${m.ic} ${m.rot}</b><small>${esc(m.def)}</small></span></label>`).join('')}</fieldset>
     <div class="alx-campo"><label for="trg-rev">Revisar em${desp?' <span class="req">*</span>':''}</label><div class="trg-rev"><input type="date" id="trg-rev" class="alx-motivo" value="${escA(M.rev)}" min="${trgMais(h,1)}" max="${trgMais(h,180)}">
@@ -287,16 +307,17 @@ function trgItHTML(M,k){
   const x=M.st[k]||{ s:'espera' }; let t=TRG_ST[x.s]||'';
   if(x.s==='ok') t=`✓ ${esc(x.msg||'feito')}${(x.avisos||[]).map(a=>`<br><span class="trg-av">⚠ ${esc(TRG_AVISO[a]||a)}</span>`).join('')}`;
   if(x.s==='erro') t=`✕ ${esc(x.msg)}`;
+  if(x.s==='erro'&&x.trans&&!M.rodando){ const kk=escA(k); t+=x.trans.length?`<br><span class="trg-tr"><select data-trg-tr="${kk}" aria-label="Transição para ${kk}">${x.trans.map(y=>`<option value="${escA(y.id)}"${M.tr[k]===y.id?' selected':''}>${esc(y.nome)} → ${esc(y.para)}</option>`).join('')}</select> <button type="button" class="btn" data-trg-tent="${kk}">tentar com esta</button></span>`:'<br>Nenhuma transição disponível leva a um status encerrado — veja o ticket no Jira.'; }
   if(x.s==='duvida') t=`❓ sem confirmação — ${esc(x.msg)}`;
   return `<div class="trg-it s-${x.s}" data-trg-it="${escA(k)}"><b>${esc(k)}</b><span>${t}</span></div>`;
 }
 // Repetir sem mudar nada só faz sentido para falha passageira; estas pedem outra decisão.
-const TRG_SEM_REPETIR=['mudou','concluido','papel','nao-encontrado','identidade'];
+const TRG_SEM_REPETIR=['mudou','concluido','papel','nao-encontrado','identidade','sem-transicao','transicao'];
 const trgRepete=(M)=>M.ks.filter(k=>{ const x=M.st[k]; return x&&x.s==='erro'&&!TRG_SEM_REPETIR.includes(x.codigo); });
 const trgDuvidas=(M)=>M.ks.filter(k=>(M.st[k]||{}).s==='duvida');
 function trgMPinta(){
   const raiz=document.getElementById('trg-m'); const M=_trgM; if(!raiz||!M) return;
-  const foco=trgFocoGuarda(raiz); const fSel=document.activeElement&&raiz.contains(document.activeElement)&&document.activeElement.getAttribute('data-trg-mot');
+  const foco=trgFocoGuarda(raiz);
   if(!M.rodando&&!M.rodou){
     raiz.innerHTML=`<h2>${trgMTitulo(M)}</h2>${trgMSobreHTML(M)}${trgFormHTML(M)}<div class="trg-m-fb" id="trg-fb" role="status"></div>
       <div class="alx-modal-acoes"><button type="button" class="btn primario" id="trg-ok"></button><button type="button" class="btn" id="trg-cancela">Cancelar</button></div>`;
@@ -309,30 +330,39 @@ function trgMPinta(){
       ${!M.rodando&&duv?'<p class="muted small">Os ❓ podem ter sido gravados. Confira antes de decidir de novo — conferir só lê o ticket.</p>':''}
       ${M.rodando?'':`<div class="alx-modal-acoes">${duv?`<button type="button" class="btn primario" id="trg-confere">↻ Conferir ${duv===1?'o ❓':`os ${duv} ❓`}</button>`:''}${rep?`<button type="button" class="btn${duv?'':' primario'}" id="trg-denovo">↻ Tentar de novo ${rep===1?'o que falhou':`os ${rep} que falharam`}</button>`:''}<button type="button" class="btn" id="trg-cancela">Fechar</button></div>`}`;
   }
-  if(fSel){ const n=raiz.querySelector(`[data-trg-mot="${fSel}"]`); if(n) n.focus({preventScroll:true}); } else trgFocoVolta(raiz,foco);
+  trgFocoVolta(raiz,foco);
 }
 // O botão e o que falta mudam a cada tecla, sem redesenhar o formulário.
 function trgMBotao(){
   const M=_trgM; const b=document.getElementById('trg-ok'); if(!M||!b) return; const falta=trgFalta(M); const n=M.ks.length;
-  b.disabled=!!falta; b.textContent=M.modo==='atribuir'?'👤 Atribuir':(n>1?`Classificar os ${n}`:'Classificar');
+  b.disabled=!!falta; b.textContent=M.modo==='atribuir'?'👤 Atribuir':M.modo==='encerrar'?(n>1?`✅ Encerrar os ${n}`:'✅ Encerrar'):(n>1?`Classificar os ${n}`:'Classificar');
   const fb=document.getElementById('trg-fb'); if(fb) fb.textContent=falta;
   const c=document.getElementById('trg-cont'); if(c) c.textContent=`${M.txt.length}/${TRG_TXT_MAX}`;
 }
 function trgCorpo(M,k){
   const t=M.itens[k];
+  if(M.modo==='encerrar') return { acao:'encerrar', destino:M.dest, texto:M.txt.trim(), ...(M.tr[k]?{ transitionId:M.tr[k] }:{}), ...(M.lote?{ lote:true }:{}) };
   return { acao:'classificar', motivo:M.motivo, ...(M.rev?{ revisar:M.rev }:{}), ...(M.txt.trim()?{ texto:M.txt.trim() }:{}), base:t.tg?{ m:t.tg.m, rev:t.tg.rev }:null };
 }
-function trgRegistra(M,k){ logAcao({ acao:'triagem-classificar', t:k, para:M.motivo, motivo:M.txt.trim(), ok:true },false); }
+function trgRegistra(M,k,j){ if(M.modo==='encerrar'){ logAcao({ acao:'triagem-encerrar', t:k, de:M.itens[k].status, para:(j.status&&j.status.nome)||M.dest, motivo:M.txt.trim(), ok:true },false); return; }
+  logAcao({ acao:'triagem-classificar', t:k, para:M.motivo, motivo:M.txt.trim(), ok:true },false); }
 // Guarda o resultado de UM ticket. `mesma` = a identidade ainda é a de quem pediu (o histórico é dela).
 function trgGuarda(M,k,r,mesma){
+  if(r.s==='ok'&&M.modo==='encerrar'){   // a 🪦 lápide do 01 já tirou o ticket das listas ao ler a resposta
+    const j=r.j; M.st[k]={ s:'ok', msg:`${j.ja?'já estava encerrado':'encerrado'} (${(j.status&&j.status.nome)||'—'})`, avisos:j.avisos||[] };
+    delete estado.triagem.sel[k]; M.gravou=true; if(mesma&&!j.ja) trgRegistra(M,k,j);
+    return;
+  }
   if(r.s==='ok'){
     const j=r.j; const m=trgMotDe(M.motivo);
     M.st[k]={ s:'ok', msg:`${j.ja?'já estava':'feito'}: ${m.ic} ${m.rot}${j.tg&&j.tg.rev?`, revisar em ${trgHojeBR(j.tg.rev)}`:''}`, avisos:j.avisos||[] };
-    trgAplica(k,j.tg); M.gravou=true; if(mesma&&!j.ja) trgRegistra(M,k);
+    trgAplica(k,j.tg); M.gravou=true; if(mesma&&!j.ja) trgRegistra(M,k,j);
     return;
   }
+  if(r.codigo==='concluido') tkSaiu(k);
   if(r.codigo==='mudou'){ const a=r.j&&r.j.atual; const m=a&&trgMotDe(a.m); trgAplica(k,a); r.msg=m?`já foi classificado por outra pessoa como ${m.ic} ${m.rot} — reabra para decidir`:'outra pessoa tirou a classificação — reabra para decidir'; }
-  M.st[k]={ s:r.s, msg:r.msg, codigo:r.codigo||'' };
+  M.st[k]={ s:r.s, msg:(r.codigo==='recusa'?'o Jira recusou: ':'')+r.msg, codigo:r.codigo||'' };
+  if(r.codigo==='sem-transicao'){ M.st[k].trans=((r.j&&r.j.transicoes)||[]).filter(x=>x.categoria==='done'); M.st[k].msg='o fluxo deste ticket não tem esse destino a partir do status atual'; }
 }
 async function trgRoda(M, ks, faz, st0){
   M.rodando=true; M.gravou=false; ks.forEach(k=>{ M.st[k]={ s:'espera' }; }); trgMPinta();
@@ -371,10 +401,13 @@ function trgDeNovo(){ const M=_trgM; if(!M||M.rodando) return; const ks=trgRepet
 // ❓ → lê o ticket: já está como pedido = feito; não está = falha certa (aí sim pode tentar de novo); não deu para ler = continua ❓.
 async function trgConfereUm(M,k){
   const c=await trgPede(k,{ acao:'conferir' }); if(c.s!=='ok') return { s:'duvida', msg:'não consegui conferir agora' };
+  if(M.modo==='encerrar') return (c.j.status||{}).categoria==='done'?{ s:'ok', j:{ status:c.j.status, avisos:['comentario-incerto'] } }:{ s:'erro', codigo:'conferido', msg:'conferi no Jira: o ticket continua aberto' };
   const g=c.j.tg; const feito=!!(g&&g.m===M.motivo&&(!M.rev||g.rev===M.rev));
   return feito?{ s:'ok', j:{ tg:g, avisos:M.txt.trim()?['comentario-incerto']:[] } }:{ s:'erro', codigo:'conferido', msg:'conferi no Jira: não foi gravado' };
 }
 function trgConfere(){ const M=_trgM; if(!M||M.rodando) return; const ks=trgDuvidas(M); if(ks.length) trgRoda(M,ks,(k)=>trgConfereUm(M,k),'conferindo'); }
+function trgTenta(k){ const M=_trgM; if(!M||M.rodando) return; const n=document.querySelector(`#trg-m [data-trg-tr="${CSS.escape(k)}"]`); if(!n||!n.value) return;
+  if(trgEu()!==M.eu){ toast('A identificação mudou — feche e abra de novo.','warn'); return; } M.tr[k]=n.value; trgRoda(M,[k],trgMandaUm(M)); }
 async function trgAtribui(M){
   const k=M.ks[0]; const a=M.pessoa; const id=idApontar()||{}; const nome=a===id.accountId?(id.nome||id.email):nomePessoaDe(a); const b=document.getElementById('trg-ok'); const fb=document.getElementById('trg-fb');
   M.rodando=true; ocupado(b,true); let j=null;
@@ -401,6 +434,8 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   else if(b.hasAttribute('data-trg-sug')){ const t=trgItem(at('data-trg-sug')); if(t) trgAbre({ ks:[t.k], modo:'classificar', motivo:t.sug }); }
   else if(b.hasAttribute('data-trg-atr')) trgAbre({ ks:[at('data-trg-atr')], modo:'atribuir' });
   else if(b.hasAttribute('data-trg-lcl')) trgAbre({ ks:Object.keys(s.sel), modo:'classificar' });
+  else if(b.hasAttribute('data-trg-enc')) trgAbre({ ks:[at('data-trg-enc')], modo:'encerrar' });
+  else if(b.hasAttribute('data-trg-lenc')) trgAbre({ ks:Object.keys(s.sel), modo:'encerrar' });
   else if(b.hasAttribute('data-trg-lx')){ s.sel={}; renderTriagem(); }
   else if(b.hasAttribute('data-trg-ver')) trgMostra();
   else if(b.hasAttribute('data-trg-limpa')){ const k=at('data-trg-limpa');
@@ -419,13 +454,14 @@ document.getElementById('conteudo').addEventListener('input',(e)=>{ if(estado.vi
 document.getElementById('conteudo').addEventListener('toggle',(e)=>{ if(e.target&&e.target.id==='trg-como') estado.triagem.como=!!e.target.open; },true);
 document.getElementById('modal-body').addEventListener('click',(e)=>{
   const M=_trgM; const b=e.target.closest&&e.target.closest('#trg-m button'); if(!M||!b||b.disabled) return;
-  if(b.id==='trg-ok') trgConfirma(); else if(b.id==='trg-cancela'){ if(!M.rodando) fechaModal(); } else if(b.id==='trg-denovo') trgDeNovo(); else if(b.id==='trg-confere') trgConfere();
+  if(b.id==='trg-ok') trgConfirma(); else if(b.id==='trg-cancela'){ if(!M.rodando) fechaModal(); } else if(b.id==='trg-denovo') trgDeNovo(); else if(b.id==='trg-confere') trgConfere(); else if(b.hasAttribute('data-trg-tent')) trgTenta(b.getAttribute('data-trg-tent'));
   else if(b.hasAttribute('data-trg-mais')){ M.rev=trgMais(hojeSP(),Number(b.getAttribute('data-trg-mais'))); M.revTocada=true; trgMPinta(); }
 });
 ['input','change'].forEach(ev=>document.getElementById('modal-body').addEventListener(ev,(e)=>{
   const M=_trgM; const t=e.target; if(!M||M.rodando||M.rodou||!(t.closest&&t.closest('#trg-m'))) return;
   if(t.hasAttribute('data-trg-mot')){ if(ev==='change'){ M.motivo=t.value; if(!M.revTocada) M.rev=trgMais(hojeSP(),trgMotDe(M.motivo).rev); trgMPinta(); } return; }
-  if(t.id==='trg-rev'){ M.rev=t.value; M.revTocada=!!t.value; } else if(t.id==='trg-txt') M.txt=t.value; else if(t.id==='trg-pessoa') M.pessoa=t.value; else return;
+  if(t.id==='trg-rev'){ M.rev=t.value; M.revTocada=!!t.value; } else if(t.id==='trg-txt') M.txt=t.value; else if(t.id==='trg-pessoa') M.pessoa=t.value; else if(t.id==='trg-ciente') M.ciente=t.checked;
+  else if(t.hasAttribute('data-trg-dest')){ if(ev==='change'){ M.dest=t.value; trgMPinta(); } return; } else return;
   trgMBotao();
 }));
 // Tecla segurada não confirma nada; durante a gravação o modal não fecha (Esc, ×, clique fora) — antes dos fechamentos globais do 30.

@@ -4523,6 +4523,9 @@ span.ckp-num{cursor:default}
 .trg-mot{display:flex;gap:9px;align-items:flex-start;border:1px solid var(--linha);border-radius:10px;padding:10px 12px;cursor:pointer} .trg-mot input{margin:3px 0 0;flex:none} .trg-mot small{display:block;color:var(--texto2);font-size:12px;line-height:1.4;margin-top:2px}
 .trg-mot:hover{border-color:var(--cerceta)} .trg-mot.on{border-color:var(--cerceta);box-shadow:0 0 0 1px var(--cerceta)} .trg-mot:has(input:focus-visible){outline:2px solid var(--cerceta);outline-offset:1px}
 .trg-rev{display:flex;flex-wrap:wrap;gap:6px;align-items:center} .trg-rev input{width:auto!important} .trg-rev .chip{cursor:pointer;font-size:12.5px}
+.trg-ciente{display:flex;gap:9px;align-items:flex-start;margin-top:14px;padding:10px 12px;border:1px solid var(--amarelo);border-radius:10px;font-size:13px;cursor:pointer} .trg-ciente input{width:16px;height:16px;margin:1px 0 0;flex:none}
+.trg-tr{display:inline-flex;flex-wrap:wrap;gap:6px;margin-top:6px} .trg-tr select{font-size:12.5px;padding:5px 8px;border:1px solid var(--linha);border-radius:8px;background:var(--cartao);color:var(--grafite);max-width:100%} .trg-tr .btn{padding:4px 10px;font-size:12.5px;border-color:var(--linha)}
+.trg-mots+.alx-campo,.alx-campo+.trg-mots,.alx-campo+p{margin-top:14px}
 .trg-m-fb{min-height:1.4em;margin-top:10px;font-size:12.5px;color:var(--amarelo)}
 .trg-its{max-height:46vh;overflow:auto;border-top:1px solid var(--linha)} .trg-it{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;padding:7px 0;border-bottom:1px solid var(--linha);font-size:13px;overflow-wrap:anywhere}
 .trg-it.s-ok span{color:var(--musgo)} .trg-it.s-erro span{color:var(--err)} .trg-it.s-duvida span,.trg-it .trg-av{color:var(--amarelo)}

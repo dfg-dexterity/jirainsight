@@ -464,6 +464,9 @@ async function encerra(d, C) {
     if (p.naoEnviado) return falha('jira-fora', 'O Jira está recebendo pedidos demais agora. Nada foi gravado — tente de novo em instantes.');
     if (p.status === 401) return TOKEN();
     if (p.status === 403) return falha('permissao', `Sem permissão para mover ${C.issue}. Nada foi gravado.`);
+    // recusada porque o ticket JÁ foi encerrado no meio do caminho (o navegador reenviou o mesmo pedido, outra pessoa concluiu) não é falha
+    const X = await leTicket(C);
+    if (X.ok && X.status.categoria === 'done') return { ok: true, feito: true, ja: true, status: X.status, tg: tgCurto(X.tg), comentario: null, avisos: [] };
     return falha('recusa', jiraMsg(p.texto) || `o Jira recusou a mudança de status (${p.status})`);
   }
   // Só está encerrado o que a RELEITURA mostra encerrado; aceita e sem releitura = o destino da transição.
