@@ -17,6 +17,10 @@
 //   AGENDA_ALERTA_TEAMS  (opcional)   0 = o alerta fica só no 📥 Inbox do app, sem a mensagem direta no Teams
 //   ROADMAP_AVISO_EMAIL  (opcional)   🔔 R243: e-mail do dono do roadmap que recebe a DM do ?tipo=roadmap-jira (cancelou/reabriu/entregou, freio 409,
 //                                     criação em massa); sem ela o e-mail vem do Jira pelo accountId ROADMAP_JIRA_RESPONSAVEL. Estado: teams_estado.roadmapJiraAviso
+// ⏲ AGENDADOR (R004, 2026-12-26): os `crons` do vercel.json chamam ?cron=1 de 30 em 30 min (o workflow apontamento-teams.yml do GitHub ficou de reserva,
+// com &de=github). O pedido do cron é reconhecido também pelo CABEÇALHO da Vercel (x-vercel-cron-schedule / user-agent vercel-cron): se a query do `path`
+// não vier, ele nunca cai no envio manual do ranking. Só um tique por vez: a trava `cron_tique` (api/_lib/tique.js) — quem chega no meio responde
+// `pulado`. Cada fase escreve no log "[cron] <fase> começou/levou N ms" e a resposta traz ms:{total,fases} e origem; links das mensagens = APP_URL.
 // Parâmetros: ?dry=1 visualiza o cartão sem enviar · ?forcar=1 envia mesmo em fim
 // de semana/feriado · ?tipo=resumo aciona o resumo IA · ?cron=1 (agendador): decide
 // pelos horários configurados no painel (cfg.teamsHora, cfg.teamsResumo e cfg.relSemanal).
@@ -81,6 +85,7 @@ import { sincronizaCustos, odooEnv, CUSTOS_ODOO_HORA } from './_lib/custosOdoo.j
 import { fotosKpi, kpisPendentes, leIdsKpi, KPI_HORA, KPI_MAX_TIQUE } from './_lib/kpi.js';
 import { bqEscalaRoda, BQ_ESCALA_HORA } from './_lib/bloqueios.js';
 import { lembCfg, lembPlanoRoda, lembResumoRoda, lembLeDia, LEMB_ORCAMENTO_MS } from './_lib/lembretes.js';
+import { tiquePega, tiqueSolta } from './_lib/tique.js';
 import { ajudaSincroniza, fonteDeAjuda } from './_lib/ajuda.js';
 import { rjValidaCorpo, rjSincroniza, rjAvisa } from './_lib/roadmapJira.js';
 import { ghOidcDoBearer, ghOidcValida } from './_lib/githubOidc.js';
@@ -130,23 +135,33 @@ async function teamsEstado() {
     return (rows[0] && rows[0].data) || {};
   } catch (e) { return ESTADO_ILEGIVEL; }
 }
+// O que este tique tentou gravar e o banco recusou: vai junto na próxima gravação (por objeto de estado em memória).
+const NAO_GRAVADO = new WeakMap();
 async function gravaTeamsEstado(patch, atual) {
   const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
   const key = process.env.SUPABASE_ANON_KEY || '';
   if (!base || !key) return;
   if (atual === ESTADO_ILEGIVEL) return;   // não se sabe o que há lá: gravar "{} + patch" apagaria os outros envios
+  const emMemoria = !!atual && typeof atual === 'object';
+  const tudo = { ...((emMemoria && NAO_GRAVADO.get(atual)) || {}), ...patch };
+  let gravou = false;
   try {
-    // merge-duplicates substitui a coluna "data" inteira: grava o objeto COMPLETO
-    // (estado atual + patch) para não apagar o último envio do outro tipo.
-    await fetch(`${base}/rest/v1/jirainsight_config`, {
+    // merge-duplicates substitui a coluna "data" inteira: grava o objeto COMPLETO para não apagar o último envio do outro tipo. O que vale é o que está
+    // no banco AGORA, não o que foi lido no começo do tique (até 5 min antes): outro escritor (o aviso do roadmap, uma chamada manual) pode ter gravado no
+    // meio. Leitura que falha ou vem vazia = o que se tem em memória.
+    const fresco = await teamsEstado();
+    const lido = fresco && Object.keys(fresco).length ? fresco : (atual || {});
+    const r = await fetch(`${base}/rest/v1/jirainsight_config`, {
       method: 'POST',
       headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' },
-      body: JSON.stringify({ id: 'teams_estado', data: Object.assign({}, atual || {}, patch) }),
+      body: JSON.stringify({ id: 'teams_estado', data: { ...lido, ...tudo } }),
     });
-    // O mesmo tique pode gravar mais de uma vez (ranking e depois a foto semanal): o objeto
-    // em memória acompanha o que já foi gravado, senão a 2ª gravação apagaria a 1ª.
-    if (atual && typeof atual === 'object') Object.assign(atual, patch);
+    gravou = !!r.ok;
   } catch (e) { /* pior caso: um envio duplicado amanhã — preferível a não enviar */ }
+  if (!emMemoria) return;
+  // O mesmo tique pode gravar mais de uma vez (ranking e depois a foto semanal): o objeto em memória acompanha o que já foi feito.
+  if (gravou) NAO_GRAVADO.delete(atual); else NAO_GRAVADO.set(atual, tudo);
+  Object.assign(atual, patch);
 }
 
 // Supabase para quem grava a config compartilhada a partir do cron (💵 custos do Odoo): { base, headers } ou null.
@@ -1443,9 +1458,51 @@ async function publicaAviso(res, av, { dry, webhook, deFora }) {
   return json(res, 200, { enviado: env.ok, status: env.status, mencionados: mencoes.length, ...(env.ok ? {} : { erro: env.erro }) });
 }
 
+// ---------------------------------------------------------------------------
+// ⏲ O TIQUE do agendador (R004)
+// ---------------------------------------------------------------------------
+export const CRON_NOTURNO = '5,35 3-8 * * 2-6';   // = o segundo agendamento do vercel.json (e do workflow): só a foto da disciplina e a ajuda
+/** Marca em `q` (a cópia da query) o pedido que veio do cron da Vercel, mesmo sem a query do `path`. → a origem do tique: 'vercel' | o &de= | 'externo'. */
+function reconheceCron(req, q) {
+  const h = req.headers || {};
+  const agenda = h['x-vercel-cron-schedule'];
+  const daVercel = agenda !== undefined || /^vercel-cron\//i.test(String(h['user-agent'] || ''));
+  if (daVercel && req.method === 'GET' && !q.tipo && !q.dry && !q.forcar && !q.bot) {
+    q.cron = '1';
+    if (String(agenda || '').trim() === CRON_NOTURNO) q.so = 'disciplina';
+  }
+  if (daVercel) return 'vercel';
+  return /^[a-z0-9-]{1,20}$/i.test(String(q.de || '')) ? String(q.de) : 'externo';
+}
+/**
+ * Roda `corpo(fase)` — o tique inteiro, que devolve o objeto da resposta — com a trava na mão e a solta em TODA saída (inclusive quando uma fase lança: aí o
+ * erro segue para o 500 de sempre). `fase(nome, fn)` mede e registra no log só o nome da fase e os milissegundos. Sem Supabase não há trava (como antes).
+ */
+async function rodaTique(res, { origem, noturno }, corpo) {
+  const sb = sbTeams();
+  const trava = sb ? await tiquePega(sb, { origem, noturno }) : null;
+  if (trava && !trava.ok) {
+    const motivo = trava.ocupado
+      ? `outro tique em andamento desde ${discHoraSP(trava.desde) || 'agora há pouco'} (origem ${trava.origem || 'não identificada'}) — este não fez nada`
+      : 'não consegui pegar a trava do tique (Supabase) — tique pulado para não repetir envios';
+    console.log(`[cron] pulado (${origem}): ${motivo}`);
+    return json(res, 200, { pulado: true, motivo, origem });
+  }
+  const t0 = Date.now(); const fases = {}; let ok = false; let out;
+  const fase = async (nome, fn) => {
+    const ini = Date.now();
+    console.log(`[cron] ${nome} começou aos ${ini - t0} ms`);
+    try { return await fn(); }
+    finally { fases[nome] = Date.now() - ini; console.log(`[cron] ${nome} levou ${fases[nome]} ms`); }
+  };
+  try { out = await corpo(fase); ok = true; }
+  finally { if (trava) await tiqueSolta(sb, trava.dono, { ms: Date.now() - t0, ok, fases }); }   // antes da resposta: depois dela a função pode ser congelada
+  return json(res, 200, { ...out, ms: { total: Date.now() - t0, fases }, origem });
+}
+
 export default async function handler(req, res) {
   try {
-    const q = req.query || {};
+    const q = { ...(req.query || {}) };   // cópia: o cron da Vercel pode ganhar parâmetros abaixo
     const t0 = Date.now();
     const dry = q.dry === '1' || q.dry === 'true';   // "dry=true" também é prévia (antes gravava/enviava)
     const { raw, body: corpo, ruim } = await lerCorpo(req);
@@ -1503,6 +1560,8 @@ export default async function handler(req, res) {
       // Responde AQUI: o pedido que entrou pela identidade nunca desce para os outros ramos, entrem eles antes ou depois do aviso.
       return await publicaAviso(res, corpo.aviso, { dry, webhook: process.env.TEAMS_WEBHOOK_URL || '', deFora: true });
     }
+    // ⏲ Cron da Vercel sem a query do `path`: o cabeçalho basta. Um GET dele nunca é o envio manual do ranking (que é o que um GET puro faz aqui).
+    const origemTique = reconheceCron(req, q);
     if (q.tipo !== undefined && q.tipo !== '' && !TIPOS_CONHECIDOS.has(String(q.tipo))) return json(res, 400, { erro: `tipo desconhecido: ${String(q.tipo).slice(0, 40)}.` });
     const webhook = process.env.TEAMS_WEBHOOK_URL || '';
 
@@ -1697,36 +1756,39 @@ export default async function handler(req, res) {
     const horaRes = /^\d{2}:\d{2}$/.test(String(rcfg.hora || '')) ? rcfg.hora : '17:00';
 
     // ---- Modo agendador (?cron=1): decide os DOIS envios pelos horários do painel ----
-    if (q.cron === '1' && !dry && q.forcar !== '1') {
+    if (q.cron === '1' && !dry && q.forcar !== '1') return await rodaTique(res, { origem: origemTique, noturno: soDisciplina }, async (fase) => {
       const estado = await teamsEstado();                       // null = sem Supabase · false = ilegível
       if (estado === ESTADO_ILEGIVEL) {
         // Sem saber o que já foi enviado, qualquer decisão repete envios e sobrescreve o estado:
         // o tique inteiro é pulado; o próximo (30 min) tenta de novo.
-        return json(res, 200, { enviado: false, motivo: 'teams_estado ilegível (Supabase indisponível) — tique pulado para não repetir envios; o próximo tenta de novo.' });
+        return { enviado: false, motivo: 'teams_estado ilegível (Supabase indisponível) — tique pulado para não repetir envios; o próximo tenta de novo.' };
       }
       const semSupabase = (estado === null);
       const ult = (k) => (semSupabase ? undefined : String((estado || {})[k] || ''));
       const out = {};
-      const t0 = Date.now(); let pesado = false;                // orçamento do tique (60 s na Vercel)
+      const t0 = Date.now(); let pesado = false;                // orçamento do tique (os portões abaixo são de quando a função tinha 60 s; hoje são 300 s)
+      const painel = APP_URL;                                    // o host do pedido do cron pode ser o endereço do deployment
       // 🧭 Disciplina do time (2026-11-16): ANTES do ranking (o cartão das 08:00 já acha a foto) e ANTES do teste de dia útil (o sábado/feriado
       // fotografa o último dia útil que terminou). No tique noturno (?so=disciplina) é só isto.
-      out.disciplina = await faseDisciplina({ cfg, hoje, agora, estado, semSupabase, segredo, noturno: soDisciplina, t0 });
+      out.disciplina = await fase('disciplina', () => faseDisciplina({ cfg, hoje, agora, estado, semSupabase, segredo, noturno: soDisciplina, t0 }));
       // 📘 Ajuda (2026-11-22): logo depois da foto, no tique noturno e no diurno (feriado e fim de semana também sincronizam).
-      out.ajuda = await faseAjuda({ hoje, estado, semSupabase, t0, noturno: soDisciplina });
-      if (soDisciplina) return json(res, 200, { disciplina: out.disciplina, ajuda: out.ajuda });
+      out.ajuda = await fase('ajuda', () => faseAjuda({ hoje, estado, semSupabase, t0, noturno: soDisciplina }));
+      if (soDisciplina) return { disciplina: out.disciplina, ajuda: out.ajuda };
       if (!ehUtilBR(hoje, extras, removidos)) {
-        return json(res, 200, { enviado: false, motivo: `Hoje (${hoje}) não é dia útil.`, disciplina: out.disciplina, ajuda: out.ajuda });
+        return { enviado: false, motivo: `Hoje (${hoje}) não é dia útil.`, disciplina: out.disciplina, ajuda: out.ajuda };
       }
 
       // ⏰ Lembretes individuais (R210): depois do teste de dia útil, antes do ranking.
-      out.lembretes = await faseLembretes({ cfg, hoje, agora, semSupabase, t0, painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+      out.lembretes = await fase('lembretes', () => faseLembretes({ cfg, hoje, agora, semSupabase, t0, painel }));
 
       const gr = gateHorario(horaRank, agora, hoje, ult('ultimoEnvio'));
       if (gr.pronto) {
-        const m = await montaRanking(cfg, extras, removidos, hoje);
-        const env = await enviaCartao(webhook, m.cartao);
-        if (env.ok) await gravaTeamsEstado({ ultimoEnvio: hoje }, estado);
-        out.ranking = { enviado: env.ok, dia: m.dia, status: env.status, ...m.stats, ...(env.ok ? {} : { erro: env.erro }) };
+        await fase('ranking', async () => {
+          const m = await montaRanking(cfg, extras, removidos, hoje);
+          const env = await enviaCartao(webhook, m.cartao);
+          if (env.ok) await gravaTeamsEstado({ ultimoEnvio: hoje }, estado);
+          out.ranking = { enviado: env.ok, dia: m.dia, status: env.status, ...m.stats, ...(env.ok ? {} : { erro: env.erro }) };
+        });
       } else out.ranking = { enviado: false, motivo: gr.motivo, hora: horaRank };
 
       const diaOk = rcfg.freq === 'diario' || diaSemana(hoje) === Number(rcfg.dia || 5);
@@ -1737,10 +1799,12 @@ export default async function handler(req, res) {
         if (gs.pronto) {
           pesado = true;   // coletaAtividade + a chamada da IA já consumiram boa parte dos 60 s
           try {
-            const m = await montaResumoIA(cfg, extras, removidos, hoje, rcfg.freq);
-            const env = await enviaCartao(webhook, m.cartao);
-            if (env.ok) await gravaTeamsEstado({ ultimoEnvioResumo: hoje }, estado);
-            out.resumo = { enviado: env.ok, de: m.de, ate: m.ate, status: env.status, ...m.stats, ...(env.ok ? {} : { erro: env.erro }) };
+            await fase('resumo', async () => {
+              const m = await montaResumoIA(cfg, extras, removidos, hoje, rcfg.freq);
+              const env = await enviaCartao(webhook, m.cartao);
+              if (env.ok) await gravaTeamsEstado({ ultimoEnvioResumo: hoje }, estado);
+              out.resumo = { enviado: env.ok, de: m.de, ate: m.ate, status: env.status, ...m.stats, ...(env.ok ? {} : { erro: env.erro }) };
+            });
           } catch (e) { out.resumo = { enviado: false, erro: String(e.message || e) }; }
         } else out.resumo = { enviado: false, motivo: gs.motivo, hora: horaRes };
       }
@@ -1754,10 +1818,12 @@ export default async function handler(req, res) {
         const gp = gateHorario(horaPrio, agora, hoje, ult('ultimoEnvioPrioridades'));
         if (gp.pronto) {
           try {
-            const m = await montaPrioridades(cfg, hoje);
-            const env = await enviaCartao(webhook, m.cartao);
-            if (env.ok) await gravaTeamsEstado({ ultimoEnvioPrioridades: hoje }, estado);
-            out.prioridades = { enviado: env.ok, status: env.status, ...m.stats, ...(env.ok ? {} : { erro: env.erro }) };
+            await fase('prioridades', async () => {
+              const m = await montaPrioridades(cfg, hoje);
+              const env = await enviaCartao(webhook, m.cartao);
+              if (env.ok) await gravaTeamsEstado({ ultimoEnvioPrioridades: hoje }, estado);
+              out.prioridades = { enviado: env.ok, status: env.status, ...m.stats, ...(env.ok ? {} : { erro: env.erro }) };
+            });
           } catch (e) { out.prioridades = { enviado: false, erro: String(e.message || e) }; }
         } else out.prioridades = { enviado: false, motivo: gp.motivo, hora: horaPrio };
       }
@@ -1784,7 +1850,7 @@ export default async function handler(req, res) {
             // A semana passada ficou sem foto (cron parado, feriado na semana toda): recupera-a agora —
             // worklogs/criados/concluídos são os dela, abertos os de hoje — e fecha a série.
             const segRec = addDias(segSem, -7);
-            const m = await semanalFoto({ cfg, seg: segRec });
+            const m = await fase('semanal', () => semanalFoto({ cfg, seg: segRec }));
             await gravaTeamsEstado({ ultimaFotoSemanal: segRec }, estado);
             out.semanal = { enviado: false, recuperada: true, ...m, motivo: `a semana de ${segRec} estava sem foto (última: ${fotoDe}) — recuperada agora; a desta semana sai em ${diaFoto || '(sem dia útil)'}` };
           } else if (fotoDe !== segSem) {
@@ -1793,7 +1859,7 @@ export default async function handler(req, res) {
             else {
               const gf = gateHorario(horaSem, agora, hoje, '');
               if (gf.pronto) {
-                const m = await semanalFoto({ cfg, seg: segSem });
+                const m = await fase('semanal', () => semanalFoto({ cfg, seg: segSem }));
                 await gravaTeamsEstado({ ultimaFotoSemanal: segSem }, estado);
                 out.semanal = { enviado: false, ...m, proximo: 'envio no próximo tique do cron' };
               } else out.semanal = { enviado: false, motivo: gf.motivo, hora: horaSem };
@@ -1805,20 +1871,20 @@ export default async function handler(req, res) {
             const ge = hoje < diaFoto ? { pronto: false, motivo: `aguardando o dia da foto (${diaFoto}) às ${horaSem}` }
               : hoje === diaFoto ? gateHorario(horaSem, agora, hoje, '') : { pronto: true };
             if (ge.pronto) {
-              const m = await semanalEnvio({ cfg, seg: segSem });
+              const m = await fase('semanal', () => semanalEnvio({ cfg, seg: segSem }));
               if (m.marcar) await gravaTeamsEstado({ ultimoEnvioSemanal: segSem, semanalDm: m.dmFalhas.length ? { semana: segSem, ids: m.dmFalhas, n: 1 } : null }, estado);
               out.semanal = { enviado: !!m.entregue, ...m, ...(m.dmFalhas.length ? { proximo: `reenvio da mensagem direta para ${m.dmFalhas.length} gerente(s) no próximo tique` } : {}) };
             } else out.semanal = { enviado: false, motivo: ge.motivo, hora: horaSem };
           } else if (pendDm && pendDm.semana === segSem && Array.isArray(pendDm.ids) && pendDm.ids.length && (Number(pendDm.n) || 0) < 6) {
             // Mensagens diretas que falharam no envio: só elas, sem repetir o cartão nem a IA (até 6 tentativas).
-            const m = await semanalEnvio({ cfg, seg: segSem, soDM: pendDm.ids });
+            const m = await fase('semanal', () => semanalEnvio({ cfg, seg: segSem, soDM: pendDm.ids }));
             await gravaTeamsEstado({ semanalDm: m.dmFalhas.length ? { semana: segSem, ids: m.dmFalhas, n: (Number(pendDm.n) || 0) + 1 } : null }, estado);
             out.semanal = { enviado: !!m.entregue, ...m };
           } else out.semanal = { enviado: false, motivo: `já enviado nesta semana (${segSem})` };
         } catch (e) { out.semanal = { enviado: false, erro: String(e && e.message ? e.message : e) }; }
       }
       // ⏳ Resumo semanal do Meu tempo (R103): depois do relatório de sexta, antes do que for mais pesado.
-      out.resumoPessoal = await faseResumoPessoal({ cfg, hoje, agora, estado, semSupabase, t0, pesado, painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+      out.resumoPessoal = await fase('resumoPessoal', () => faseResumoPessoal({ cfg, hoje, agora, estado, semSupabase, t0, pesado, painel }));
       // ⏰ Reunião sem ticket — alerta ao ORGANIZADOR no fim do dia (2026-10-27): uma vez por dia útil, a partir de
       // AGENDA_ALERTA_HORA. A janela vai do fim da varredura anterior (teams_estado.agendaAlertaAte, até 3 dias
       // atrás) até agora — a reunião das 18h30 de ontem entra na varredura de hoje. Só contagens na resposta do cron
@@ -1836,8 +1902,7 @@ export default async function handler(req, res) {
             const antes = String(ult('agendaAlertaAte') || '');
             const limite = `${addDias(hoje, -5)}T00:00`;   // teto (emenda de feriado): a janela começa no limite, não em hoje 00:00
             const desde = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(antes) && antes < ate ? (antes > limite ? antes : limite) : `${hoje}T00:00`;
-            const r = await alertaFimDoDia({ desde, ate, ativos: await jiraUsuariosAtivos(), cfg, dm: dmAlertaReunioes, dry: false,
-              painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+            const r = await fase('agendaAlerta', async () => alertaFimDoDia({ desde, ate, ativos: await jiraUsuariosAtivos(), cfg, dm: dmAlertaReunioes, dry: false, painel }));
             // Leitura do Graph que falhou de passagem (429/5xx) ou gravação que falhou: NÃO carimba — o próximo tique refaz a
             // mesma janela (o Inbox não duplica e a mensagem do Teams só vai para quem ganhou alerta novo).
             const completo = !r.motivo && !r.erroGravar && !r.erroLeitura;
@@ -1857,7 +1922,7 @@ export default async function handler(req, res) {
         if (!gb.pronto) out.bloqueios = { feito: false, motivo: gb.motivo, hora: BQ_ESCALA_HORA };
         else {
           try {
-            const rb = await bqEscalaRoda({ cfg, hoje, dry: false, painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
+            const rb = await fase('bloqueios', () => bqEscalaRoda({ cfg, hoje, dry: false, painel }));
             if (rb.ok) await gravaTeamsEstado({ ultimaEscalaBloq: hoje }, estado);
             out.bloqueios = { feito: !!rb.ok, abertos: rb.abertos, vencidos: rb.vencidos, lembrados: rb.lembrados, escalados: rb.escalados, destinatarios: rb.destinatarios, falhas: rb.falhas,
               ...(rb.semCanal ? { semCanal: true } : {}), ...(rb.ok ? {} : { erro: String(rb.erro || '').slice(0, 200) }) };
@@ -1882,7 +1947,7 @@ export default async function handler(req, res) {
         else {
           try {
             const de = temCursor ? addDias(ultRp, 1) : addDias(hoje, -7);
-            const r = await rentabFotos({ cfg, de, ate: ontem, max: RPFOTO_DIAS_MAX });
+            const r = await fase('rentab', () => rentabFotos({ cfg, de, ate: ontem, max: RPFOTO_DIAS_MAX }));
             if (!r.erro && r.ate) await gravaTeamsEstado({ ultimaFotoRentab: r.ate }, estado);
             const { amostra, ...conta } = r;
             out.rentab = { feito: !r.erro, ...conta, ...(r.restam ? { proximo: `mais ${r.restam} dia(s) no próximo tique` } : {}) };
@@ -1902,7 +1967,7 @@ export default async function handler(req, res) {
         if (!gcu.pronto) out.custos = { feito: false, motivo: gcu.motivo, hora: CUSTOS_ODOO_HORA };
         else {
           try {
-            const r = await sincronizaCustos({ sb: sbTeams(), pessoas: await jiraUsuariosAtivos(), agora: new Date().toISOString() });
+            const r = await fase('custos', async () => sincronizaCustos({ sb: sbTeams(), pessoas: await jiraUsuariosAtivos(), agora: new Date().toISOString() }));
             if (r.ok) await gravaTeamsEstado({ ultimaSincCustos: hoje }, estado);
             out.custos = r.ok
               ? { feito: true, mudou: !!r.mudou, funcionarios: r.funcionarios, casados: r.casados, aplicados: r.aplicados, excecoes: (r.excecoes || []).length, semPar: (r.semPar || []).length, semCusto: (r.semCusto || []).length }
@@ -1928,7 +1993,7 @@ export default async function handler(req, res) {
             const pend = kpisPendentes({ hoje, existentes: ex });
             if (correnteFeita && !pend.total) out.kpis = { feito: false, motivo: `em dia (última foto: ${ultKp})`, hora: KPI_HORA };
             else {
-              const r = await fotosKpi({ cfg, corrente: !correnteFeita, max: KPI_MAX_TIQUE, existentes: ex, orcamentoMs: Math.max(5000, 45000 - gastoKp) });
+              const r = await fase('kpis', () => fotosKpi({ cfg, corrente: !correnteFeita, max: KPI_MAX_TIQUE, existentes: ex, orcamentoMs: Math.max(5000, 45000 - gastoKp) }));
               if (r.correnteOk) await gravaTeamsEstado({ ultimaFotoKpi: hoje }, estado);
               out.kpis = {
                 feito: !!r.feitas.length && !r.falhas.length, corrente: !!r.correnteOk, fotos: r.feitas.length,
@@ -1941,8 +2006,8 @@ export default async function handler(req, res) {
           } catch (e) { out.kpis = { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) }; }
         }
       }
-      return json(res, 200, out);
-    }
+      return out;
+    });
 
     // ---- Chamada manual: ?tipo=agenda-alerta[&dry=1][&desde=AAAA-MM-DDTHH:MM&ate=…] — ⏰ a varredura de fim do dia
     // na hora, sem carimbar o agendador. Tem os títulos das reuniões de cada organizador: só com o CRON_SECRET.
