@@ -9,10 +9,11 @@
 //     apont: null | { base:'time'|'proj14', cobrados, apontaram, seg, metaSeg, folga, ok:[{nome,seg}], parcial:[{nome,seg,meta}], vazio:[{nome}],
 //                     proj:null|{seg, pessoas:[{nome,seg}]}, extra:[{nome,seg}], truncado },
 //     alertas: null | { vencidos:{n,itens:[{k,resp,dias}]}, hoje:{n,itens:[{k}]}, semResp:{n,itens:[{k}]}, truncado },
-//     bloqueios: null | { n, crit, vencidos, itens:[{k,nivel:'crit'|'imp'|'cien'|'',vencido}], truncado },
+//     bloqueios: null | { n, crit, vencidos, itens:[{k,nivel:'crit'|'imp'|'cien'|'',vencido,semReg?}], truncado },
 //     semGestao: null | { n, seg, total, itens:[{k,t,seg,quem:[nome],motivos:[…],dias?,resolvido?}], semLeitura, truncado },
 //     falhas:['horas'|'tickets'|'bloqueios'|'semgestao'] }
 //   `null` = a leitura FALHOU (vira a frase de falha), nunca 0. `itens` já vem cortado por RDG_MAX; `n` é o total. `total` = tickets que receberam horas.
+//   `extra` = horas do dia de quem não é cobrado (ausência, oculto, meta 0, fora da vigência, conta fora do elenco; em dia não útil, de todos); com recorte, só as dos projetos.
 //   Nenhum accountId, e-mail ou R$: nome e título passam por `rdgLimpo`.
 //
 // REGRAS
@@ -21,18 +22,20 @@
 //   • Alertas = as mesmas regras de calcAlertas (15-alertas.js): vencido, vence hoje e sem responsável, sobre os tickets abertos. Sempre "agora",
 //     mesmo quando o dia do resumo é o último dia útil.
 //   • SEM GESTÃO = ticket com horas no dia e pelo menos um destes: "A fazer" (épico/história não contam) · sem responsável · concluído ANTES do dia ·
-//     vencido antes do dia. "Sem vencimento" sozinho não qualifica: só aparece como etiqueta de quem já qualificou. (rdgSemGestao é a base do R267:
+//     vencido antes do dia. A data do concluído é a da resolução e, sem ela, a da mudança para concluído; sem nenhuma, "concluído, sem data". "Sem vencimento" sozinho não qualifica: só aparece como etiqueta de quem já qualificou. (rdgSemGestao é a base do R267:
 //     lá entram a janela da semana, a regra por tempo no status e a correção num clique.)
 //   • `nomes:false` (canal do time) tira TODOS os nomes de pessoas do texto e do cartão, não só os de quem falta: quem falta também aparece como
-//     responsável de ticket vencido, e a lista de quem apontou entrega, por exclusão, quem não apontou. Trocar a política = trocar RDG_NOMES.
+//     responsável de ticket vencido, e a lista de quem apontou entrega, por exclusão, quem não apontou. O TÍTULO do ticket também não sai: é texto livre e
+//     pode trazer o nome de alguém. Trocar a política = trocar RDG_NOMES.
 //   • Texto e cartão saem da MESMA `rdgLinhas`.
 //   • Assinatura (`sel`): HMAC do resumo E dos dois textos que ele gera, com validade de 20 min. O servidor só publica o que ele mesmo montou e a
 //     pessoa viu; se o texto mudaria (outra versão no ar, outro endereço), a assinatura não confere e a tela pede uma prévia nova.
-//   • Resumo com alguma leitura falha nunca entra no cache.
+//   • Resumo com alguma leitura falha nunca entra no cache, e a chave do cache leva os campos da config que a conta usa (RDG_CFG).
 //
 // PUBLICAR (não tem volta: um pedido vira UMA publicação)
 //   Marca na linha `rdg_<dia da leitura>` de jirainsight_config (nunca na config; 30 dias), gravada ANTES do envio por escrita condicional ao updated_at:
-//     { v:1, dia, envios:[{ rid, em, por:<nome>, destino, rk:'*'|'KEY,KEY', ref:<dia do resumo>, ok:null|true|false }] }   (até 40 por dia)
+//     { v:1, dia, envios:[{ rid, em, por:<nome>, destino, rk:'*'|'KEY,KEY', ref:<dia do resumo>, q?:<hash da conta>, ok:null|true|false }] }
+//     Teto do dia: 40 "só para mim" por pessoa (é para isso o `q`, que nunca sai na resposta) e, à parte, 40 do time nos canais.
 //     ok:null = reivindicado e sem resultado confirmado · true = o Teams aceitou · false = certeza de que não saiu.
 //   Mesmo `rid`: ok true → `ja` (nada sai) · null → `incerto` (nada sai) · false → tenta de novo na mesma linha.
 //   Outro `rid` com o mesmo canal + recorte + dia e ok ≠ false → 409 `repetido`, a não ser com `denovo:true`. "Só para mim" nunca é repetido.
@@ -60,7 +63,7 @@ export const RDG_MAX = { vencidos: 3, hoje: 3, semResp: 3, bloqueios: 3, semGest
 export const RDG_NOMES = { eu: true, gestores: true, time: false };
 export const RDG_SEL_TTL_MS = 20 * 60 * 1000;
 export const RDG_JANELA_PROJ_DIAS = 14;
-const RDG_ENVIOS_MAX = 40;
+const RDG_ENVIOS_MAX = 40;   // por dia: de cada pessoa para si, e do time nos canais
 const RDG_DIAS_MAX = 30;
 /** Trocáveis em teste. */
 export const RDG_DEPS = {
@@ -173,7 +176,8 @@ export function rdgApont({ cfg, pessoas, autores, dia, worklogs, projetos, trunc
   out.ok.sort(porSeg); out.parcial.sort(porSeg); out.vazio.sort(porNome);
   const horasDe = (m) => Object.keys(m).filter((a) => m[a] > 0).map((a) => ({ nome: nomes.de(a), seg: m[a] })).sort(porSeg);
   if (recorte) { const l = horasDe(segProj); out.proj = { seg: l.reduce((s, x) => s + x.seg, 0), pessoas: l }; }
-  if (!util) out.extra = horasDe(recorte ? segProj : segDia);
+  const cobrado = new Set(publico.map((p) => p.a)); const noDia = recorte ? segProj : segDia;
+  out.extra = horasDe(Object.fromEntries(Object.entries(noDia).filter(([a]) => !cobrado.has(a))));
   return out;
 }
 
@@ -194,21 +198,21 @@ export function rdgAlertas({ issues, hoje, projetos, truncado, curto = rdgNomead
 
 /**
  * Bloqueios abertos, sobre os `itens` de bqLista(). Ticket ilegível ou com impedimento sem registro conta como um (bloqueio nunca some em silêncio).
- * Nas chaves mostradas vão só os críticos, os de prazo vencido e os ilegíveis.
+ * Nas chaves mostradas vão os críticos, os de prazo vencido, os ilegíveis e os sem registro (`semReg`: só o impedimento marcado no Jira).
  */
 export function rdgBloqueios({ itens, hoje, projetos, truncado }) {
   const recorte = lista(projetos).length ? new Set(projetos) : null;
   const linhas = []; let crit = 0; let vencidos = 0; let n = 0;
   lista(itens).filter((it) => it && it.k && (!recorte || recorte.has(it.p))).forEach((it) => {
     const ab = bqAbertos(it.bloqueios).sort((a, b) => bqOrdem(a, b, hoje));
-    if (!ab.length) { if (it.ilegivel || it.semRegistro) { n += 1; linhas.push({ k: it.k, b: null, ilegivel: !!it.ilegivel }); } return; }
+    if (!ab.length) { if (it.ilegivel || it.semRegistro) { n += 1; linhas.push({ k: it.k, b: null, semReg: !!it.semRegistro }); } return; }
     n += ab.length; crit += ab.filter((b) => b.nivel === 'crit').length; vencidos += ab.filter((b) => bqVencido(b, hoje)).length;
     linhas.push({ k: it.k, b: ab[0], vencido: ab.some((b) => bqVencido(b, hoje)) });
   });
   linhas.sort((x, y) => (x.b && y.b ? bqOrdem(x.b, y.b, hoje) : (x.b ? -1 : 0) + (y.b ? 1 : 0)) || cmp(x.k, y.k));
   return { n, crit, vencidos, truncado: !!truncado,
-    itens: linhas.filter((l) => (l.b ? l.b.nivel === 'crit' || l.vencido : l.ilegivel)).slice(0, RDG_MAX.bloqueios)
-      .map((l) => ({ k: l.k, nivel: l.b ? l.b.nivel : '', vencido: !!l.vencido })) };
+    itens: linhas.filter((l) => !l.b || l.b.nivel === 'crit' || l.vencido).slice(0, RDG_MAX.bloqueios)
+      .map((l) => ({ k: l.k, nivel: l.b ? l.b.nivel : '', vencido: !!l.vencido, ...(l.semReg ? { semReg: true } : {}) })) };
 }
 
 /**
@@ -230,12 +234,12 @@ export function rdgSemGestao({ worklogs, tickets, dia, hoje = dia, nome = () => 
     const motivos = [];
     if (t.statCat === 'new' && !RE_AGRUP.test(t.tipo || '')) motivos.push('afazer');
     if (!t.respId && !done) motivos.push('semresp');
-    if (done && t.resolvido && t.resolvido < dia) motivos.push('concluido');
+    if (done && (!t.resolvido || t.resolvido < dia)) motivos.push('concluido');   // sem data nenhuma não dá para dizer que está em ordem
     if (venc && venc < dia && !done) motivos.push('vencido');
     if (!motivos.length) return;
     if (!venc && !done) motivos.push('semdata');
     itens.push({ k: g.k, t: corta(rdgLimpo(t.t), RDG_MAX.titulo), seg: g.seg, quem: Object.keys(g.de).sort((a, b) => g.de[b] - g.de[a] || cmp(a, b)).map(nome), motivos,
-      ...(motivos.includes('vencido') ? { dias: diasEntre(venc, hoje) } : {}), ...(motivos.includes('concluido') ? { resolvido: t.resolvido } : {}) });
+      ...(motivos.includes('vencido') ? { dias: diasEntre(venc, hoje) } : {}), ...(motivos.includes('concluido') && t.resolvido ? { resolvido: t.resolvido } : {}) });
   });
   itens.sort((a, b) => b.seg - a.seg || a.k.localeCompare(b.k, 'pt-BR', { numeric: true }));
   return { n: itens.length, seg: itens.reduce((s, x) => s + x.seg, 0), total: grupos.size, itens: itens.slice(0, RDG_MAX.semGestao), semLeitura, truncado: !!truncado };
@@ -273,13 +277,13 @@ function linhasApont(r, nomes, q) {
   if (!a) return ['⏱ ⚠ Não consegui ler as horas agora — este bloco ficou de fora.'];
   const horas = (l) => ate(l.map((x) => `${x.nome} ${fmtH(x.seg)}`), RDG_MAX.nomes).join(' · ');
   const fim = a.truncado ? PARCIAL : '';
-  if (!r.util) {
-    const s = a.extra.reduce((t, x) => t + x.seg, 0);
-    return [`⏱ ${diaRot(r.dia)} não é dia útil — ninguém é cobrado.${s ? ` Lançadas mesmo assim: ${fmtH(s)}${nomes ? ` (${ate(a.extra.map((x) => x.nome), RDG_MAX.nomes).join(', ')})` : ''}.` : ''}${fim}`];
-  }
+  const s = a.extra.reduce((t, x) => t + x.seg, 0); const quem = nomes ? ` (${ate(a.extra.map((x) => x.nome), RDG_MAX.nomes).join(', ')})` : '';
+  if (!r.util) return [`⏱ ${diaRot(r.dia)} não é dia útil — ninguém é cobrado.${s ? ` Lançadas mesmo assim: ${fmtH(s)}${quem}.` : ''}${fim}`];
+  // As horas de quem não é cobrado ficam fora do total, mas não somem: elas aparecem no 🕳 e os dois blocos têm de fechar.
+  const extra = !s ? [] : [a.proj ? `➕ Nessas horas, ${fmtH(s)} são de quem não é cobrado ${q.em}${quem}` : `➕ ${a.cobrados ? 'Mais ' : ''}${fmtH(s)} lançadas por quem não é cobrado ${q.em}${quem}`];
   const out = []; const um = r.recorte.projetos.length === 1;
   if (a.proj) out.push(`⏱ Horas ${q.de} ${um ? 'no projeto' : 'nos projetos'}: ${a.proj.seg ? fmtH(a.proj.seg) : 'nenhuma'}${nomes && a.proj.pessoas.length ? ` — ${horas(a.proj.pessoas)}` : ''}${fim}`);
-  if (!a.cobrados) { out.push(`${a.proj ? '👥' : '⏱'} Ninguém é cobrado neste recorte ${q.em}.`); return out; }
+  if (!a.cobrados) { out.push(`${a.proj ? '👥' : '⏱'} Ninguém é cobrado neste recorte ${q.em}.`, ...extra); return out; }
   const todos = `✅ Todo mundo que é cobrado ${q.em} já lançou alguma hora.`;
   const vazios = () => ate(a.vazio.map((x) => x.nome), RDG_MAX.nomes).join(' · ');
   if (a.proj) {
@@ -300,6 +304,7 @@ function linhasApont(r, nomes, q) {
     if (!a.vazio.length) out.push(todos);
   }
   if (a.folga) out.push(`⚪ Não cobrados ${q.em}: ${a.folga}`);
+  out.push(...extra);
   return out;
 }
 
@@ -319,13 +324,13 @@ function linhasAlertas(r, nomes) {
   if (!b) out.push('🚧 ⚠ Não consegui ler os bloqueios agora.');
   else if (b.n) {
     const det = [b.crit ? pl(b.crit, 'crítico', 'críticos') : '', b.vencidos ? `${b.vencidos} com prazo vencido` : ''].filter(Boolean).join(' · ');
-    const itens = b.itens.map((x) => `${x.k} ${x.nivel === 'crit' ? '🔴' : x.vencido ? '⏰' : '(não consegui ler)'}`).join(' · ');
+    const itens = b.itens.map((x) => `${x.k} ${x.nivel === 'crit' ? '🔴' : x.vencido ? '⏰' : x.semReg ? '(sem detalhes registrados)' : '(não consegui ler)'}`).join(' · ');
     out.push(`🚧 Bloqueios abertos: ${b.n}${det ? ` (${det})` : ''}${itens ? ` — ${itens}` : ''}${b.truncado ? PARCIAL : ''}`);
   }
   return out;
 }
 
-const MOTIVO = { afazer: () => 'A fazer', semresp: () => 'sem responsável', concluido: (x) => `concluído em ${ddmm(x.resolvido)}`, vencido: (x) => `vencido há ${x.dias}d`, semdata: () => 'sem vencimento' };
+const MOTIVO = { afazer: () => 'A fazer', semresp: () => 'sem responsável', concluido: (x) => (x.resolvido ? `concluído em ${ddmm(x.resolvido)}` : 'concluído, sem data'), vencido: (x) => `vencido há ${x.dias}d`, semdata: () => 'sem vencimento' };
 function linhasSemGestao(r, nomes, q) {
   const s = r.semGestao;
   if (!s) return ['🕳 ⚠ Não consegui conferir os tickets que receberam horas.'];
@@ -333,7 +338,7 @@ function linhasSemGestao(r, nomes, q) {
   if (!s.total) return [`🕳 Nenhum ticket recebeu horas ${q.em}.${s.truncado ? PARCIAL : ''}`];
   if (!s.n) return [s.semLeitura || s.truncado ? `🕳 Nenhum ticket sem gestão entre os que receberam horas ${q.em}${fim}` : `🕳 Todo ticket que recebeu horas ${q.em} tem responsável, status e prazo em ordem.`];
   const out = [`🕳 ${s.n === 1 ? 'Recebeu' : 'Receberam'} horas ${q.em} e ${s.n === 1 ? 'está' : 'estão'} sem gestão: ${pl(s.n, 'ticket', 'tickets')} · ${fmtH(s.seg)}${fim}`];
-  s.itens.forEach((x) => out.push(`• ${x.k}${x.t ? ` ${x.t}` : ''} — ${fmtH(x.seg)}${nomes && x.quem.length ? ` (${ate(x.quem, RDG_MAX.nomes).join(', ')})` : ''} — ${x.motivos.map((m) => MOTIVO[m](x)).join(' · ')}`));
+  s.itens.forEach((x) => out.push(`• ${x.k}${nomes && x.t ? ` ${x.t}` : ''} — ${fmtH(x.seg)}${nomes && x.quem.length ? ` (${ate(x.quem, RDG_MAX.nomes).join(', ')})` : ''} — ${x.motivos.map((m) => MOTIVO[m](x)).join(' · ')}`));
   if (s.n > s.itens.length) out.push(`• … e mais ${s.n - s.itens.length}`);
   return out;
 }
@@ -353,7 +358,7 @@ function blocosDe(resumo, opc) {
   rdgLinhas(resumo, opc).forEach((l) => { if (!m.has(l.bloco)) m.set(l.bloco, []); m.get(l.bloco).push(l.txt); });
   return [...m.values()];
 }
-const linkDe = (resumo, painel) => `${String(painel || '').replace(/\/+$/, '')}/?rdg=1${resumo.recorte.projetos.length ? `&rdgp=${resumo.recorte.projetos.join(',')}` : ''}`;
+const linkDe = (resumo, painel) => `${String(painel || '').replace(/\/+$/, '')}/?rdg=1${resumo.recorte.projetos.length ? `&rdgp=${resumo.recorte.projetos.join(',')}` : ''}${resumo.dia === resumo.hoje ? '' : '&rdgd=ant'}`;
 
 /** O texto que a pessoa vê e copia. */
 export function rdgTexto(resumo, { nomes = true, painel = '' } = {}) {
@@ -427,11 +432,11 @@ export function rdgDestinos({ cfg, quem, resumo, env = process.env }) {
 }
 
 // ================================================================================================ leituras
-const CAMPOS = ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'resolutiondate'];
+const CAMPOS = ['summary', 'duedate', 'assignee', 'status', 'project', 'issuetype', 'resolutiondate', 'statuscategorychangedate'];
 const ticketDe = (it) => {
-  const f = it.fields || {}; const a = f.assignee || {};
+  const f = it.fields || {}; const a = f.assignee || {}; const statCat = (f.status && f.status.statusCategory && f.status.statusCategory.key) || '';
   return { k: it.key, p: (f.project && f.project.key) || String(it.key).split('-')[0], t: f.summary || '', tipo: (f.issuetype && f.issuetype.name) || '', venc: f.duedate || '',
-    statCat: (f.status && f.status.statusCategory && f.status.statusCategory.key) || '', respId: a.accountId || '', resp: a.displayName || '', resolvido: discDiaSP(f.resolutiondate) };
+    statCat, respId: a.accountId || '', resp: a.displayName || '', resolvido: discDiaSP(f.resolutiondate) || (statCat === 'done' ? discDiaSP(f.statuscategorychangedate) : '') };
 };
 async function leAbertos(projetos, hoje, ctl) {
   const onde = projetos.length ? `project in (${projetos.map((k) => `"${k}"`).join(', ')}) AND ` : '';
@@ -482,9 +487,12 @@ export async function rdgCalcula({ cfg, dia, hoje, projetos, ctl }) {
   if (!horas && !abertos && !bloqueios) throw new Error('nenhuma leitura funcionou');
   return rdgMonta({ cfg, dia, hoje, projetos, pessoas, horas, abertos, tickets, bloqueios });
 }
+// Os campos da config que mudam a conta: entram na chave do cache (cadastrou férias, a prévia seguinte já não cobra a pessoa). Campo novo na conta = aqui.
+const RDG_CFG = ['metaGlobalH', 'metasPessoa', 'ausencias', 'ocultos', 'vigencias', 'feriadosExtra', 'feriadosRemovidos'];
+const hashDe = (s) => crypto.createHash('sha256').update(s).digest('hex').slice(0, 16);
 class Parcial extends Error { constructor(resumo) { super('resumo com leitura falha'); this.resumo = resumo; } }
 async function resumoDoCache({ ctx, cfg, dia, hoje, projetos, nocache }) {
-  const ck = `rdg:${hoje}:${dia}:${projetos.join(',') || '*'}`;
+  const ck = `rdg:${hoje}:${dia}:${projetos.join(',') || '*'}:${hashDe(rdgCanon(RDG_CFG.map((k) => (cfg || {})[k])))}`;
   // A rota confere a marca de horas (medeResposta); a de tickets é conferida aqui: quem acabou de arrumar um ticket não publica o alerta antigo.
   const m = ctx.marcasP ? await ctx.marcasP : null; const guardado = cacheGetMeta(ck);
   const velho = !!(m && m.ok && guardado && !cacheValeDepoisDaMarca(guardado.em, m.listas, MARCA_FOLGA.listas));
@@ -533,7 +541,8 @@ async function reivindica(sb, dia, novo, denovo) {
     if (meu && meu.ok !== false) { saida = meu.ok ? { ja: meu } : { incerto: meu }; return null; }
     const rep = novo.destino !== 'eu' && !denovo ? envios.filter((x) => x.rid !== novo.rid && igual(x) && x.ok !== false).pop() : null;
     if (rep) { saida = { repetido: rep }; return null; }
-    if (!meu && envios.length >= RDG_ENVIOS_MAX) { saida = { limite: true }; return null; }
+    const conta = envios.filter((x) => (novo.q ? x.q === novo.q : x.destino !== 'eu'));   // para si: só os meus · canal: os do time
+    if (!meu && conta.length >= RDG_ENVIOS_MAX) { saida = { limite: true }; return null; }
     saida = { minha: true };
     return [...envios.filter((x) => x.rid !== novo.rid), { ...novo, ok: null }];
   });
@@ -597,13 +606,14 @@ async function publica({ corpo, quem, cfg, sb, painel }) {
   const d = rdgDestinos({ cfg, quem, resumo }).find((x) => x.id === destino);   // pelo recorte ASSINADO, nunca por campo solto do pedido
   if (!d.pode) return nega(d.motivo);
   const dia = resumo.hoje; const por = rdgLimpo(quem.nome) || 'alguém do time';   // a linha é a do dia da LEITURA: repetir depois da meia-noite cai na mesma
-  const novo = { rid, em: new Date(RDG_DEPS.agora()).toISOString(), por, destino, rk: resumo.recorte.projetos.join(',') || '*', ref: resumo.dia };
+  const novo = { rid, em: new Date(RDG_DEPS.agora()).toISOString(), por, destino, rk: resumo.recorte.projetos.join(',') || '*', ref: resumo.dia,
+    ...(destino === 'eu' ? { q: hashDe(`rdg|${quem.accountId}`) } : {}) };
   let r;
   try { r = await reivindica(sb, dia, novo, corpo.denovo === true); } catch (e) { return nega('banco'); }
   const dados = (x) => ({ destino: x.destino, em: x.em, por: x.por });
   if (r.outro) return pedidoRuim('Este pedido já foi usado noutra publicação.');
   if (r.ja) return { status: 200, corpo: { ok: true, ja: true, ...dados(r.ja) } };
-  if (r.incerto) return { status: 200, corpo: { ok: false, incerto: true, ...dados(r.incerto), erro: 'Este pedido já tinha saído e o Teams não confirmou — confira antes de publicar de novo.' } };
+  if (r.incerto) return { status: 200, corpo: { ok: false, incerto: true, ...dados(r.incerto), erro: 'Este pedido pode ter saído: não há confirmação do Teams — confira antes de publicar de novo.' } };
   if (r.repetido) return { status: 409, corpo: { ok: false, codigo: 'repetido', repetido: { em: r.repetido.em, por: r.repetido.por, certo: r.repetido.ok === true }, erro: 'Este resumo já foi publicado neste canal hoje.' } };
   if (r.limite) return nega('limite');
   const env = destino === 'eu' ? await enviaDM(quem, resumo, painel)

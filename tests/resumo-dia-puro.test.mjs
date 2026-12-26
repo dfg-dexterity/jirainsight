@@ -60,6 +60,29 @@ test('A9 conta sem nome no Jira (nome = accountId) e nome que é um e-mail não 
   assert.ok(!t.includes('712020') && !t.includes('exemplo.invalid') && t.includes('sem nome') && t.includes('gil.dias'));
 });
 
+test('A10 em dia útil, as horas de quem não é cobrado vão para extra e uma linha do ⏱; o total segue só o dos cobrados', () => {
+  const w = (a, h) => ({ a, k: 'ACME-1', p: 'ACME', s: h * 3600, d: DIA }); const horas = (...l) => ({ worklogs: [...WORKLOGS, ...l], pessoas: { ...PESSOAS, zeca: { nome: 'Zeca Dias' } } });
+  const casos = [
+    ['férias', {}, w('conta-fab', 5), 'Fábio'], ['conta fora do elenco', {}, w('zeca', 5), 'Zeca'],
+    ['oculto', { ocultos: [{ a: 'conta-dav' }] }, w('conta-dav', 5), 'Davi'], ['meta 0', { metasPessoa: { 'conta-dav': 0 } }, w('conta-dav', 5), 'Davi'],
+    ['fora da vigência', { vigencias: { 'conta-dav': { fim: '2026-12-01' } } }, w('conta-dav', 5), 'Davi'],
+  ];
+  for (const [rot, c, l, quem] of casos) {
+    const o = { cfg: cfg(c), horas: horas(l) }; const r = monta(o);
+    assert.deepEqual([r.apont.extra, r.apont.seg], [[{ nome: quem, seg: 18000 }], 80100], rot);
+    const linhas = texto(o).split('\n\n')[1].split('\n');
+    assert.ok(linhas.includes(`➕ Mais 5h lançadas por quem não é cobrado hoje (${quem})`) && linhas[0].includes('22h15 de '), `${rot}: ${linhas.join(' / ')}`);
+    assert.ok(texto(o, { nomes: false }).split('\n').includes('➕ Mais 5h lançadas por quem não é cobrado hoje'), rot);
+  }
+  assert.ok(!texto().includes('➕'));
+});
+test('A11 no recorte as horas dos projetos já somam todo mundo: a linha diz quanto é de quem não é cobrado', () => {
+  const o = { projetos: ['ACME', 'BETA'], horas: { worklogs: [...WORKLOGS, { a: 'conta-fab', k: 'ACME-1', p: 'ACME', s: 18000, d: DIA }, { a: 'conta-fab', k: 'COP-1', p: 'COP', s: 3600, d: DIA }], pessoas: PESSOAS } };
+  const l = texto(o).split('\n'); assert.ok(l.includes('⏱ Horas de hoje nos projetos: 19h30 — Ana 6h · Caio 6h · Fábio 5h · Bruno 2h30') && l.includes('➕ Nessas horas, 5h são de quem não é cobrado hoje (Fábio)'), l.slice(2, 7).join(' / '));
+  const so = texto({ pessoas: { 'conta-fab': PESSOAS['conta-fab'] }, horas: { worklogs: [{ a: 'conta-fab', k: 'ACME-1', p: 'ACME', s: 18000, d: DIA }], pessoas: PESSOAS } });
+  assert.ok(so.includes('⏱ Ninguém é cobrado neste recorte hoje.\n➕ 5h lançadas por quem não é cobrado hoje (Fábio)'), so);
+});
+
 // ---------------------------------------------------------------------------------------------------------------- B · alertas
 const iss = (k, venc, respId = 'x', resp = 'Ana Souza') => ({ k, p: k.split('-')[0], venc, respId, resp });
 test('B1 vencido, vence hoje e sem responsável; amanhã não é alerta', () => {
@@ -74,11 +97,15 @@ test('B3 mais atrasado primeiro, no máximo 3 chaves e o n de verdade', () => {
   const a = rd.rdgAlertas({ hoje: DIA, issues: [10, 2, 9, 4, 7].map((n) => iss(`A-${n}`, `2026-12-${String(n).padStart(2, '0')}`)) });
   assert.deepEqual([a.vencidos.n, a.vencidos.itens.map((x) => x.k)], [5, ['A-2', 'A-4', 'A-7']]);
 });
-test('B4 bloqueios: abertos, críticos e vencidos; ilegível e impedimento sem registro contam', () => {
+test('B4 bloqueios: abertos, críticos e vencidos; ilegível e impedimento sem registro contam e mostram a chave com a explicação', () => {
   const r = rd.rdgBloqueios({ hoje: DIA, itens: [...BLOQUEIOS, { k: 'X-1', p: 'X', bloqueios: [], ilegivel: 'erro' }, { k: 'X-2', p: 'X', bloqueios: [], semRegistro: true }, { k: 'X-3', p: 'X', bloqueios: [] }] });
   assert.deepEqual([r.n, r.crit, r.vencidos], [6, 1, 2]);
   assert.deepEqual(r.itens, [{ k: 'ACME-33', nivel: 'crit', vencido: true }, { k: 'COP-70', nivel: 'imp', vencido: true }, { k: 'X-1', nivel: '', vencido: false }]);
   assert.equal(rd.rdgBloqueios({ hoje: DIA, projetos: ['COP'], itens: BLOQUEIOS }).n, 2);
+  const l = (it) => linha(texto({ bloqueios: { itens: [it] } }), '🚧');
+  assert.equal(l({ k: 'X-2', p: 'X', bloqueios: [], semRegistro: true }), '🚧 Bloqueios abertos: 1 — X-2 (sem detalhes registrados)');
+  assert.equal(l({ k: 'X-2', p: 'X', bloqueios: [], semRegistro: true, ilegivel: 'sem-evento' }), '🚧 Bloqueios abertos: 1 — X-2 (sem detalhes registrados)');
+  assert.equal(l({ k: 'X-1', p: 'X', bloqueios: [], ilegivel: 'erro' }), '🚧 Bloqueios abertos: 1 — X-1 (não consegui ler)');
 });
 
 // ---------------------------------------------------------------------------------------------------------------- C · sem gestão
@@ -93,9 +120,11 @@ test('C1 cada motivo sozinho qualifica, e "sem vencimento" sozinho não', () => 
   assert.deepEqual(motivos({ venc: '' }), []);
   assert.deepEqual(motivos({ venc: '', statCat: 'new' }), ['afazer', 'semdata']);
 });
-test('C2 concluído no próprio dia (ou sem data de conclusão) não qualifica; vence no próprio dia também não', () => {
+test('C2 concluído no próprio dia não qualifica, nem o que vence no próprio dia; concluído sem data nenhuma qualifica e diz isso', () => {
   assert.deepEqual(motivos({ statCat: 'done', resolvido: DIA, respId: '', venc: '2026-12-01' }), []);
-  assert.deepEqual(motivos({ statCat: 'done', resolvido: '' }), []);
+  assert.deepEqual(motivos({ statCat: 'done', resolvido: '' }), ['concluido']);
+  const m = mapaTickets(); m['BETA-19'] = { ...m['BETA-19'], resolvido: '' };
+  assert.ok(texto({ tickets: { mapa: m } }).includes('• BETA-19 Carga de saldos — 2h15 (Ana) — concluído, sem data'));
   assert.deepEqual(motivos({ venc: DIA }), []);
 });
 test('C3 épico e história em "A fazer" não qualificam por isso', () => {
@@ -221,6 +250,17 @@ test('E3 sem nomes: nenhum nome de pessoa em lugar nenhum, no time e no recorte'
     const t = rd.rdgTexto(r, { nomes: false, painel: PAINEL }) + JSON.stringify(rd.rdgCartao(r, { nomes: false, painel: PAINEL }));
     Object.values(PESSOAS).forEach((p) => assert.ok(!t.includes(p.nome.split(' ')[0]), p.nome));
   });
+});
+
+test('E4 canal do time: título de ticket não sai (pode trazer nome de pessoa)', () => {
+  const m = mapaTickets(); m['COP-90'] = { ...m['COP-90'], t: 'Reunião 1:1 com Davi Melo' };
+  const r = monta({ tickets: { mapa: m } }); const t = rd.rdgTexto(r, { nomes: false, painel: PAINEL });
+  assert.ok(t.includes('• COP-90 — 1h30 — A fazer') && !/Davi|Reunião|estoque/.test(t + JSON.stringify(rd.rdgCartao(r, { nomes: false, painel: PAINEL }))), t);
+  assert.ok(rd.rdgTexto(r, { painel: PAINEL }).includes('• COP-90 Reunião 1:1 com Davi Melo — 1h30'));
+});
+test('E5 o botão do resumo do último dia útil abre o último dia útil', () => {
+  assert.equal(conteudo(rd.rdgCartao(monta({ dia: '2026-12-16' }), { painel: PAINEL })).actions[0].url, `${PAINEL}/?rdg=1&rdgd=ant`);
+  assert.ok(texto({ dia: '2026-12-16', projetos: ['ACME'] }).endsWith('/?rdg=1&rdgp=ACME&rdgd=ant'));
 });
 
 // ---------------------------------------------------------------------------------------------------------------- F · assinatura

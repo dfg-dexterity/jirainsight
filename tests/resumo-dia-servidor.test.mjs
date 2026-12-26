@@ -132,6 +132,23 @@ test('S7 quem mexeu num ticket depois da leitura recebe um resumo novo, não o d
   await previa(); assert.equal(lidas.length, 2);
 });
 
+test('S8 mudou a config que a conta usa (ausência, oculto, meta, vigência, feriado): a prévia seguinte já conta com ela', async () => {
+  const casos = [{ ausencias: [{ a: 'conta-dav', de: DIA, ate: DIA }] }, { ocultos: [{ a: 'conta-dav' }] }, { metasPessoa: { 'conta-dav': 0 } }, { vigencias: { 'conta-dav': { fim: '2026-12-01' } } }, { feriadosExtra: { [DIA]: 'Feriado local' } }];
+  for (const [i, c] of casos.entries()) {
+    sb.poe('default', cfg()); assert.ok((await previa()).texto.includes('Davi · Elisa')); const n = lidas.length;
+    await previa(); assert.equal(lidas.length, n, 'config igual: do cache');
+    sb.poe('default', cfg(c)); const t = (await previa()).texto; assert.ok(!t.includes('Davi · Elisa'), `${i}: ${t.split('\n')[5]}`);
+  }
+  const n = lidas.length; sb.poe('default', cfg({ ...casos.at(-1), outraCoisa: 1 })); await previa(); assert.equal(lidas.length, n, 'campo que a conta não usa não derruba o cache');
+});
+test('S9 concluído: vale a data de resolução, depois a da mudança para concluído; sem nenhuma, conta como sem gestão', async () => {
+  const base = jira; const com = async (o) => { jira = (j) => base(j).map((t) => (t.k === 'BETA-19' ? { ...t, ...o } : t)); return (await previa({ nocache: true })).texto.split('\n').find((l) => l.startsWith('• BETA-19')) || ''; };
+  assert.ok((await com({ resolvido: '2026-12-10', mudou: DIA })).endsWith('concluído em 10/12'));
+  assert.ok((await com({ resolvido: '', mudou: '2026-12-11' })).endsWith('concluído em 11/12'));
+  assert.equal(await com({ resolvido: '', mudou: DIA }), '');   // concluído hoje: em ordem
+  assert.ok((await com({ resolvido: '', mudou: '' })).endsWith('concluído, sem data'));
+});
+
 // ---------------------------------------------------------------------------------------------------------------- publicar
 test('P1 "só para mim": uma mensagem direta, para o e-mail de quem pediu, com os nomes', async () => {
   const p = await previa(); const r = await publica(p, 'eu', {}, { quem: 'ana' });
@@ -229,14 +246,24 @@ test('P11 sem o canal dos gestores: o destino nasce desligado com o motivo, e o 
   const r = await publica(p, 'gestores'); assert.deepEqual([r.status, r.corpo.codigo, envios.length, marca().length], [200, 'sem-webhook', 0, 0]);
   assert.equal((await publica(p, 'time')).corpo.publicado, true);
 });
-test('P12 repetir depois da meia-noite cai na mesma marca; no máximo 40 envios por dia; guarda 30 dias', async () => {
+test('P12 repetir depois da meia-noite cai na mesma marca; guarda 30 dias', async () => {
   const p = await previa(); for (let d = 1; d <= 35; d += 1) sb.poe(`rdg_2026-${d > 30 ? '11' : '10'}-${String(((d - 1) % 30) + 1).padStart(2, '0')}`, { v: 1, envios: [] });
   await publica(p, 'time');
   assert.equal([...sb.rows.keys()].filter((k) => k.startsWith('rdg_')).length, 30); assert.ok(sb.rows.has(`rdg_${DIA}`));
   rd.RDG_DEPS.agora = () => Date.parse('2026-12-18T00:01:00-03:00'); const { sel } = rd.rdgAssina(p.resumo, { painel: PAINEL });
   assert.equal((await publica({ ...p, sel }, 'time')).corpo.ja, true); assert.equal(envios.length, 1);
-  sb.poe(`rdg_${DIA}`, { v: 1, dia: DIA, envios: Array.from({ length: 40 }, (_, i) => ({ rid: `velho0000${i}`, destino: 'eu', rk: '*', ref: DIA, ok: true })) });
-  assert.deepEqual([(await publica({ ...p, sel }, 'time', { rid: 'maisumdemais' })).status, envios.length], [429, 1]);
+});
+test('P14 teto do dia: 40 "só para mim" por pessoa e 40 do time nos canais, cada um na sua conta', async () => {
+  const p = await previa(); const varios = async (n, destino, ini, quem) => { let s = 0; for (let i = 0; i < n; i += 1) s = (await publica(p, destino, { rid: `${ini}${String(i).padStart(6, '0')}`, denovo: true }, { quem })).status; return s; };
+  assert.equal(await varios(40, 'eu', 'caio', 'cai'), 200); assert.equal(await varios(1, 'eu', 'caiomais', 'cai'), 429);
+  assert.equal(await varios(1, 'eu', 'ana', 'ana'), 200);
+  assert.equal(await varios(20, 'time', 'time', 'ana') + await varios(20, 'gestores', 'gest', 'ana'), 400); assert.equal(await varios(1, 'time', 'timemais', 'ana'), 429);
+  assert.equal(await varios(1, 'eu', 'anamais', 'ana'), 200); assert.equal(envios.length, 82);
+  assert.ok(!/conta-|@/.test(JSON.stringify(marca())), 'a marca não guarda accountId nem e-mail');
+});
+test('P15 repetição sem confirmação: diz que PODE ter saído (a marca existe, a certeza não)', async () => {
+  const p = await previa(); teams = async () => { throw new TypeError('rede'); }; await publica(p, 'time');
+  assert.match((await publica(p, 'time')).corpo.erro, /^Este pedido pode ter saído/);
 });
 test('P13 nenhuma resposta traz e-mail, accountId ou o endereço de um canal', async () => {
   const p = await previa(); const tudo = [p, await previa({ projetos: ['ACME'] })];

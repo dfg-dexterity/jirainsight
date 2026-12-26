@@ -46,7 +46,7 @@ export const leituras = (extra) => ({ cfg: cfg(), dia: DIA, hoje: DIA, projetos:
 /** O ticket no formato da busca do Jira. */
 export const issue = (t) => ({ key: t.k, fields: { summary: t.t, duedate: t.venc || null, assignee: t.respId ? { accountId: t.respId, displayName: t.resp } : null,
   status: { name: t.statCat, statusCategory: { key: t.statCat } }, project: { key: t.p }, issuetype: { name: t.tipo },
-  resolutiondate: t.resolvido ? `${t.resolvido}T15:00:00.000-0300` : null } });
+  resolutiondate: t.resolvido ? `${t.resolvido}T15:00:00.000-0300` : null, statuscategorychangedate: t.mudou ? `${t.mudou}T15:00:00.000-0300` : null } });
 
 export const PAINEL = 'https://hub.exemplo.invalid';
 export const TEXTO_TIME = `📰 Resumo do dia — qui 17/12 · time inteiro · lido às 17:42
@@ -82,8 +82,8 @@ export const TEXTO_TIME_SEM_NOMES = `📰 Resumo do dia — qui 17/12 · time in
 🚧 Bloqueios abertos: 4 (1 crítico · 2 com prazo vencido) — ACME-33 🔴 · COP-70 ⏰
 
 🕳 Receberam horas hoje e estão sem gestão: 3 tickets · 6h45
-• ACME-52 Ajuste do relatório de estoque — 3h — A fazer · sem responsável · vencido há 3d
-• BETA-19 Carga de saldos — 2h15 — concluído em 10/12
-• COP-90 Dúvida sobre a NF de serviço — 1h30 — A fazer · sem responsável · sem vencimento
+• ACME-52 — 3h — A fazer · sem responsável · vencido há 3d
+• BETA-19 — 2h15 — concluído em 10/12
+• COP-90 — 1h30 — A fazer · sem responsável · sem vencimento
 
 Abrir no Hub: ${PAINEL}/?rdg=1`;

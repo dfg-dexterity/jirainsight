@@ -4496,6 +4496,7 @@ span.ckp-num{cursor:default}
 .rdg-conf{border:1px solid var(--amarelo);border-radius:10px;padding:10px 12px}
 .rdg-conf p{margin:0 0 10px;font-size:13.5px;line-height:1.5}
 .rdg-conf-acoes{display:flex;flex-wrap:wrap;gap:8px}
+.rdg .btn[aria-disabled="true"]{opacity:.55;cursor:default}
 .rdg-msg{margin-top:8px;font-size:13px;font-weight:600;line-height:1.45}
 .rdg-msg.ok{color:var(--musgo)} .rdg-msg.err{color:var(--err)} .rdg-msg.warn{color:var(--grafite);border-left:3px solid var(--amarelo);padding-left:8px}
 @media print{

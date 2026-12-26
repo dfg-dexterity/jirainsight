@@ -2600,6 +2600,7 @@
 
 /* ---- 📱 grupo: resumo do dia (📰 modal — 20h) ---- */
 @media (max-width:760px){
+  .rdg>h2{padding-right:42px}   /* o × preso no topo não cobre o título */
   .rdg-filtros select{flex:1 1 100%;min-height:44px;font-size:16px}
   .rdg .chip,.rdg .btn{min-height:44px}
   .rdg-texto{max-height:none;padding:10px 12px}
