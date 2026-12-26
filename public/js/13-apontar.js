@@ -36,6 +36,7 @@ function idTrocou(ant, nova){   // só em evento (o 31b carrega depois): guard t
   apagaCopiaOffline();
   try{ if(typeof hjZera==='function'&&(!nova||String(ant.email||'').trim().toLowerCase()!==String(nova.email||'').trim().toLowerCase())) hjZera(); }catch(e){}   // 📆 Hoje: sair/outra pessoa zera o dia em memória (só trocar o token da mesma pessoa não perde a edição pendente)
   try{ if(typeof inboxZeraPd==='function') inboxZeraPd(); }catch(e){}   // 📋 decisões do plano e "vistos" são da pessoa anterior
+  try{ if(typeof aghZera==='function') aghZera(); }catch(e){}   // ⏱ (R363) o modal das horas lançadas é da pessoa anterior
   try{ if(typeof aphConvZera==='function') aphConvZera(); }catch(e){}   // 🧩 conversão em sub-tarefa (#276) de outra pessoa: para de consultar e descarta
   try{ if(typeof ajdZeraCache==='function'){ ajdZeraCache(); if(typeof ajdRender==='function') ajdRender(); } }catch(e){}   // ❓ a documentação em memória é da identidade anterior
   const mesmaPessoa=!!nova&&String(ant.email||'').trim().toLowerCase()===String(nova.email||'').trim().toLowerCase();   // só trocou o token: o push segue
@@ -137,6 +138,59 @@ function apExtrasRemoveTicket(k){
   ap.extraLogs=(ap.extraLogs||[]).filter(x=>x.k!==k);
   const por={}; ap.extraLogs.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por;
 }
+// ⏱ (R363) Um worklog MEU foi estornado (03c-agenda-horas): sai UM lançamento igual do que está na tela — primeiro o otimista desta sessão,
+// senão o da janela (ou o do período do topo, no dia que ela não cobre) e o do card do time. O Clockwork demora a refletir o DELETE e a leitura
+// de horas não traz o id do apontamento: um igual que ainda aparece pode ser o apagado OU um que existe (relançado noutro aparelho, lançado de
+// novo). Quem sabe é o Jira: enquanto houver lápide (`ap.estornos`), a releitura pergunta a ele quantos iguais eu tenho (a mesma leitura do
+// modal ⏱, em paralelo) e a janela fica com esse número. Sem resposta, mostra o que o Clockwork trouxe — nunca esconde hora que pode existir.
+// A lápide acaba na primeira leitura que bate com o Jira (ou em 10 min; depois de relançar, só no prazo). Sem lápide nada muda na leitura.
+const AP_ESTORNO_MS=10*60*1000, AP_ESTORNO_ESPERA_MS=6000;
+function apEstornaLocal(dia, seg, k, uid){
+  const ap=estado.apontar, id=idApontar(); if(!dia||!seg||!k||!(id&&id.accountId)) return;
+  const eq=(w)=>w.d===dia&&w.k===k&&Number(w.s)===seg; const tira=(l,f)=>{ const i=Array.isArray(l)?l.findIndex(f):-1; if(i>=0) l.splice(i,1); return i>=0; };
+  const janela=apMeusLogsCobre(dia)?apMeusLogs().logs:null; const doPeriodo=(w)=>w.a===id.accountId&&String(w.d||'').slice(0,10)===dia&&w.k===k&&Number(w.s)===seg;
+  const base=janela||((estado.tempo&&estado.tempo.worklogs)||[]); const eqB=janela?eq:doPeriodo;
+  ap.extraLogs=ap.extraLogs||[]; const n0=base.filter(eqB).length+ap.extraLogs.filter(eq).length;
+  if(tira(ap.extraLogs, eq)) apExtraPorDiaRefaz(); else tira(base, eqB);
+  tira(estado.acoes&&estado.acoes.sem, doPeriodo);
+  if(n0) (ap.estornos=ap.estornos||[]).push({ a:id.accountId, uid:uid||'', d:dia, k, s:seg, n0, em:Date.now(), ate:Date.now()+AP_ESTORNO_MS });
+  ap.meusLogsEscreveu=true; ap.recentes=null; try{ tkEscreveuHoras(); }catch(e){}
+}
+function apExtraPorDiaRefaz(){ const ap=estado.apontar; const por={}; (ap.extraLogs||[]).forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por; }
+// O estornado voltou ao Jira (relancei aqui, ou já tinha sido relançado noutro aparelho): a próxima leitura é nova e continua conferindo no
+// Jira — o Clockwork pode mostrar os dois (o apagado e o novo) ou nenhum por alguns minutos.
+function apEstornoRelancado(dia, seg, k){
+  const ap=estado.apontar; const e=(ap.estornos||[]).find(x=>!x.rl&&x.d===dia&&x.k===k&&x.s===seg);
+  if(e){ e.rl=true; e.ate=Date.now()+AP_ESTORNO_MS; } ap.meusLogsEscreveu=true;
+}
+// Pergunta ao Jira (uma vez por reunião) o que existe de verdade. null = sem lápide: a leitura segue como sempre. `extras` = o otimista no
+// momento da pergunta: se mudar até a resposta, a contagem do Jira pode não incluir o lançamento novo e não vale.
+function apEstornosConfere(a){
+  const ap=estado.apontar; const vivas=(ap.estornos||[]).filter(e=>e.a===a&&e.ate>Date.now()); if(!vivas.length||typeof aghPost!=='function') return null;
+  const extras=(ap.extraLogs||[]).slice(); const uids=[...new Set(vivas.map(e=>e.uid).filter(Boolean))]; let t;
+  return Promise.race([Promise.all(uids.map(u=>aghPost(u).then(j=>[u,j]))), new Promise(r=>{ t=setTimeout(()=>r([]), AP_ESTORNO_ESPERA_MS); })])
+    .then(l=>{ clearTimeout(t); return { por:Object.fromEntries(l), extras }; });
+}
+// Meus lançamentos iguais ao da lápide que existem no Jira, ou null (não sei: falhou, lista cortada, a reunião está noutro ticket ou dia).
+function apEstornoNoJira(e, conf){
+  const j=conf&&conf.por[e.uid]; if(!(j&&j.ok)||j.truncado||j.k!==e.k||!(j.dias||[j.dia]).includes(e.d)) return null;
+  const eq=(x)=>x.d===e.d&&x.k===e.k&&x.s===e.s; if(conf.extras.filter(eq).length!==(estado.apontar.extraLogs||[]).filter(eq).length) return null;
+  const eu=j.pessoas.find(p=>p.eu); return ((eu&&eu.itens)||[]).filter(w=>(w.dia||j.dia)===e.d&&w.seg===e.s);
+}
+function apEstornosAplica(logs, a, de, ate, conf, pedidoEm){
+  const ap=estado.apontar; if(!(ap.estornos&&ap.estornos.length)) return;
+  ap.estornos=ap.estornos.filter(e=>{
+    if(e.a!==a||e.ate<=Date.now()) return false;
+    if(e.d<de||e.d>ate) return true;   // esta leitura não cobre o dia
+    const eq=(w)=>w.d===e.d&&w.k===e.k&&w.s===e.s; const n=logs.filter(eq).length; const tira=()=>{ for(let i=logs.length-1;i>=0;i--) if(eq(logs[i])){ logs.splice(i,1); return; } };
+    if(e.em>=pedidoEm){ if(n>=e.n0) tira(); return true; }   // a leitura foi pedida antes do estorno: traz o apagado com certeza
+    const real=apEstornoNoJira(e, conf); if(!real) return true;   // na dúvida mostra; a próxima leitura pergunta de novo
+    for(let i=n;i>real.length;i--) tira();
+    for(let i=n;i<real.length;i++) logs.push({ d:e.d, s:e.s, k:e.k, p:String(e.k).split('-')[0], dt:`${e.d}T${real[i].hora||'09:00'}:00.000-0300`, resumo:'' });   // existe no Jira e o Clockwork ainda não trouxe
+    if((ap.extraLogs||[]).some(eq)){ ap.extraLogs=ap.extraLogs.filter(x=>!eq(x)); apExtraPorDiaRefaz(); }   // o otimista já está na conta do Jira
+    return !!e.rl||n!==real.length;
+  });
+}
 function apMeusLogsCobre(d){ const m=apMeusLogs(); return !!(m&&d&&d>=m.de&&d<=m.ate); }
 // Quanto EU já apontei num ticket num dia, em segundos (janela ou período + o que acabei de lançar). `null` = não sei
 // (nem a janela nem o período cobrem o dia). É a régua dos convites (2026-11-24): a caixa "as minhas horas" nasce
@@ -184,7 +238,8 @@ function apGaranteMeusLogs(dia){
   const escreveu0=!!ap.meusLogsEscreveu;
   const fresco=!!(ap.meusLogsSujo||(escreveu0&&!window.__jiMarcas)||tkNocacheHoras());
   const pedidoEm=Date.now();   // quando ESTA leitura foi pedida (a 🔁 automação das horas só confia numa leitura sem cache feita depois de ela começar)
-  const p=fetch(`/api/tempo?desde=${de}&ate=${hoje}${fresco?'&nocache=1':''}`).then(r=>r.json()).then(j=>{
+  const conf=apEstornosConfere(id.accountId);   // ⏱ (R363) null sem estorno recente: a leitura é a de sempre
+  const p=fetch(`/api/tempo?desde=${de}&ate=${hoje}${fresco?'&nocache=1':''}`).then(r=>r.json()).then(j=>conf?conf.then(c=>[j,c]):[j,null]).then(([j,noJira])=>{
     if(!j||!Array.isArray(j.worklogs)) throw new Error((j&&j.erro)||'tempo');
     const mt=j.meta||{};   // só vale o intervalo que o servidor DEVOLVEU (um pedido inválido viria como "7 dias")
     if(mt.janela&&mt.janela!=='custom') throw new Error('intervalo');
@@ -196,6 +251,7 @@ function apGaranteMeusLogs(dia){
     const nomes=j.resumos||{};
     const logs=j.worklogs.filter(w=>w.a===id.accountId).map(w=>({ d:(w.d||'').slice(0,10), s:Number(w.s)||0, k:w.k||'',
       p:w.p||(w.k?String(w.k).split('-')[0]:''), dt:w.d||'', resumo:nomes[w.k]||'' })).filter(w=>w.d>=deSrv&&w.d<=ateSrv);
+    apEstornosAplica(logs, id.accountId, deSrv, ateSrv, noJira, pedidoEm);   // ⏱ (R363) o que acabei de estornar não volta enquanto o Clockwork não reflete
     // O que esta sessão apontou e JÁ voltou na leitura sai do acumulador otimista; o que ainda não voltou (Clockwork
     // atrasado, cache) continua contando. Só o que é NOVO em relação à base anterior pode casar com um extra — um worklog
     // igual que já existia antes do apontamento (1h + 1h no mesmo ticket) não engole o lançamento de agora.
@@ -211,6 +267,7 @@ function apGaranteMeusLogs(dia){
     ap.extraLogs=sobra; const por={}; sobra.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por;
     ap.meusLogs={ de:deSrv, ate:ateSrv, a:id.accountId, logs, em:pedidoEm, nc:fresco }; ap.meusLogsSujo=false; ap.meusLogsVelho=false; ap.meusLogsErro=0;
     if(fresco||escreveu0) ap.meusLogsEscreveu=false;
+    if((ap.estornos||[]).some(e=>e.em>=pedidoEm)) ap.meusLogsEscreveu=true;   // estornei com esta leitura no ar: a próxima tem de ser nova
     return ap.meusLogs;
   }).catch(()=>{ ap.meusLogsErro=Date.now(); return null; }).then(x=>{ if(ap.meusLogsP===p) ap.meusLogsP=null; return x; });
   ap.meusLogsP=p; return p;
@@ -233,13 +290,15 @@ function apRecentesDe(){
 }
 // Registra (otimista) o que acabei de apontar, para o painel refletir na hora.
 // Guarda também o TICKET (k) para a grade/calendário do Meu timesheet.
-function registraExtraDia(dia, seg, k){
+// `inicio` (minuto do dia, ou null = desconhecido) só vem de quem DEVOLVE uma hora antiga (↩ relançar, 03c): ela não é "o último lançamento
+// de agora" e não move o chip "desde" do ⏱ Apontar.
+function registraExtraDia(dia, seg, k, inicio){
   if(!dia||!seg) return;
   const ap=estado.apontar; ap.extraPorDia=ap.extraPorDia||{}; ap.meusLogsEscreveu=true;   // a próxima leitura da janela vem sem cache
   ap.extraPorDia[dia]=(ap.extraPorDia[dia]||0)+seg;
   ap.extraLogs=ap.extraLogs||[];
-  ap.extraLogs.push({d:dia, s:seg, k:k||'', p:k?String(k).split('-')[0]:'—'});
-  if(dia===hojeSP()&&typeof apcMarcaFim==='function') apcMarcaFim(k||'');   // 13d: fim do último lançamento de hoje neste navegador
+  ap.extraLogs.push(Object.assign({d:dia, s:seg, k:k||'', p:k?String(k).split('-')[0]:'—'}, typeof inicio==='number'?{ m:inicio }:{}));
+  if(inicio===undefined&&dia===hojeSP()&&typeof apcMarcaFim==='function') apcMarcaFim(k||'');   // 13d: fim do último lançamento de hoje neste navegador
   try{ tkEscreveuHoras(); }catch(e){}   // ⏱ as telas do período (Timesheet, Ranking…) releem ao serem abertas (01)
   // ⏱ card "Apontamento do time" da Início: reflete o meu lançamento na hora,
   // sem esperar o Clockwork (o 🔄 atualizar relê tudo do servidor).

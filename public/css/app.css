@@ -619,6 +619,23 @@
   .agc-modal .agc-lin{margin-top:10px;line-height:1.5}
   .agc-modal label.check.agc-lin{display:flex;align-items:center;gap:8px;font-size:13.5px}
   .agc-modal .agc-res .agc-lin:first-child{margin-top:12px}
+  /* ⏱ horas lançadas numa reunião não realizada (R363, 03c): lista por pessoa, confirmação e resultado do estorno */
+  .agh-modal{max-width:620px;outline:none}
+  .agh-modal .agh-rep{flex-wrap:wrap;border-bottom:0}
+  .agh-modal .agh-sub{margin-top:4px;line-height:1.5}
+  .agh-modal .agh-lin{margin-top:10px;line-height:1.5}
+  .agh-modal .agh-bloco{margin-top:16px}
+  .agh-modal .agh-bloco h3{margin:0 0 4px;font-size:14px}
+  .agh-modal .agh-l{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--linha);font-size:13.5px;min-width:0}
+  .agh-modal label.agh-l{cursor:pointer}
+  .agh-modal .agh-h{font-variant-numeric:tabular-nums;color:var(--muted)}
+  .agh-modal .agh-com{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+  .agh-modal .agh-conf{margin-top:14px;outline:none;line-height:1.55}
+  .agh-modal .agh-conf ul{margin:8px 0;padding-left:20px}
+  .agh-modal .agh-conf li{overflow-wrap:anywhere}
+  .agh-modal .agh-apaga{background:#B3261E;border-color:#B3261E;color:#fff}
+  .agh-modal .agh-ok{color:var(--musgo);font-weight:600}
+  .agh-modal .agh-rl-erro{color:var(--err);font-size:12.5px;overflow-wrap:anywhere}
   .hj-lt-ev.canc{opacity:.6;border-left-color:var(--muted2);background:var(--cartao2)} .hj-lt-ev.canc .hj-lt-ev-t{text-decoration:line-through}
 
   /* Planejado × Realizado por épico (barras pareadas) */
@@ -3141,6 +3158,9 @@
   .cv-lista{display:flex;flex-direction:column;gap:8px;margin-top:10px}
   /* 📋 R074: decisão do gestor sobre o meu plano (Inbox) */
   #ib-pd .cv-lista{max-height:none;overflow:visible;border:0;padding:0}   /* a regra .cv-lista do modal de convite (190 px com rolagem) cortava a 2ª decisão */
+  /* 🚫 horas de reunião não realizada (R363): a cópia de cada estorno em linha própria, com o ↩ Relançar */
+  #ib-agh .cv-lista{max-height:none;overflow:visible;border:0;padding:0}
+  .ib-agh-copia{flex:1 1 100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
   .ib-pd-q{flex:1 1 100%;margin-top:4px;padding:6px 10px;border-left:3px solid var(--linha);color:var(--muted,#6b7280);font-size:13px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap}
   .ib-pd-st.dev{background:color-mix(in srgb,var(--err) 14%,transparent);color:var(--err);border-color:var(--err)}
   .ib-pd-st.apr{background:color-mix(in srgb,var(--musgo) 14%,transparent);color:var(--musgo);border-color:var(--musgo)}

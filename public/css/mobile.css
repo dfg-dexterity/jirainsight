@@ -318,6 +318,11 @@
   /* 📋 decisão do plano (R074): citação em linha inteira, botões com alvo de toque */
   .ib-tela .ib-pd-row>.btn{min-height:44px;box-sizing:border-box}
   .ib-tela .ib-pd-q{flex:1 1 100%;font-size:13px}
+  /* 🚫 horas de reunião não realizada (R363) */
+  .ib-tela .ib-agh-row .btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  .ib-tela .ib-agh-row>.badge{font-size:12px}
+  .ib-tela .ib-agh-row>a{display:inline-flex;align-items:center;min-height:44px;padding:0}
+  .ib-tela .ib-agh-copia{justify-content:space-between;flex-wrap:nowrap}
   /* 🕓 histórico do plano e 💬 resposta (R307) */
   .ib-tela .ib-pd-hist,.ib-tela .ib-pd-row>[data-mph-abre]{min-height:44px;min-width:44px}
   .ms-tela .mp-acoes>[data-mph-abre]{min-height:44px;padding:0 8px}
@@ -651,6 +656,13 @@
   .agc-modal .check{flex-wrap:wrap;row-gap:0;min-height:36px}
   .agc-modal .check input{width:18px;height:18px;margin:0}
   .agc-modal .badge,.tela-agenda .agc-selo{font-size:12px}
+  /* ⏱ horas lançadas (03c): o comentário vai para a linha de baixo, a caixa e os botões têm altura de dedo */
+  .agh-modal .agh-l{flex-wrap:wrap;gap:4px 10px;min-height:44px;box-sizing:border-box}
+  .agh-modal .agh-l input{width:20px;height:20px;margin:0}
+  .agh-modal .agh-com{flex:1 1 100%;order:9;white-space:normal;overflow-wrap:anywhere}
+  .agh-modal .badge,.agh-modal .muted.small{font-size:12px}
+  .agh-modal .btn,.agh-modal .lnk-btn,.agh-modal .agh-sub a,.agc-modal .lnk-btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  .agh-modal .lnk-btn,.agh-modal .agh-sub a,.agc-modal .lnk-btn{display:inline-flex;align-items:center}
 }
 @media (pointer:coarse) and (max-width:760px){
   /* chips de filtro/atalho/visualização com altura de dedo nas telas deste grupo */

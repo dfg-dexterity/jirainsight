@@ -230,6 +230,33 @@ function inboxAvisosAgenda(){
 // servidor (/api/reunioes {agalertas}, linha própria por organizador — nunca na config compartilhada) e somem sozinhos
 // quando alguém cria o ticket (o servidor filtra pela 🔒 trava) ou quando eu dispenso.
 function inboxAlertasAgenda(){ return (estado.inbox&&estado.inbox.agAlertas)||[]; }
+// 🚫 Horas de reunião não realizada (R363): reunião registrada como não realizada em que EU tenho horas (`pend`), o que já estornei e ainda
+// posso relançar (`est`, 30 dias) e a que voltou a valer (`desfeita`). Linha própria no servidor (/api/reunioes {aghoras}); nada na config.
+// Os itens valem só para a conta que os leu (`aghDe`); `aghOcultos` = o "Manter as horas" otimista (conta|reunião). Leitura que falha mantém o que havia.
+function inboxAgh(){ const ib=estado.inbox||{}; const id=idApontar();
+  return (id&&id.accountId&&ib.aghDe===id.accountId&&Array.isArray(ib.aghItens))?ib.aghItens.filter(i=>!(ib.aghOcultos&&ib.aghOcultos.has(`${id.accountId}|${i.uid}`))):[]; }
+function inboxAghN(){ return inboxAgh().filter(i=>i.st==='pend'||i.st==='desfeita').length; }   // o já estornado não é pendência
+function inboxAghLe(){
+  const ib=estado.inbox; const id=idApontar(); if(!(id&&id.accountId)||typeof agTravaPost!=='function') return Promise.resolve(true);
+  const seq=ib.aghSeq=(ib.aghSeq||0)+1;
+  return agTravaPost({aghoras:'ler'}).then(j=>{ if(!(j&&j.ok&&Array.isArray(j.itens))) return false; if(ib.aghSeq===seq){ ib.aghItens=j.itens; ib.aghDe=id.accountId; } return true; }, ()=>false);
+}
+function inboxAghRepinta(){ pintaBadgeInbox(); if(estado.vista==='inbox') renderInbox(); }
+function inboxAghRele(){ inboxAghLe().then(()=>inboxAghRepinta()); }   // depois de estornar/relançar (03c)
+function inboxAghSemHoras(uid){ if(inboxAgh().some(i=>i.uid===uid&&i.st==='pend')) inboxAghDispensa(uid, true); }   // a lista do Jira não traz nada meu
+// "Manter as horas" (pendente) ou ✕ (não quero relançar agora): some na hora; se o servidor não gravou, volta com aviso. O pedido leva o estado
+// que a tela mostrava: se a reunião mudou nesse meio-tempo, nada é dispensado e a tela mostra como ela está. A cópia do que estornei fica.
+function inboxAghDispensa(uid, quieto){
+  const ib=estado.inbox; const it=inboxAgh().find(i=>i.uid===uid); if(!it) return; const acc=ib.aghDe, chave=`${acc}|${uid}`;
+  ib.aghOcultos=ib.aghOcultos||new Set(); ib.aghOcultos.add(chave); inboxAghRepinta();
+  agTravaPost({aghoras:'dispensar', uid, st:it.st}).then(j=>j||{}, ()=>({})).then(j=>{
+    ib.aghOcultos.delete(chave); if(ib.aghDe!==acc) return;   // trocou de pessoa no meio: a lista na tela é de outra
+    if(j.ok) ib.aghItens=(ib.aghItens||[]).filter(i=>i.uid!==uid||i.est.some(x=>!x.rl)).map(i=>i.uid===uid?Object.assign({}, i, { st:'est', seg:0, n:0 }):i);
+    else if(j.codigo==='mudou') ib.aghItens=(ib.aghItens||[]).map(i=>i.uid===uid?j.item:i).filter(Boolean);
+    inboxAghRepinta();
+    if(!j.ok&&!quieto) toast(j.codigo==='mudou'?'Esta reunião mudou enquanto a tela estava aberta — confira como ela está agora.':'Não consegui gravar a sua escolha — tente de novo.','warn');
+  });
+}
 // Menções sem resposta (as ignoradas não contam) — alimenta o Inbox e o contador da aba 💬 Menções (fase 4).
 function mencoesPend(){
   const ign=mnIgnoradasSet();
@@ -247,7 +274,7 @@ function inboxZeraPd(){   // trocou/esqueceu a identidade: nada da pessoa anteri
 }
 function inboxPend(){
   const conv=(estado.apontar.convites||[]).length;
-  return inboxPlanoDecisoes().length+conv+mencoesPend()+inboxAprovacoes().length+inboxAvisosAgenda().length+inboxAlertasAgenda().length+((estado.inbox.planos)||[]).length+((typeof bqInboxN==='function')?bqInboxN():0);
+  return inboxPlanoDecisoes().length+conv+mencoesPend()+inboxAprovacoes().length+inboxAvisosAgenda().length+inboxAlertasAgenda().length+inboxAghN()+((estado.inbox.planos)||[]).length+((typeof bqInboxN==='function')?bqInboxN():0);
 }
 function pintaBadgeInbox(){
   const n=inboxPend();
@@ -280,10 +307,11 @@ function carregaInbox(forca){
   const pA=(typeof agTravaPost==='function')
     ? agTravaPost({agalertas:'ler'}).then(j=>{ ib.agAlertas=(j&&j.ok&&Array.isArray(j.avisos))?j.avisos:[]; }).catch(()=>{ ib.agAlertas=ib.agAlertas||[]; })
     : Promise.resolve();
+  const pH=inboxAghLe().then(lido=>{ if(!lido) ib.erro=ib.erro||'não consegui ler as horas de reunião não realizada'; });   // 🚫 R363
   if(typeof bqGarante==='function') try{ bqGarante(!!forca); }catch(e){}   // ⛔ bloqueios (20d): uma leitura em voo, redesenha sozinha
   // 📋 decisões dos meus planos: é o MESMO pedido `meu` da semana atual que a Início já faz (uma leitura em voo só); o `then` do 04 repinta.
   if(typeof mpGaranteMeu==='function') try{ mpGaranteMeu(semChave(hojeSP()), !!forca); }catch(e){}
-  Promise.all([pC,pM,pP,pA]).then(()=>{ ib.carregando=false; ib.carregou=true; pintaBadgeInbox();
+  Promise.all([pC,pM,pP,pA,pH]).then(()=>{ ib.carregando=false; ib.carregou=true; pintaBadgeInbox();
     if(typeof pshBadge==='function') pshBadge(estado.vista==='inbox'?0:inboxPend());   // 🔔 selo do ícone do app instalado (zerado com o Inbox aberto)
     if(estado.vista==='inbox') renderInbox(); else agendaRenderAcoes(); });   // o card 💬 Aguardando sua resposta da Início lê as menções
 }
@@ -310,10 +338,11 @@ function renderInbox(){
   const avsGp=avsTodos.filter(a=>a&&a.gp);      // 🧭 pendências de projeto — o gerente cobrou pela tela 🧭 (20b)
   const plns=(souAprovador()&&ib.planos)||[];
   const als=inboxAlertasAgenda();               // ⏰ reuniões que você organizou e ninguém criou o ticket até o fim do dia
+  const aghs=inboxAgh(), aghN=inboxAghN();      // 🚫 horas minhas em reunião registrada como não realizada
   const bqN=(typeof bqInboxN==='function')?bqInboxN():0;   // ⛔ bloqueios que dependem de você (+ vencidos dos seus projetos, se gerente)
   const secBq=(typeof bqInboxHTML==='function')?bqInboxHTML():'';
   const pds=inboxPlanoDecisoes();               // 📋 decisão do gestor sobre o MEU plano (devolvido/aprovado)
-  const total=cvs.length+mens.length+aprs.length+avs.length+avsGp.length+als.length+plns.length+bqN+pds.length;
+  const total=cvs.length+mens.length+aprs.length+avs.length+avsGp.length+als.length+aghN+plns.length+bqN+pds.length;
 
   const kpis=`<div class="kpis ts-kpis">
     <div class="kpi ${total?'w':'t'}"><div class="v">${total}</div><div class="l">📥 Pendências aguardando você</div></div>
@@ -321,6 +350,7 @@ function renderInbox(){
     <div class="kpi a"><div class="v">${mens.length}</div><div class="l">💬 Menções sem resposta</div></div>
     ${pds.length?`<div class="kpi ${pds.some(d=>d.status==='devolvido')?'w':'a'}"><div class="v">${pds.length}</div><div class="l">📋 Decisões do seu plano</div></div>`:''}
     ${(avs.length+als.length)?`<div class="kpi w"><div class="v">${avs.length+als.length}</div><div class="l">📅 Reuniões sem ticket</div></div>`:''}
+    ${aghN?`<div class="kpi w"><div class="v">${aghN}</div><div class="l">🚫 Horas de reunião não realizada</div></div>`:''}
     ${avsGp.length?`<div class="kpi w"><div class="v">${avsGp.length}</div><div class="l">🧭 Pendências de projeto</div></div>`:''}
     ${souAprovador()?`<div class="kpi ${plns.length?'w':'a'}"><div class="v">${plns.length}</div><div class="l">📋 Planos semanais p/ aprovar</div></div>`:''}
     ${souAprovador()?`<div class="kpi a"><div class="v">${aprs.length}</div><div class="l">🔒 Alocações p/ aprovar</div></div>`:''}
@@ -389,6 +419,26 @@ function renderInbox(){
         <button class="btn primario" data-ib-alcriar="${escA(a.uid)}" data-tip="Abre o 📝 Ticket da reunião (se alguém criou nesse meio-tempo, ele mostra o ticket e você só aponta)">📝 Criar agora</button>
         <button class="btn" data-ib-aldel="${escA(a.uid)}" data-tip="Dispensa este alerta do SEU Inbox (não muda a Agenda nem o Jira)">✕</button>
       </div>`).join('')}</div>
+  </div>`:'';
+
+  // 🚫 Horas de reunião não realizada (R363): decidir (estornar ou manter) e, por 30 dias, relançar o que foi estornado.
+  const aghCopia=(i,x)=>`<div class="ib-agh-copia"><span>${x.conf===false?'⚠ estorno sem confirmação':'✓ estornado'} <b>${esc(fmtH(x.seg))}</b>${x.hora?` (${x.dia&&x.dia!==i.dia?`${esc(fmtBR(x.dia))} `:''}${esc(x.hora)}${x.k&&x.k!==i.k?`, ${esc(x.k)}`:''})`:''}${x.em?` em ${esc(mpDiaSP(x.em))}`:''}</span>
+    <button class="btn" data-ib-agh-rl="${escA(x.id)}" data-ib-agh-uid="${escA(i.uid)}" ${ib.aghRl&&ib.aghRl.has(x.id)?'disabled':''} data-tip="Lança de novo no Jira, no seu usuário, com o mesmo dia, hora e tempo">↩ Relançar</button></div>`;
+  const secAgh=aghs.length?`<div class="card full" id="ib-agh">
+    <h2>🚫 Horas de reunião não realizada <span>a reunião foi registrada como não realizada e você tinha horas no ticket dela</span></h2>
+    <div class="cv-lista">${aghs.map(i=>{ const cop=(i.est||[]).filter(x=>!x.rl); const est=cop.filter(x=>x.conf!==false).reduce((t,x)=>t+(Number(x.seg)||0),0);
+      return `<div class="cv-row ib-agh-row" data-ib-agh="${escA(i.st)}">
+        <strong>${esc(i.titulo||'(sem título)')}</strong>
+        <span class="badge">${esc(alxDataBR(i.dia))}</span>
+        <a href="${jiraBase()}/browse/${encodeURIComponent(i.k)}" target="_blank" rel="noopener">${esc(i.k)} ↗</a>
+        <span>${i.st==='pend'?`você tem <b>${esc(fmtH(i.seg))}</b> neste ticket ${i.dias&&String(i.dias)!==String(i.dia)?`em ${esc(i.dias.map(fmtBR).join(' e '))}`:'nesse dia'}`:i.st==='desfeita'?`a reunião voltou a valer — você estornou <b>${esc(fmtH(est))}</b>`:''}</span>
+        ${i.st==='pend'&&i.por?`<span class="badge">registrado por ${esc(String(i.por).split(' ')[0])}</span>`:''}
+        <span class="spacer"></span>
+        ${i.st==='pend'?`<button class="btn primario" data-agh-abre="${escA(i.uid)}">Ver e estornar →</button>
+        <button class="btn" data-ib-agh-manter="${escA(i.uid)}" data-tip="O tempo foi mesmo gasto: nada muda no Jira e este aviso sai do seu Inbox">Manter as horas</button>`:''}
+        ${i.st==='desfeita'?`<button class="btn" data-ib-agh-manter="${escA(i.uid)}" aria-label="Dispensar" data-tip="Não quero relançar agora — sai das pendências (a cópia fica guardada até completar 30 dias)">✕</button>`:''}
+        ${cop.map(x=>aghCopia(i,x)).join('')}
+      </div>`; }).join('')}</div>
   </div>`:'';
 
   // 🤝 Convites — mesmo markup/ações do banner da aba Apontar (confirma com 1 clique).
@@ -476,7 +526,7 @@ function renderInbox(){
     ${ib.erro?`<div class="aviso">Parte da caixa pode estar incompleta: ${esc(ib.erro)} <button class="btn" id="ib-retry">tentar de novo</button></div>`:''}
     ${kpis}
     ${total?'':'<div class="alx-vazio" style="margin-bottom:12px">🎉 Caixa limpa — nada aguardando você.</div>'}
-    ${secPd}${secBq}${secGp}${secAl}${secAg}
+    ${secPd}${secBq}${secGp}${secAl}${secAgh}${secAg}
     ${secPl}
     ${secConv}
     ${secMen}
@@ -492,6 +542,15 @@ document.getElementById('conteudo').addEventListener('click',(e)=>{
   const uid=ad.getAttribute('data-ib-aldel'); const ib=estado.inbox;
   ib.agAlertas=(ib.agAlertas||[]).filter(a=>a.uid!==uid); pintaBadgeInbox(); if(estado.vista==='inbox') renderInbox();
   agTravaPost({agalertas:'dispensar', uid}).catch(()=>toast('Não consegui dispensar o alerta no servidor — ele pode voltar na próxima leitura.','warn'));
+});
+// 🚫 Horas de reunião não realizada: manter/dispensar e relançar ("Ver e estornar" abre o modal do 03c pelo [data-agh-abre]).
+document.getElementById('conteudo').addEventListener('click',(e)=>{
+  const mt=e.target.closest&&e.target.closest('[data-ib-agh-manter]'); if(mt){ inboxAghDispensa(mt.getAttribute('data-ib-agh-manter')); return; }
+  const rl=e.target.closest&&e.target.closest('[data-ib-agh-rl]'); if(!rl||typeof aghRelanca!=='function') return;
+  const idWl=rl.getAttribute('data-ib-agh-rl'); const ib=estado.inbox; ib.aghRl=ib.aghRl||new Set(); if(ib.aghRl.has(idWl)) return;
+  ib.aghRl.add(idWl); rl.disabled=true;
+  const uid=rl.getAttribute('data-ib-agh-uid'); const it=inboxAgh().find(i=>i.uid===uid); const cop=it&&it.est.find(x=>x.id===idWl);
+  aghRelanca(uid, idWl).then(r=>{ ib.aghRl.delete(idWl); if(r&&r.pede&&cop) aghRepete(uid, { id:idWl, k:cop.k||it.k, dia:cop.dia||it.dia, seg:cop.seg, hora:cop.hora }, r); else if(r) toast(r.ok?`↩ ${r.txt}`:`⚠ ${r.txt}`, r.ok?'ok':'warn'); inboxAghRepinta(); });
 });
 // 📋 Decisão do plano: abrir (aprovado já conta como visto) e ✕/✓ Visto (otimista; o servidor guarda por pessoa).
 function inboxPdVisto(chave){
