@@ -105,7 +105,7 @@ function aghListaHTML(m){
     <section class="agh-bloco" data-agh-meus><h3>Você${eu?` · ${esc(fmtH(eu.seg))}`:''}</h3>
       ${meus.length?`${meus.map(w=>d.cancelada?aghLinhaHTML(m,w,voo):`<div class="agh-l"><span class="agh-h">${esc(w.hora||'—')}</span><b>${esc(fmtH(w.seg))}</b><span class="agh-com">${esc(w.com||'')}</span></div>`).join('')}
         ${d.cancelada?'<div class="muted small agh-lin">Marque só o que foi lançado por causa desta reunião. Outros lançamentos do dia neste ticket ficam como estão.</div>':'<div class="muted small agh-lin">Registre que a reunião não aconteceu para poder estornar.</div>'}`
-      :'<div class="muted small">Você não tem horas neste ticket neste dia.</div>'}</section>
+      :`<div class="muted small">${d.truncado?'Não achei horas suas na parte da lista que consegui ler.':'Você não tem horas neste ticket neste dia.'}</div>`}</section>
     ${outros.length?`<section class="agh-bloco" data-agh-outros><h3>Colegas</h3>
       ${outros.map(p=>`<div class="agh-l"><b>${esc(p.nome||'(sem nome)')}</b> <span>${esc(fmtH(p.seg))} (${p.n} lançamento${p.n>1?'s':''})</span>${d.cancelada?`<span class="badge">${p.avisado?'avisado':'ainda não avisado'}</span>`:''}</div>`).join('')}
       <div class="muted small agh-lin">Cada pessoa estorna as próprias horas — o Jira só deixa apagar com o token do dono.</div>

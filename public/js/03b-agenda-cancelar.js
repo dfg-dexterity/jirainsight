@@ -152,7 +152,7 @@ function agcHorasHTML(m, r){
   if(l.lendo) return '<div class="muted small agc-lin" data-agc-lendo role="status">⏱ Conferindo no Jira quem já tinha lançado horas…</div>';
   if(!l.ok) return `${ja}<div class="aviso agc-lin" data-agc-horas>⚠ Não consegui conferir as horas lançadas — abra "⏱ horas lançadas" depois.</div>`;
   const t=l.total||{}; const eu=aghEu(l); const a=l.aviso; const cortada=l.truncado?' ⚠ O ticket tem apontamentos demais: a conta pode estar incompleta.':'';
-  if(!t.pessoas) return `<div class="agc-lin" data-agc-horas>⏱ Ninguém tinha horas lançadas neste ticket neste dia.${cortada}</div>`;
+  if(!t.pessoas) return `<div class="agc-lin" data-agc-horas>${l.truncado?'⚠ Este ticket tem apontamentos demais — não consegui conferir quem tinha horas neste dia.':'⏱ Ninguém tinha horas lançadas neste ticket neste dia.'}</div>`;
   const aviso=!a||t.pessoas===(eu?1:0)?'':a.falhas>0?` ⚠ Não consegui avisar ${a.falhas} pessoa(s) — fale direto com elas.`:' Quem tem horas foi avisado.';
   return `<div class="aviso agc-lin" data-agc-horas>⏱ Horas já lançadas: <b>${t.pessoas} pessoa${t.pessoas>1?'s':''}, ${esc(fmtH(t.seg))}</b>.${aviso}${cortada}
     <button class="lnk-btn" data-agh-abre="${escA(m.uid)}">${eu?'ver e estornar as minhas':'ver quem tem horas'}</button></div>`;
@@ -267,6 +267,7 @@ async function agcDesfaz(evId){
   toast(key?`↩ Registro de "${String(ev.titulo||'').slice(0,40)}" desfeito — o ticket ${key} segue como estava no Jira (reabra lá se foi cancelado) e os convites cancelados não voltam.`
     :`↩ "${String(ev.titulo||'').slice(0,40)}" voltou às pendências.`,'ok');
   if(agcAberto()&&_agc&&_agc.evId===evId) fechaModal();   // só fecha o modal se ele ainda é o DESTA reunião
+  if(key&&typeof inboxAghRele==='function') inboxAghRele();   // ⏱ (R363) o que eu tinha estornado nesta reunião vira "relance" no 📥 Inbox
   try{ pintaBadgeInbox(); }catch(e){}
   try{ renderAbas(); }catch(e){}
   agRedesenhaTela();
