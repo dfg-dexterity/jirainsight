@@ -55,6 +55,8 @@
 // ela pode desligar). A marca do dia (`lbdia_<dia>`) é gravada ANTES do envio — dois tiques não mandam em dobro; falha do Teams tenta uma vez mais. O cartão do
 // ranking do dia seguinte leva só a CONTAGEM ("enviado a N; M planejaram depois"). Formato e regras em api/_lib/lembretes.js; a resposta traz SÓ contagens.
 // Manual: ?tipo=lembretes&qual=plano[&dry=1][&confirmar=1][&agora=HH:MM] (exige CRON_SECRET; sem dry marca e envia; não carimba o agendador).
+// 🌙 R004: a mesma fase, entre 14:30 e 21:30, manda "você tem 3h de 8h" a quem está abaixo do limite do dia, na hora de cada pessoa (padrão 17:30, de 15:00 a
+// 19:00); as horas são lidas do Clockwork na hora e leitura que falha não avisa ninguém. O cartão do ranking leva só a contagem. Manual com &qual=fim.
 // ⏳ R103: a fase `resumoPessoal` (faseResumoPessoal, depois do relatório de sexta) manda o resumo semanal do Meu tempo; manual com &qual=resumo (mesmas regras).
 //
 // 📘 AJUDA (2026-11-22): no cron a fase `ajuda` copia a documentação dos processos do Notion (TI-14-0NN) para o banco do painel (linhas
@@ -84,7 +86,7 @@ import { alertaFimDoDia } from './_lib/agenda.js';
 import { sincronizaCustos, odooEnv, CUSTOS_ODOO_HORA } from './_lib/custosOdoo.js';
 import { fotosKpi, kpisPendentes, leIdsKpi, KPI_HORA, KPI_MAX_TIQUE } from './_lib/kpi.js';
 import { bqEscalaRoda, BQ_ESCALA_HORA } from './_lib/bloqueios.js';
-import { lembCfg, lembPlanoRoda, lembResumoRoda, lembLeDia, LEMB_ORCAMENTO_MS } from './_lib/lembretes.js';
+import { lembCfg, lembPlanoRoda, lembFimRoda, lembResumoRoda, lembLeDia, LEMB_FIM_FOLGA_SEG, LEMB_ORCAMENTO_MS } from './_lib/lembretes.js';
 import { tiquePega, tiqueSolta } from './_lib/tique.js';
 import { ajudaSincroniza, fonteDeAjuda } from './_lib/ajuda.js';
 import { rjValidaCorpo, rjSincroniza, rjAvisa } from './_lib/roadmapJira.js';
@@ -352,6 +354,16 @@ function blocosDisciplina(dia, fotos, lemb) {
   };
 }
 
+// 🔔 R004: só a CONTAGEM do lembrete das horas do dia (nunca quem foi lembrado). N = pessoas com envio confirmado; M = dessas, quantas fecharam o dia no alvo que valia para
+// elas na hora do aviso (com a mesma tolerância). Sem envio = sem linha.
+function blocoLembFim(lemb, porPessoa) {
+  const mapa = (lemb && lemb.fim && typeof lemb.fim === 'object') ? lemb.fim : {};
+  const marcas = Object.entries(mapa).filter(([, m]) => m && m.ok === true);
+  if (!marcas.length) return [];
+  const depois = marcas.filter(([a, m]) => Number(m.al) > 0 && (porPessoa[a] || 0) + LEMB_FIM_FOLGA_SEG >= Number(m.al)).length;
+  return [{ type: 'TextBlock', wrap: true, isSubtle: true, spacing: 'Small', text: `🔔 Lembrete de fim do dia: enviado a ${marcas.length} pessoa(s); ${depois} completaram as horas depois.` }];
+}
+
 async function montaRanking(cfg, extras, removidos, hoje) {
   // Último dia útil FECHADO antes de hoje.
   let dia = addDias(hoje, -1);
@@ -391,9 +403,11 @@ async function montaRanking(cfg, extras, removidos, hoje) {
   });
   if (linhas.length > MAX_LINHAS) linhasTxt.push(`_…e mais ${linhas.length - MAX_LINHAS} pessoa(s)._`);
 
-  const [criados, resolvidos] = await Promise.all([
+  const [criados, resolvidos, lembD] = await Promise.all([
     contaJQL(`created >= "${dia}" AND created <= "${dia} 23:59"`),
     contaJQL(`resolutiondate >= "${dia}" AND resolutiondate <= "${dia} 23:59"`),
+    // 🔔 As marcas dos lembretes do mesmo dia (R210, R004); leitura que falha vira "sem linha" (nunca derruba o ranking).
+    Promise.resolve().then(() => lembLeDia(sbTeams(), dia)).catch(() => null),
   ]);
 
   const ddmm = `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}`;
@@ -406,15 +420,14 @@ async function montaRanking(cfg, extras, removidos, hoje) {
       kpiCol(String(nEmDia), 'Pessoas em dia'),
       kpiCol(String(nAtrasadas), 'Pessoas atrasadas'),
     ] },
+    ...blocoLembFim(lembD, porPessoa),
     { type: 'TextBlock', weight: 'Bolder', spacing: 'Medium', text: 'Ranking — quem mais precisa apontar' },
     { type: 'TextBlock', wrap: true, text: linhasTxt.length ? linhasTxt.join('\n\n') : '_Ninguém com meta no período._' },
   ];
   // 🧭 Disciplina do dia: lê a foto da meia-noite (nunca recalcula); falha de leitura NUNCA derruba o ranking — vira o aviso de "sem foto".
   let disc;
   try {
-    // 🔔 R210: as marcas do lembrete de planejar do mesmo dia; leitura que falha vira "sem linha" (nunca derruba o ranking).
-    const [fotosD, lembD] = await Promise.all([leDisc({ ate: dia, n: DISC_MEDIA_DIAS + 1 }, sbTeams()), Promise.resolve().then(() => lembLeDia(sbTeams(), dia)).catch(() => null)]);
-    disc = blocosDisciplina(dia, fotosD, lembD);
+    disc = blocosDisciplina(dia, await leDisc({ ate: dia, n: DISC_MEDIA_DIAS + 1 }, sbTeams()), lembD);
   } catch (e) { disc = blocosDisciplina(dia, []); }
   blocos.push(...disc.blocos);
   const uso = [];
@@ -469,19 +482,23 @@ async function faseDisciplina({ cfg, hoje, agora, estado, semSupabase, segredo, 
 }
 
 // ---------------------------------------------------------------------------
-// ⏰ LEMBRETES INDIVIDUAIS (R210, 2026-12-06) — a fase do ?cron=1 que manda "planeje o seu dia" a quem ainda não planejou (Teams DM + push). Roda DEPOIS do teste
-// de dia útil e ANTES do ranking (é barata e tem hora). Só lê o que for preciso: sai sem tocar em nada se o time não ligou, fora da faixa 06:30–14:30 ou com o
-// orçamento do tique gasto. Nunca lança e nunca muda o resto do tique. Só CONTAGENS na resposta (nenhum nome). Formato e regras em api/_lib/lembretes.js.
+// ⏰ LEMBRETES INDIVIDUAIS (R210, 2026-12-06; 🌙 horas do dia, R004) — a fase do ?cron=1 que manda "planeje o seu dia" a quem ainda não planejou e, no fim da tarde,
+// "você tem 3h de 8h" a quem está abaixo do limite (Teams DM + push). Roda DEPOIS do teste de dia útil e ANTES do ranking (é barata e tem hora). Só lê o que for
+// preciso: cada lembrete sai sem tocar em nada se o time não ligou, fora da faixa dele (06:30–14:30 e 14:30–21:30) ou com o orçamento do tique gasto. Nunca lança e nunca muda o resto do tique. Só CONTAGENS na resposta (nenhum nome). Formato e regras em api/_lib/lembretes.js.
 // ---------------------------------------------------------------------------
-const LEMB_FASE_DE = '06:30'; const LEMB_FASE_ATE = '14:30';
+const LEMB_FASE = { plano: { de: '06:30', ate: '14:30', roda: lembPlanoRoda }, fim: { de: '14:30', ate: '21:30', roda: lembFimRoda } };
 async function faseLembretes({ cfg, hoje, agora, semSupabase, t0, painel }) {
-  try {
-    if (semSupabase) return { plano: { feito: false, motivo: 'Supabase não configurado (as marcas do dia moram nele)' } };
-    if (!lembCfg(cfg).plano.ativo) return { plano: { feito: false, motivo: 'desligado para o time' } };
-    if (agora < LEMB_FASE_DE || agora > LEMB_FASE_ATE) return { plano: { feito: false, motivo: `fora da faixa ${LEMB_FASE_DE}–${LEMB_FASE_ATE}` } };
-    if (Date.now() - t0 > LEMB_ORCAMENTO_MS) return { plano: { feito: false, motivo: 'adiado para o próximo tique (orçamento de tempo)' } };
-    return { plano: await lembPlanoRoda({ cfg, hoje, agora, sb: sbTeams(), dry: false, t0, painel }) };
-  } catch (e) { return { plano: { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) } }; }
+  const um = async (tipo) => {
+    const { de, ate, roda } = LEMB_FASE[tipo];
+    try {
+      if (semSupabase) return { feito: false, motivo: 'Supabase não configurado (as marcas do dia moram nele)' };
+      if (!lembCfg(cfg)[tipo].ativo) return { feito: false, motivo: 'desligado para o time' };
+      if (agora < de || agora > ate) return { feito: false, motivo: `fora da faixa ${de}–${ate}` };
+      if (Date.now() - t0 > LEMB_ORCAMENTO_MS) return { feito: false, motivo: 'adiado para o próximo tique (orçamento de tempo)' };
+      return await roda({ cfg, hoje, agora, sb: sbTeams(), dry: false, t0, painel });
+    } catch (e) { return { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) }; }
+  };
+  return { plano: await um('plano'), fim: await um('fim') };
 }
 
 // ⏳ RESUMO SEMANAL DO MEU TEMPO (R103, T4): no último dia útil da semana, a partir da hora do time (padrão 16:30), manda por DM + push "Sua semana" (horas × meta,
@@ -1673,19 +1690,19 @@ export default async function handler(req, res) {
       return json(res, rB.ok ? 200 : 502, { dry, ...rB });
     }
 
-    // ---- ⏰ Lembretes individuais, chamada manual: ?tipo=lembretes&qual=plano|resumo[&dry=1][&confirmar=1][&agora=HH:MM] ----
+    // ---- ⏰ Lembretes individuais, chamada manual: ?tipo=lembretes&qual=plano|fim|resumo[&dry=1][&confirmar=1][&agora=HH:MM] ----
     // A mesma rodada da fase `lembretes` do cron, na hora. Tem nomes e e-mails por pessoa: EXIGE o CRON_SECRET (503 sem a env). Sem dry=1 MARCA e ENVIA as
     // mensagens → exige &confirmar=1. `agora=HH:MM` (opcional) só troca o relógio da janela do lembrete (prévia fora de hora); o resto das regras vale.
     // NÃO carimba o agendador. A resposta traz só contagens (com dry=1, a mensagem de exemplo sem nome).
     if (String(q.tipo || '') === 'lembretes') {
       if (!segredo) return json(res, 503, { erro: 'CRON_SECRET não configurado — os lembretes têm nomes e e-mails por pessoa e só rodam com o segredo do cron (defina a env na Vercel).' });
       const qualL = String(q.qual || 'plano');
-      if (qualL !== 'plano' && qualL !== 'resumo') return json(res, 400, { erro: 'qual inválido — use plano ou resumo.' });
+      if (!['plano', 'fim', 'resumo'].includes(qualL)) return json(res, 400, { erro: 'qual inválido — use plano, fim ou resumo.' });
       if (!dry && q.confirmar !== '1') return json(res, 400, { erro: 'Sem dry=1 esta chamada MARCA e ENVIA os lembretes (Teams + push) — repita com &confirmar=1, ou use &dry=1 para a prévia.' });
       const agoraQ = String(q.agora || '').trim();
       if (agoraQ && !/^([01]\d|2[0-3]):[0-5]\d$/.test(agoraQ)) return json(res, 400, { erro: 'agora inválido — use HH:MM.' });
       const agoraL = agoraQ || new Intl.DateTimeFormat('en-GB', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date());
-      const roda = qualL === 'resumo' ? lembResumoRoda : lembPlanoRoda;
+      const roda = { plano: lembPlanoRoda, fim: lembFimRoda, resumo: lembResumoRoda }[qualL];
       const rL = await roda({ cfg: await configCompartilhada(), hoje: spDate(new Date()), agora: agoraL, sb: sbTeams(), dry, t0: Date.now(), painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` });
       return json(res, rL.erro ? 502 : 200, { dry, qual: qualL, ...rL });
     }

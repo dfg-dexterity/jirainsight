@@ -20,8 +20,8 @@ const espera = (ms) => new Promise((r) => { setTimeout(r, ms); });
 export const wl = (a, quando, seg, k = 'COPEL-1') => ({ id: `${a}|${quando}|${seg}|${k}`, author: { accountId: a }, started: quando, timeSpentSeconds: seg, issue: { id: k, key: k } });
 
 /**
- * opc: { agora:ISO (relógio fixo), cfg, estado (teams_estado), segredo, supabase:false, dm:true, worklogs:[], pessoas }
- * → { sb, canal, dms, fora, opc, chama(req), estado(), linha(id), restaura() }. `opc` pode mudar no meio: cwMs (atraso), cwStatus, aoReceberCartao(corpo).
+ * opc: { agora:ISO (relógio fixo), cfg, estado (teams_estado), segredo, supabase:false, dm:true, worklogs:[], pessoas, convites:[linhas de jirainsight_convites] }
+ * → { sb, canal, dms, fora, opc, chama(req), estado(), linha(id), restaura() }. `opc` pode mudar no meio: cwMs (atraso), cwStatus, dmStatus, aoReceberCartao(corpo).
  */
 export function criaMundo(opc = {}) {
   const antes = { env: { ...process.env }, fetch: globalThis.fetch, log: console.log };
@@ -35,6 +35,10 @@ export function criaMundo(opc = {}) {
   const m = { sb, canal: [], dms: [], fora: [], cw: [], logs: [], opc };
   // O PostgREST aceita um objeto solto no POST; o falso comum só entende lista.
   const sbFetch = (url, o) => {
+    if (String(url).includes('/rest/v1/jirainsight_convites')) {
+      const de = new URL(url).searchParams.get('account_id');
+      return resp(200, (opc.convites || []).filter((c) => de === `eq.${c.account_id}`));
+    }
     const c = o && o.method === 'POST' && o.body ? JSON.parse(o.body) : null;
     return sb.fetch(url, c && !Array.isArray(c) ? { ...o, body: JSON.stringify([c]) } : o);
   };
@@ -59,6 +63,11 @@ export function criaMundo(opc = {}) {
     }
     if (u.includes('/rest/api/3/users/search')) {
       return resp(200, Object.entries(opc.pessoas || PESSOAS).map(([accountId, x]) => ({ accountId, accountType: 'atlassian', active: true, displayName: x.nome, emailAddress: x.email })));
+    }
+    if (u.endsWith('/rest/api/3/myself')) {   // o e-mail da credencial diz quem é
+      const email = Buffer.from(String(o.headers.Authorization).replace(/^Basic /, ''), 'base64').toString().split(':')[0];
+      const eu = Object.entries(opc.pessoas || PESSOAS).find(([, x]) => x.email === email);
+      return eu ? resp(200, { accountId: eu[0], emailAddress: email, displayName: eu[1].nome, active: true }) : resp(401, {});
     }
     if (u.includes('approximate-count')) return resp(200, { count: 3 });
     if (u.includes('/rest/api/3/search')) return resp(200, { issues: [], total: 0 });
