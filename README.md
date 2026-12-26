@@ -96,6 +96,7 @@ o PR se alguém quebrar a ordem — por isso dá para dividir sem medo.
 | `02c-projeto-foco.js` | 📁 **Projeto em foco** (2026-12-11, prefixo `pf`): `pfProj()` (leitor), `pfSet()` (único escritor, propaga para os campos de Ficha, Cronograma, Status report e Pendências), `pfSincroniza()`, barra `#pf-barra` com o seletor do projeto e `‹ Carteira`, `PF_VISTAS`; o projeto vai na URL (`fp`) e é lembrado |
 | `02b-cronograma.js` | 📅 Marcos e Cronograma (R04): Gantt em cascata dos épicos com planejado × real, marcos, previsão pelo ritmo, dependências "blocks", detalhe do épico (burn-up, horas por mês, composição) e CSV |
 | `03-agenda-reunioes.js` | 📅 Agenda do Outlook → ticket de reunião, 🔁 séries recorrentes, 🎫 Controle de tickets separado por responsabilidade (`agClasse`, `agIgnorado`, `agAguardando`), convites de apontamento aos internos + ➕ a quem não está no convite (`agPessoasConvite`, `agExtraCandidatos`), `renderAgenda` |
+| `03c-agenda-horas.js` | ⏱ **Horas de reunião não realizada** (R363, prefixo `agh`): lista por pessoa, estorna as próprias (com confirmação e cópia de 30 dias), ↩ relança e avisa quem tem horas — `api/_lib/agendaHoras.js` |
 | `04-meu-planejamento.js` | 📋 Meu Planejamento (plano semanal, aprovação, relatórios planejado × realizado, drag-and-drop) |
 | `04b-plano-historico.js` | 🕓 **Histórico das decisões do plano** e 💬 **resposta ao gestor** (R307, 2026-12-25, prefixo `mph`): um modal só (`mphAbre`), aberto pelo 📥 Inbox, pelo 📋 Meu Planejamento, pelas Aprovações e pela análise da pessoa. Fala com `POST /api/config?plan=1 {acao:'historico'\|'responder'}`; as contas moram em `api/_lib/planAviso.js` e as linhas em `jirainsight_plan_hist` |
 | `05-novidades-roadmap.js` | ✨ `NOVIDADES`/`NOV_VER` e 🗺️ `ROADMAP`/`ROADMAP_REV` — **os dados que toda entrega atualiza** |
@@ -142,6 +143,8 @@ o PR se alguém quebrar a ordem — por isso dá para dividir sem medo.
 | `20e-status-horas.js` | ⏱ **Horas da semana no 📋 Status report** (dados e cálculo, sem DOM; prefixo `srh`; a tela mora no `20c`): `srhJanela` (semana corrente até ontem, ou a passada inteira na segunda), `srhCarrega` (uma leitura por SEMANA: `POST /api/config?plan=1 {acao:'relatorio'}` + `GET /api/tempo?desde&ate`, cache de 5 min por identidade), `srhCalc` (planejado × apontado por pessoa e dia, neste projeto e no dia todo, pela régua `mpSitDe` do 04) e `srhResumo`. Nada na `cfg`, nada é gravado, sem R$ |
 | `20f-cockpit.js` | 🧭 **Meus projetos** (R262, `?v=cockpit`, aba do grupo 📁 Projetos; prefixo `ckp`): uma linha por projeto, o mais urgente primeiro — `ckpLinhas` (fonte única), `ckpUrgencia` + `CKP_PESOS` (tabela única de pesos), `ckpSaudeSug`; só lê (`GET /api/config?srs=1` + as leituras que já existem), sem R$, dado faltando nunca vira 0 |
 | `20g-status-registro.js` | 📌 **Registro semanal do status report** (2026-12-11, prefixo `srr`; vive dentro do 📋 Status report): botão 📌 Registrar, formulário pré-preenchido (riscos e atividades da próxima semana), faixa de semanas, abrir/comparar/copiar/imprimir (`srw` na URL); puras `srrRascunhoDe`, `srrSugereAtividades`, `srrDif`, `srrTexto` |
+| `20h-resumo-dia.js` | 📰 **Resumo do dia** (R317, prefixo `rdg`): o modal aberto por `rdgAbre({projetos, dia})` — Início, 🧭 Pendências, menu Entrega, Ctrl+K e `?rdg=1`. Prévia, copiar e publicar no Teams com confirmação; o texto vem pronto e assinado do servidor (`api/_lib/resumoDia.js`) |
+| `20i-triagem.js` | 🧟 **Fila de triagem** (R319, prefixo `trg`, vista `triagem`, aba do grupo 🚨 Alertas): os tickets com horas que estão parados, sem responsável ou sem descrição — classificar, encerrar, um ou em lote. O motivo mora em rótulos do Jira (`api/_lib/triagem.js`) |
 | `21-criacao-rapida-convidar.js` | 🎫 Criar ticket por linguagem natural/voz, 📨 Convidar para apontar |
 | `22-rateio.js` · `23-transformar.js` | ➗ Rateio · 🔀 Transformar chamado em atividade |
 | `23b-transferir.js` | 🔗 Transferir ticket: o histórico inteiro (comentários, anexos, vínculos, filhos, status, horas) para outro ticket, e o original é excluído |
@@ -286,6 +289,9 @@ O Dexterity Hub é um **PWA de classe iPad** (decisão do usuário: o mesmo app,
 | `NAO_FATURAVEL_REGEX` | não | regex que marca o tipo como **não faturável** — testada no **nome _e_ na descrição** do tipo de issue (padrão `n[aã]o.{0,4}fatur`, que cobre "não faturável", "não-faturavel" e "não é faturável") |
 | `JIRA_CF_CHAMADO_CLIENTE` | não | id do campo Jira "Número do Chamado Cliente" exibido na aba AMS (padrão `customfield_10270`) |
 | `JIRA_CF_FLAGGED` | não | id do campo Jira do **flag de impedimento** (`customfield_NNNNN`) usado pelos 🚧 bloqueios; sem ele o app procura o campo "Flagged/Sinalizado" pelo catálogo (cache de 6 h) e, se não achar, os bloqueios seguem só pela etiqueta `bloqueio-aberto` |
+| `TRIAGEM_DIAS` | não | limiar padrão da 🧟 Fila de triagem: `30` (padrão), `90` ou `180` dias sem mudar de status |
+| `TRIAGEM_IGNORA_DIAS` | não | dias (AAAA-MM-DD, separados por vírgula) em que uma migração de fluxo mudou o status de muitos tickets de uma vez; **somam** ao padrão `2026-12-21`. `nenhum` = não ignora nada |
+| `RESUMO_DIA_ORCAMENTO_MS` | não | tempo máximo da leitura do 📰 Resumo do dia (padrão 40000) |
 | `JIRA_CF_CAUSA_RAIZ` | não | id do campo "Causa Raiz" usado nos relatórios da aba AMS (padrão `customfield_10759`) |
 | `JIRA_CF_PRODUTO` | não | id(s) do campo "Produto" (relatórios AMS) — aceita vários separados por vírgula, usa o 1º preenchido (padrão `customfield_10766,customfield_10760`) |
 | `JIRA_CF_PROCESSO` | não | id(s) do campo "Processo" (relatórios AMS) — aceita vários separados por vírgula, usa o 1º preenchido (padrão `customfield_10765,customfield_10761`) |
@@ -1184,12 +1190,12 @@ pessoas em dia/atrasadas + ranking de quem mais precisa apontar, com selos
 
 - **Webhook:** crie um *Workflow* "Postar em um canal quando uma solicitação de webhook
   for recebida" no Teams e cole a URL em `TEAMS_WEBHOOK_URL` na Vercel.
-- **Agendamento (08:00):** o cron da Vercel exige plano Pro, então o disparo é feito pelo
-  GitHub Actions em `.github/workflows/apontamento-teams.yml` (cron `0 11 * * 1-5` = 08:00
-  America/São_Paulo, seg–sex; o endpoint pula feriados). Para proteger o endpoint, defina
-  `CRON_SECRET` na Vercel **e** o mesmo valor como *secret* do repositório no GitHub
-  (Settings → Secrets and variables → Actions). Opcional: secret `TEAMS_CRON_URL` para
-  apontar a um domínio próprio.
+- **Agendamento:** os `crons` do `vercel.json` chamam `/api/teams?cron=1` de 30 em 30 min (06:00–20:30 de São Paulo, seg–sex, mais a foto
+  da madrugada) e o endpoint decide o que está na hora. O workflow `.github/workflows/apontamento-teams.yml` tem os mesmos horários e ficou de
+  **reserva** e para o disparo manual: a trava `cron_tique` (`api/_lib/tique.js`) deixa só uma rodada por vez. `CRON_SECRET` precisa existir na Vercel (ela
+  mesma a manda no cabeçalho) **e** como *secret* do repositório no GitHub. Opcional: secret `TEAMS_CRON_URL` para apontar a um domínio próprio.
+- **Como conferir:** nos registros da Vercel de `/api/teams`, `[cron] <fase> começou` e `[cron] <fase> levou N ms`; fase que começou e não terminou é a que
+  estourou o tempo. Nenhuma mensagem se repete: a marca vem antes do envio e só se tenta de novo o que com certeza não chegou (`api/_lib/envio.js`).
 - **Testar:** aba **Actions** → *Relatório de apontamento no Teams* → **Run workflow**
   (use `dry=1` para só montar o cartão sem enviar), ou abra `/api/teams?dry=1`.
 

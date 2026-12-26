@@ -1465,7 +1465,7 @@ async function enviaCartao(webhook, cartao) {
 // carimbo e conta a tentativa em teams_estado.cartoes; sem resposta, o carimbo fica (não se repete na dúvida). `monta` → { cartao, … }: se lançar, nada foi marcado.
 const cartoesDe = (estado) => ((estado && estado.cartoes && typeof estado.cartoes === 'object') ? estado.cartoes : {});
 const esgotado = (c, hoje) => !!c && c.dia === hoje && (Number(c.n) || 0) >= CARTAO_TENTATIVAS;
-const motivoEsgotado = (c) => `o Teams recusou o cartão ${CARTAO_TENTATIVAS} vezes hoje (${c.status ? `HTTP ${c.status}` : 'sem conexão'}) — só tento de novo no próximo dia`;
+const motivoEsgotado = (c) => `o Teams recusou o cartão ${CARTAO_TENTATIVAS} vezes hoje (${c.status ? `HTTP ${c.status}` : 'sem conexão'}) — não tento de novo hoje`;
 const semChave = (o, k) => { const { [k]: _fora, ...resto } = o; void _fora; return resto; };
 async function cartaoDoTique({ tipo, carimbo, hoje, estado, webhook, monta }) {
   const c = cartoesDe(estado)[tipo];

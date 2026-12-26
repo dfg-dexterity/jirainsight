@@ -75,10 +75,12 @@ test('trgJqlSemMudanca: a forma conferida no Jira real e os casos de borda do di
   for (const s of [j(30, HOJE, ['2026-12-21']), j(180, HOJE, ['2026-12-21', HOJE])]) assert.doesNotThrow(() => interpretaJql(s));
 });
 
-test('TRIAGEM_IGNORA_DIAS e TRIAGEM_DIAS: trocam o padrão; valor inválido volta ao padrão', () => {
+test('TRIAGEM_IGNORA_DIAS soma ao padrão (acrescentar um dia não perde 21/12) e TRIAGEM_DIAS troca; valor inválido = o padrão', () => {
   assert.deepEqual(trg.trgIgnora(), ['2026-12-21']);
   process.env.TRIAGEM_IGNORA_DIAS = '2026-12-21, 2026-12-20'; assert.deepEqual(trg.trgIgnora(), ['2026-12-20', '2026-12-21']);
+  process.env.TRIAGEM_IGNORA_DIAS = '2027-03-01'; assert.deepEqual(trg.trgIgnora(), ['2026-12-21', '2027-03-01']);
   process.env.TRIAGEM_IGNORA_DIAS = 'ontem'; assert.deepEqual(trg.trgIgnora(), ['2026-12-21']);
+  process.env.TRIAGEM_IGNORA_DIAS = 'nenhum'; assert.deepEqual(trg.trgIgnora(), []);
   assert.equal(trg.trgDias('7'), 30); assert.equal(trg.trgDias('90'), 90);
   process.env.TRIAGEM_DIAS = '180'; assert.equal(trg.trgDias(undefined), 180); assert.equal(trg.trgDias('30'), 30);
 });
@@ -243,7 +245,7 @@ test('leitura: candidatos ∪ classificados, ordem por horas, sinais, faixas e c
 });
 
 test('leitura: sem o dia ignorado a migração esconde o parado (é por isso que ele existe)', async () => {
-  semeiaFila(); process.env.TRIAGEM_IGNORA_DIAS = '2020-01-01';
+  semeiaFila(); process.env.TRIAGEM_IGNORA_DIAS = 'nenhum';
   assert.ok(!(await le()).corpo.itens.some((t) => t.k === 'AAA-3'));
 });
 

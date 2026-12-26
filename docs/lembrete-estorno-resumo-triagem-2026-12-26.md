@@ -34,7 +34,7 @@ automática; na triagem qualquer pessoa classifica, e encerrar em lote é de ges
 |---|---|
 | Cartões do canal (ranking, resumo IA, prioridades, sexta) | carimbo antes; até 3 tentativas por dia, só quando o Teams responde com erro (`teams_estado.cartoes`) |
 | Mensagem de sexta ao gerente | reenvio só a quem não recebeu, até 2 vezes |
-| Bloqueios | a chave guarda em `falta` quem não recebeu; só essa pessoa é tentada de novo, 2 vezes por dia (`tent`) |
+| Bloqueios | a chave guarda em `falta` quem não recebeu; só essa pessoa é tentada de novo, até 2 tentativas por dia no total (`tent`) |
 | Lembretes e resumo pessoal | marca por pessoa e dia (`lbdia_`), até 2 tentativas, nunca depois de "sem resposta" |
 
 **Como ler o que aconteceu.** Nos registros da Vercel de `/api/teams`: `[cron] <fase> começou aos N ms` e `[cron] <fase> levou N ms`. Fase com "começou" e
@@ -87,7 +87,7 @@ Administrativos ficam de fora, com a contagem e uma caixa para incluir.
 - **No Jira:** `triagem-fantasma`, `triagem-esquecido`, `triagem-despriorizado` ou `triagem-backlog`, mais `triagem-revisar-AAAA-MM-DD`. O comentário começa por
   "🧟 Triagem · …" e só existe quando acrescenta algo; em projeto AMS sai como nota interna e, sem conseguir ler a categoria do projeto, não sai.
 - **"Sem mudar de status há N dias"** é uma consulta em lote. A mudança de fluxo de **21/12/2026** alterou o status de cerca de 1.500 tickets de uma vez e é
-  ignorada; outra migração assim = acrescentar o dia em `TRIAGEM_IGNORA_DIAS`.
+  ignorada. Outra migração assim: pôr o dia em `TRIAGEM_IGNORA_DIAS`, que soma ao de 21/12.
 - **Encerrar:** Concluído ou Cancelado. O destino só é escolhido sozinho quando o nome do status é claramente de conclusão; em projetos com outros nomes (Ganha e
   Perdida no PV, No ar no MKT) a pessoa escolhe.
 - **Postos de lado** (⏸ e 📦 com revisão no futuro) saem dos parados na 🧭 Pendências, na 🧭 Meus projetos e nas fotos novas.

@@ -57,6 +57,12 @@ test('bloqueios: a marca é gravada ANTES do envio; banco que recusa a marca = n
   await tiques(m, DIA, '09:00', '09:00'); assert.equal(m.dms.length, 0);
   await tiques(m, DIA, '09:30', '12:00'); assert.equal(m.dms.length, 2); assert.match(marcado || '', /COPEL-9#b1abc/);
 }));
+test('bloqueios: o banco grava a marca e a resposta se perde → o aviso sai nesta rodada, uma vez para cada um', () => noMundo(BLOQ(), async (m) => {
+  const f = globalThis.fetch; let n = 0;
+  globalThis.fetch = async (u, o) => { const r = await f(u, o); return String(u).includes('jirainsight_config') && o && o.method === 'POST' && String(o.body).includes('bloq_estado') && (n += 1) === 1 ? resp(503, 'a resposta se perdeu') : r; };
+  const rs = await tiques(m, DIA, '09:00', '10:30');
+  assert.equal(n >= 1, true); assert.equal(dmsDe(m, 'ana'), 1); assert.equal(dmsDe(m, 'bia'), 1); assert.equal(rs[0].bloqueios.feito, true);
+}));
 test('bqEscalaCalcula: linha antiga (sem `falta`) vale para todos; quem deixou de ser destinatário sai; quem gastou as tentativas espera', () => {
   const itens = [{ k: 'COPEL-9', p: 'COPEL', respId: 'A3', bloqueios: [{ id: 'b1abc', st: 'aberto', nivel: 'crit', quem: { tipo: 'time', pessoas: [{ a: 'A1' }, { a: 'A2' }] }, prazo: DIA }] }];
   const calc = (lemb, tent) => { const r = bqEscalaCalcula({ itens, estado: { v: 1, esc: {}, lemb: { 'COPEL-9#b1abc': { prazo: DIA, em: DIA, ...lemb } }, ...(tent ? { tent } : {}) }, hoje: DIA, cfg: {}, usuarios: {} });

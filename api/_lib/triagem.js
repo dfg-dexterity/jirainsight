@@ -27,7 +27,7 @@
 //   vencidos ou não), e uma busca por faixa (30/90/180) para dizer há quanto tempo o status não muda. Cortou no teto → `meta.fora` diz quantos ficaram
 //   de fora (contagem aproximada do Jira; null = não deu para contar). "Sem mudar de status" é JQL em lote (`trgJqlSemMudanca`): nenhum histórico é lido ticket a
 //   ticket. TRG_IGNORA_PADRAO = dias em que uma migração de fluxo mudou o status de muitos tickets de uma vez (21/12/2026: ~1.500) — a mudança
-//   daquele dia não conta. Migração nova = acrescentar o dia aqui ou em TRIAGEM_IGNORA_DIAS (lista de datas, troca o padrão).
+//   daquele dia não conta. Migração nova = acrescentar o dia aqui ou em TRIAGEM_IGNORA_DIAS (lista de datas, SOMA ao padrão).
 //   Falhou uma busca, falha a leitura inteira (nunca "fila vazia"); as buscas que terminaram ficam TRG_PARTE_MS na memória da instância e a tentativa
 //   seguinte só refaz as outras. Leitura que começou até TRG_ASSENTA_MS depois de uma escrita não fica no cache: a busca do Jira atrasa e a lista viria
 //   com a classificação antiga (a tela ainda reaplica por 10 min o que o servidor confirmou). Administrativo (reunião, rotina, não faturável, ausência; projeto ITPR/ARQ; rótulo
@@ -204,10 +204,12 @@ export function trgJqlSemMudanca(dias, hoje, ignora) {
   if (ini <= hoje) partes.push(`NOT status changed AFTER "${ini}"`);
   return partes.join(' AND ');
 }
-/** Os dias a ignorar: TRIAGEM_IGNORA_DIAS (datas separadas por vírgula) no lugar do padrão; valor sem nenhuma data válida = o padrão. */
+/** Os dias a ignorar: o padrão MAIS os de TRIAGEM_IGNORA_DIAS (datas separadas por vírgula) — quem acrescenta um dia não perde os outros. `nenhum` = não ignora nada. */
 export function trgIgnora() {
-  const l = String(process.env.TRIAGEM_IGNORA_DIAS || '').split(/[\s,;]+/).filter(dataOk);
-  return l.length ? [...new Set(l)].sort() : TRG_IGNORA_PADRAO;
+  const v = String(process.env.TRIAGEM_IGNORA_DIAS || '').trim();
+  if (v.toLowerCase() === 'nenhum') return [];
+  const l = v.split(/[\s,;]+/).filter(dataOk);
+  return [...new Set([...TRG_IGNORA_PADRAO, ...l])].sort();
 }
 /** 30, 90 ou 180: o pedido, senão TRIAGEM_DIAS, senão 30. */
 export function trgDias(q) {

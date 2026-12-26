@@ -478,7 +478,7 @@ async function lembEnviaDia({ sb, hoje, tipo, alvos, canais, msgDe, dadosDe }) {
   return { alvos: alvos.length, enviados: conta(true), falhas: conta(false), ...(conta(null) ? { semResposta: conta(null) } : {}), ...(aceitos.length < alvos.length ? { jaMarcados: alvos.length - aceitos.length } : {}) };
 }
 
-/** Com certeza não chegou (true), chegou (false) ou não dá para saber (null: o Teams não respondeu e pode ter entregado — api/_lib/envio.js). */
+/** Chegou (true), com certeza não chegou (false) ou não dá para saber (null: o Teams não respondeu e pode ter entregado — api/_lib/envio.js). */
 function lembResultado(p, t, push, canais, falhou) {
   if (lembEntregue(p, t, push, canais, falhou)) return true;
   return t && Array.isArray(t.semRespostaIds) && t.semRespostaIds.includes(p.accountId) ? null : false;

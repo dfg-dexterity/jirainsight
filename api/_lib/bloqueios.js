@@ -878,8 +878,13 @@ export async function bqEscalaRoda({ cfg, hoje, dry = false, deps = {}, painel }
   // 1) MARCA antes de enviar. Quem não consegue marcar não envia; estado mudado por outra rodada (manual) desde a leitura = esta não faz nada.
   if (parte(novo) !== parte(antes) || !(linha && linha.data)) {
     let outra = false;
+    // O banco pode ter gravado e só a resposta se perdeu: a linha relida é a DESTA rodada (`em` é o carimbo dela) → está marcado e nada saiu ainda, então envia.
+    const marcou = async () => { try { const l = await leLinha('bloq_estado'); return !!(l && l.data && l.data.em === novo.em && parte(l.data) === parte(novo)); } catch (e) { return false; } };
     try {
-      const g = await mutaLinha('bloq_estado', (d) => { if (parte(d || {}) !== parte(antes)) { outra = true; return null; } return novo; });
+      let g;
+      try { g = await mutaLinha('bloq_estado', (d) => { if (parte(d || {}) !== parte(antes)) { outra = true; return null; } return novo; }); }
+      catch (e) { if (!(await marcou())) throw e; g = { ok: true }; }
+      if (outra && await marcou()) outra = false;
       if (outra) return { ...out, ok: false, feito: false, erro: 'outra rodada de bloqueios gravou no meio — esta não enviou nada' };
       if (!g.ok) return { ...out, ok: false, feito: false, erro: `não gravou bloq_estado (nada foi enviado): ${String(g.erro || 'Supabase não configurado').slice(0, 120)}` };
     } catch (e) { return { ...out, ok: false, feito: false, erro: `não gravou bloq_estado (nada foi enviado): ${String(e && e.message ? e.message : e).slice(0, 120)}` }; }
