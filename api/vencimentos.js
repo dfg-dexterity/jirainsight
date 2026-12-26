@@ -11,13 +11,13 @@
 // api/_lib/triagem.js). Cache de 3 min; falha = erro sem cache, nunca lista pela metade. A lista principal e o ?analytics=1 ganham `tg` {m,rev,vencida}
 // só nos tickets com rótulo de triagem.
 import {
-  cacheGet, cacheSetTTL, jiraSearchAll, jiraBase, jiraAuthHeader, json, configCompartilhada,
+  cacheGet, cacheSetTTL, cacheClear, jiraSearchAll, jiraBase, jiraAuthHeader, json, configCompartilhada,
 } from './_lib/util.js';
-import { medeResposta, cacheLe, cacheGrava, cacheOuCalcula, ctlDaRota } from './_lib/marcas.js';
+import { medeResposta, cacheLe, cacheGrava, cacheOuCalcula, ctlDaRota, cacheValeDepoisDaMarca, MARCA_FOLGA } from './_lib/marcas.js';
 import { dentroDoOrcamento, erroHttp } from './_lib/rede.js';
 
 import { bqLista, bqEstado, bqComentarios, bqCampoFlag, bqNoIdx, bqFlagLigado } from './_lib/bloqueios.js';
-import { trgLe, trgDias, trgDaLista } from './_lib/triagem.js';
+import { trgLe, trgDias, trgDaLista, trgLeituraDuvidosa } from './_lib/triagem.js';
 
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -764,8 +764,10 @@ async function triagemRota(q, res, ctx) {
   const projBruto = String(q.projetos || '').trim();
   const projetos = [...new Set(projBruto.split(',').map((p) => p.trim().toUpperCase()).filter((p) => RE_PROJ_V.test(p)))].sort();
   if (projBruto && !projetos.length) return json(res, 400, { erro: 'projetos: nenhuma chave válida (ex.: ACME,BETA).' });
-  const payload = await cacheOuCalcula(ctx, `venc:triagem:${dias}:${projetos.join(',')}`, q.nocache === '1',
-    () => trgLe({ dias, projJql: filtroProjetosJql(projetos), ctl: ctlDaRota(ctx, 'ROTA_ORCAMENTO_MS', 50000) }), 3);
+  const ck = `venc:triagem:${dias}:${projetos.join(',')}`; const m = await ctx.marcasP;
+  const vale = (em) => !m || !m.ok || cacheValeDepoisDaMarca(em, m.listas, MARCA_FOLGA.listas);
+  const payload = await cacheOuCalcula(ctx, ck, q.nocache === '1', () => trgLe({ dias, projJql: filtroProjetosJql(projetos), ctl: ctlDaRota(ctx, 'ROTA_ORCAMENTO_MS', 50000), vale }), 3);
+  if (trgLeituraDuvidosa(ctx.t0)) cacheClear(ck);   // lida logo depois de uma escrita: serve a este pedido, não aos próximos 3 min
   return json(res, 200, payload);
 }
 

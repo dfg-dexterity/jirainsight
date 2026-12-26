@@ -460,7 +460,7 @@ function tkPoda(k){
   try{ poda(estado.acoes&&estado.acoes.venc,'tickets'); }catch(e){}
   try{ const g=estado.gestao; if(g){ poda(g.dados,'tickets'); if(g.sel) delete g.sel[k]; } }catch(e){}
   try{ poda(estado.alertas&&estado.alertas.dados,'tickets'); }catch(e){}
-  try{ poda(estado.triagem&&estado.triagem.dados,'itens'); }catch(e){}   // 🧟 Fila de triagem (20i)
+  try{ const tr=estado.triagem; if(tr){ poda(tr.dados,'itens'); poda(tr.todos,'itens'); } }catch(e){}   // 🧟 Fila de triagem (20i)
   try{ poda(estado.analytics&&estado.analytics.dados,'abertos'); }catch(e){}
   try{ const gp=estado.gp; if(gp){ poda(gp.dados,'abertos'); Object.keys(gp.cache||{}).forEach(c=>poda(gp.cache[c]&&gp.cache[c].dados,'abertos')); } }catch(e){}
   try{ const sr=estado.sr; if(sr){ poda(sr.dados,'itens'); Object.keys(sr.cache||{}).forEach(c=>poda(sr.cache[c]&&sr.cache[c].dados,'itens')); } }catch(e){}
@@ -496,10 +496,12 @@ function tkCampoDaLista(u){
 function tkFiltraResposta(u, r){
   let campo=''; try{ campo=tkCampoDaLista(u); }catch(e){}
   if(!campo||!r||!r.ok) return r;
-  const m=tkLe().m; if(!Object.keys(m).length) return r;
+  const m=tkLe().m; const tg=typeof trgMemPoe==='function'&&Object.keys(trgMemLe()).length>0;   // 🧟 a classificação que o servidor confirmou há pouco (20i)
+  if(!tg&&!Object.keys(m).length) return r;
   return r.clone().json().then(j=>{
-    if(!j||!Array.isArray(j[campo])||!j[campo].some(t=>t&&m[t.k])) return r;
-    j[campo]=j[campo].filter(t=>!(t&&m[t.k]));
+    if(!j||!Array.isArray(j[campo])) return r;
+    const morto=j[campo].some(t=>t&&m[t.k]); if(morto) j[campo]=j[campo].filter(t=>!(t&&m[t.k]));
+    if(!(tg&&trgMemPoe(u,j[campo]))&&!morto) return r;
     const h=new Headers(r.headers); h.delete('content-length'); h.delete('content-encoding');
     return new Response(JSON.stringify(j), { status:r.status, statusText:r.statusText, headers:h });
   }, ()=>r);
@@ -543,6 +545,7 @@ function tempoPrecisaReler(){
 function horasDepoisDe(em){ const h=tkLe().h; return !!h && (Number(em)||0) < h; }
 // Resposta de um POST /api/transicao (chamado pelo embrulho do fetch, ANTES de a tela continuar).
 function tkDepoisDaTransicao(j){
+  try{ if(typeof trgMemDaResposta==='function') trgMemDaResposta(j); }catch(e){}   // 🧟 inclusive o 409 `mudou`, que traz o que o ticket tem agora
   if(!j||j.ok!==true||!j.issue) return;
   if(!j.transicoes){ try{ if(typeof apTrInvalida==='function') apTrInvalida(j.issue); }catch(e){} }   // ⚡ o status pode ter mudado: a lista de opções em cache (13) sai
   if(j.excluido) tkSaiu(j.issue);

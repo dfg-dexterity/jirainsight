@@ -7,7 +7,8 @@ import vm from 'node:vm';
 import { criaJiraTriagem, transicoesDe, doc, paragrafo, DESCR, interpretaJql } from './triagem-falso.mjs';
 import { criaSbFalso } from './sb-falso.mjs';
 
-mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-25T15:00:00-03:00') });
+const AGORA = Date.parse('2026-12-25T15:00:00-03:00');
+mock.timers.enable({ apis: ['Date'], now: AGORA });
 const HOJE = '2026-12-25';
 const trg = await import('../api/_lib/triagem.js').catch(() => ({}));
 const { bqParseComentario } = await import('../api/_lib/bloqueios.js');
@@ -31,6 +32,7 @@ beforeEach(() => {
   cfg({ gestores: ['acc-gestor'] });
   for (const k of Object.keys(trg.TRG_DEPS || {})) delete trg.TRG_DEPS[k];
   if (trg.TRG_DEPS) trg.TRG_DEPS.espera = async () => {};
+  if (trg.trgZera) trg.trgZera(); mock.timers.setTime(AGORA);
 });
 const cfg = (data) => sb.rows.set('default', { id: 'default', data, updated_at: '2026-12-25T00:00:00Z' });
 
@@ -44,6 +46,7 @@ const le = (query = {}) => chama(vencimentos, { query: { triagem: '1', ...query 
 const envia = (issue, triagem) => chama(transicao, { method: 'POST', body: { issue, triagem, email: 'gestor@exemplo.invalid', token: 'da-pessoa' } });
 const T = (key, x) => jira.semeia({ key, ...x });
 const escritas = () => jira.estado.registro.filter((p) => p.metodo !== 'GET' && !p.caminho.endsWith('/search/jql'));
+const FIM = { acao: 'encerrar', destino: 'concluir', texto: 'Entregue em outro ticket.' };
 const passos = () => jira.estado.registro.map((p) => `${p.metodo} ${p.caminho.replace('/rest/api/3', '').replace(/\/issue\/[^/]+/, '/issue')}`);
 const textoDe = (adf) => adf.content.map((p) => p.content.map((c) => c.text).join('')).join('\n');
 
@@ -90,6 +93,14 @@ test('trgDescLen: vazia, só o modelo e texto de verdade', () => {
   assert.equal(n({ type: 'doc', content: [{ type: 'bulletList', content: [{ type: 'listItem', content: [paragrafo('primeiro item')] }] }] }), 13);
 });
 
+test('trgDescLen: só um cartão de link (inline, em bloco ou incorporado) já é descrição, mesmo com endereço curto', () => {
+  for (const type of ['blockCard', 'embedCard']) for (const url of ['https://x.co/ab', 'https://exemplo.invalid/wiki/spaces/X/pages/123/Especificacao-funcional']) {
+    assert.ok(trg.trgDescLen(doc({ type, attrs: { url } })) >= trg.TRG_DESC_MIN, `${type} ${url}`);
+  }
+  assert.ok(trg.trgDescLen(doc({ type: 'paragraph', content: [{ type: 'inlineCard', attrs: { url: 'https://x.co/ab' } }] })) >= trg.TRG_DESC_MIN);
+  assert.equal(trg.trgDescLen(doc({ type: 'paragraph', content: [] })), 0);
+});
+
 test('sinais, sugestão, entra na fila e fora da cobrança', () => {
   const t = (x) => { const y = { respId: 'a', descLen: 80, stFaixa: 0, statCat: 'indeterminate', tg: null, ...x }; y.sinais = trg.trgSinais(y); return y; };
   assert.deepEqual(t({}).sinais, []);
@@ -130,12 +141,26 @@ test('trgEscolheTransicao: concluir nunca cancela, cancelar só com o destino, f
   assert.equal(trg.trgEscolheTransicao(cop, 'outro'), null);
 });
 
-test('trgLabelsDesejadas: só mexe nos rótulos que começam por triagem-', () => {
+test('trgEscolheTransicao: só conclui sozinho num status de nome claramente de conclusão; o resto é escolha da pessoa', () => {
+  const tr = (id, nome, para) => ({ id, nome, para, categoria: 'done' }); const e = (l, d = 'concluir') => { const t = trg.trgEscolheTransicao(l, d); return t && t.id; };
+  assert.equal(e([tr('1', 'Não será feito', 'Não será feito'), tr('2', 'Concluir', 'Concluído')]), '2');
+  assert.equal(e([tr('9', 'Duplicado', 'Duplicado'), tr('2', 'Encerrar', 'Encerrado')]), '2');
+  assert.equal(e([tr('1', 'Feito', 'Feito'), tr('2', 'Concluir sem validação', 'Concluído')]), '2');
+  for (const s of ['Concluído', 'Concluída', 'CONCLUIDO', 'Itens concluídos', 'Feito', 'Done', 'Encerrado', 'Finalizada', 'Resolvido', 'Fechado', 'Closed']) assert.equal(e([tr('7', 'Avançar', s)]), '7', s);
+  for (const s of ['Reprovado', 'Não será feito', 'Não concluído', 'Duplicado', 'Rejeitado', 'Cancelado', 'Ganha', 'Perdida', 'No ar', 'Arquivado', "Won't Do", 'Not done', 'Efeito']) assert.equal(e([tr('7', 'Avançar', s)]), null, s);
+  for (const n of ['Cancelar', 'Reprovar', 'Marcar como duplicado']) assert.equal(e([tr('7', n, 'Concluído')]), null, n);
+  assert.equal(e([tr('7', 'Concluir', 'Ganha')]), null);                                  // quem manda é o status, não o nome do botão
+  assert.equal(e([tr('7', 'Cancelar', 'Concluído')], 'cancelar'), null); assert.equal(e([tr('7', 'Cancelar', 'Cancelada')], 'cancelar'), '7');
+});
+
+test('trgLabelsDesejadas: só mexe nos rótulos desta função; `triagem-*` de outro uso não é tocado', () => {
   const d = trg.trgLabelsDesejadas;
   const l = ['cliente', 'triagem-fantasma', 'triagem-revisar-2026-12-01', 'Triagem-x', 'faturado'];
   assert.deepEqual(d(l, { m: 'backlog', rev: '2027-01-15' }), { add: ['triagem-backlog', 'triagem-revisar-2027-01-15'], remove: ['triagem-fantasma', 'triagem-revisar-2026-12-01'] });
   assert.deepEqual(d(l, null), { add: [], remove: ['triagem-fantasma', 'triagem-revisar-2026-12-01'] });
   assert.deepEqual(d(['a', 'triagem-backlog', 'triagem-revisar-2027-01-15'], { m: 'backlog', rev: '2027-01-15' }), { add: [], remove: [] });
+  const alheios = ['triagem', 'triagem-n1', 'triagem-comercial', 'triagem-revisar', 'triagem-revisar-amanha', 'triagem-fantasmas'];
+  assert.deepEqual(d(alheios, null), { add: [], remove: [] }); assert.deepEqual(d(alheios, { m: 'backlog', rev: '2027-01-15' }).remove, []);
 });
 
 test('trgValida: o que é aceito e o que é recusado', () => {
@@ -213,7 +238,7 @@ test('leitura: candidatos ∪ classificados, ordem por horas, sinais, faixas e c
   assert.deepEqual(meta.semResp, { n: 1, seg: 7200 }); assert.equal(meta.admin, 1);
   assert.deepEqual(meta.porMotivo, { fantasma: 1, esquecido: 0, despriorizado: 1, backlog: 0 });
   assert.deepEqual(meta.porSinal, { 'sem-resp': 1, 'sem-desc': 1, 'st-parado': 3, revisao: 1 });
-  assert.deepEqual([meta.dias, meta.ignora, meta.truncado, meta.hoje], [30, ['2026-12-21'], { cand: false, class: false, faixas: false }, HOJE]);
+  assert.deepEqual([meta.dias, meta.ignora, meta.truncado, meta.fora, meta.hoje], [30, ['2026-12-21'], { cand: false, class: false, faixas: false }, { cand: 0, class: 0 }, HOJE]);
   assert.equal(projetos.AAA.nome, 'Projeto AAA');
 });
 
@@ -250,6 +275,52 @@ test('leitura: paginação e teto — corta os de menos horas, avisa e não deix
   const { itens, meta } = (await le()).corpo;
   assert.equal(itens.length, 600); assert.deepEqual([itens[0].k, itens[599].k], ['AAA-640', 'AAA-41']);
   assert.deepEqual(meta.truncado, { cand: true, class: false, faixas: true }); assert.equal(meta.fila.n, 600);
+  assert.deepEqual(meta.fora, { cand: 40, class: 0 });                                     // quantos ficaram de fora
+  cacheClear(''); jira.estado.intercepta = (m, c) => (c.endsWith('/approximate-count') ? [500, {}] : null);
+  const r = await le(); assert.equal(r.status, 200); assert.deepEqual([r.corpo.itens.length, r.corpo.meta.fora], [600, { cand: null, class: 0 }]);   // não deu para contar ≠ zero
+});
+
+test('leitura: os já decididos não ocupam o lugar de quem falta triar (600 classificados com mais horas)', async () => {
+  for (let i = 1; i <= 640; i += 1) T(`AAA-${i}`, { seg: i * 600, resp: null, labels: i > 40 ? ['x', 'triagem-backlog', 'triagem-revisar-2027-03-01'] : (i > 20 ? ['cliente'] : []) });
+  const { itens, meta } = (await le()).corpo;
+  assert.equal(meta.fila.n, 40); assert.equal(itens.length, 640); assert.deepEqual([meta.truncado.cand, meta.truncado.class, meta.fora], [false, false, { cand: 0, class: 0 }]);
+});
+
+test('leitura: a revisão vencida continua na fila (vem pela busca dos classificados)', async () => {
+  T('AAA-1', { labels: ['triagem-despriorizado', 'triagem-revisar-2026-12-20'], resp: null });
+  assert.deepEqual((await le()).corpo.itens.map((t) => [t.k, t.naFila, t.sinais]), [['AAA-1', true, ['sem-resp', 'st-parado', 'revisao']]]);
+});
+
+test('leitura feita logo depois de uma escrita não fica no cache como se fosse boa', async () => {
+  T('AAA-1', { resp: null }); const buscas = () => jira.pedidos('POST', /search\/jql$/).length;
+  const atrasada = () => { jira.estado.intercepta = (m, c, corpo, segue) => { if (!c.endsWith('/search/jql')) return null; const x = segue(); x[1].issues.forEach((i) => { i.fields = { ...i.fields, labels: [] }; }); return x; }; };
+  const naFila = async () => ((await le()).corpo.itens.find((t) => t.k === 'AAA-1') || {}).naFila;
+  for (const marcas of [true, false]) {
+    cacheClear(''); marcasZeraMemo(); trg.trgZera(); jira.estado.intercepta = null; sb.falhar = marcas ? null : () => true;
+    await envia('AAA-1', { acao: 'limpar' }); trg.trgZera(); mock.timers.tick(120000); cacheClear(''); marcasZeraMemo();
+    assert.equal(await naFila(), true); const n0 = buscas(); await naFila(); assert.equal(buscas(), n0, 'sem escrita recente, a segunda leitura vem do cache');
+    assert.equal((await envia('AAA-1', { acao: 'classificar', motivo: 'backlog' })).corpo.ok, true);
+    atrasada(); mock.timers.tick(16000); marcasZeraMemo(); assert.equal(await naFila(), true);                    // a busca do Jira ainda não viu o rótulo
+    jira.estado.intercepta = null; mock.timers.tick(4000); marcasZeraMemo(); assert.equal(await naFila(), false, `marcas ${marcas}`);   // a leitura velha não foi guardada
+  }
+});
+
+test('leitura que falhou no meio: a tentativa seguinte só refaz a busca que faltou; escrita ou 2 minutos recomeçam do zero', async () => {
+  semeiaFila(); let ruim = true; const buscas = () => jira.pedidos('POST', /search\/jql$/).length;
+  jira.estado.intercepta = async (m, c, corpo) => { if (!ruim || !/ labels in/.test((corpo || {}).jql || '')) return null; await new Promise((r) => { setTimeout(r, 60); }); return [500, {}]; };
+  const falha = async () => { ruim = true; assert.ok((await le({ nocache: '1' })).status >= 500); ruim = false; const n = buscas(); return async () => { const r = await le({ nocache: '1' }); assert.equal(r.corpo.itens.length, 8); return buscas() - n; }; };
+  assert.equal(await (await falha())(), 1);                                                  // eram 5 buscas
+  assert.equal(await (async () => { const n = buscas(); await le({ nocache: '1' }); return buscas() - n; })(), 5);   // leitura completa não deixa sobra
+  let de = await falha(); mock.timers.tick(121000); assert.equal(await de(), 5);
+  de = await falha(); await envia('AAA-1', { acao: 'limpar' }); assert.equal(await de(), 5);
+  de = await falha(); sb.rows.set('marcas_listas', { id: 'marcas_listas', data: { em: Date.now() } }); marcasZeraMemo(); assert.equal(await de(), 5);   // escrita de outra instância
+});
+
+test('listas: ticket com dois motivos vem marcado, e classificar de novo deixa um só', async () => {
+  const t = T('AAA-1', { labels: ['cliente', 'triagem-fantasma', 'triagem-revisar-2027-01-24', 'triagem-despriorizado', 'triagem-revisar-2027-03-01'] }); T('AAA-2', { labels: ['triagem-backlog', 'triagem-revisar-2027-01-24'] });
+  const de = Object.fromEntries((await le()).corpo.itens.map((x) => [x.k, x.tg])); assert.deepEqual(de, { 'AAA-1': { m: 'fantasma', rev: '2027-01-24', vencida: false, multi: true }, 'AAA-2': { m: 'backlog', rev: '2027-01-24', vencida: false } });
+  assert.equal((await envia('AAA-1', { acao: 'classificar', motivo: 'fantasma', revisar: '2027-01-24', base: { m: 'fantasma', rev: '2027-01-24' } })).corpo.ok, true);
+  assert.deepEqual(t.labels, ['cliente', 'triagem-fantasma', 'triagem-revisar-2027-01-24']);
 });
 
 test('listas de abertos: `tg` só em quem tem rótulo de triagem, mesmo depois do 10º rótulo; o resto do ticket não muda', async () => {
@@ -300,6 +371,40 @@ test('classificar: outra pessoa decidiu antes = 409 `mudou` com o valor atual e 
   assert.equal((await envia('AAA-1', { acao: 'limpar', base: { m: 'backlog', rev: '2027-04-01' } })).status, 409); assert.equal(escritas().length, 0);
 });
 
+test('classificar e encerrar: `mudou` diz o que o ticket tem agora e nunca acusa outra pessoa', async () => {
+  const t = T('AAA-1', { labels: ['triagem-despriorizado', 'triagem-revisar-2027-03-01'] });
+  for (const lote of [{}, { lote: true }]) for (const base of [null, { m: 'despriorizado', rev: '2027-02-01' }]) {
+    const r = await envia('AAA-1', { ...FIM, ...lote, base });
+    assert.deepEqual([r.status, r.corpo.codigo, r.corpo.atual], [409, 'mudou', { m: 'despriorizado', rev: '2027-03-01' }]); assert.ok(!/outra pessoa/i.test(r.corpo.erro));
+  }
+  assert.ok(!/outra pessoa/i.test((await envia('AAA-1', { acao: 'classificar', motivo: 'backlog', base: null })).corpo.erro)); assert.ok(!/outra pessoa/i.test((await envia('AAA-1', { acao: 'limpar', base: { m: 'backlog', rev: '' } })).corpo.erro));
+  assert.equal(escritas().length, 0); assert.deepEqual([t.status, t.labels.length], ['Em andamento', 2]);
+  assert.equal((await envia('AAA-1', { ...FIM, base: { m: 'despriorizado', rev: '2027-03-01' } })).corpo.status.nome, 'Concluído');   // mandou de novo, com o que o ticket tem
+  assert.equal((await envia('AAA-1', { ...FIM, base: null })).corpo.ja, true);                                                       // repetição depois de encerrado não é `mudou`
+});
+
+test('duas pessoas classificando ao mesmo tempo: fica UM motivo, e só quem ficou recebe "feito"', async () => {
+  let semente = 7; const acaso = () => { semente = (semente * 1103515245 + 12345) % 2147483648; return semente / 2147483648; };
+  const pausa = (n) => new Promise((r) => { setTimeout(r, n); }); trg.TRG_DEPS.espera = () => pausa(40);
+  const ANA = { acao: 'classificar', motivo: 'fantasma', revisar: '2027-04-01', base: null }; const GIL = { acao: 'classificar', motivo: 'despriorizado', texto: 'Cliente pediu para esperar.', revisar: '2027-03-01', base: null };
+  for (let i = 1; i <= 24; i += 1) {
+    const k = `AAA-${i}`; const t = T(k, { labels: ['cliente'] }); let lidos = 0; let solta; const juntos = new Promise((r) => { solta = r; });
+    jira.estado.intercepta = async (m, c) => { if (m === 'GET' && c.endsWith(`/issue/${k}`) && lidos < 2) { lidos += 1; if (lidos === 2) solta(); await juntos; } await pausa(Math.floor(acaso() * 6)); return null; };
+    const [a, g] = (await Promise.all([envia(k, ANA), envia(k, GIL)])).map((r) => r.corpo);
+    const motivos = t.labels.filter((l) => !l.startsWith('triagem-revisar-') && l !== 'cliente'); assert.equal(motivos.length, 1, `${i}: ${t.labels}`); assert.equal(t.labels.length, 3, `${i}: ${t.labels}`);
+    const ficou = motivos[0] === 'triagem-fantasma' ? a : g; const outro = ficou === a ? g : a;
+    assert.equal(ficou.ok, true, `${i}: ${JSON.stringify(ficou)}`); if (!outro.ok) assert.deepEqual([outro.codigo, outro.atual], ['mudou', ficou.tg]);
+    assert.ok(t.comentarios.length <= 1);
+  }
+});
+
+test('rótulo `triagem-*` de outro uso sobrevive a classificar, limpar e encerrar', async () => {
+  const t = [1, 2, 3, 4].map((i) => T(`AAA-${i}`, { labels: ['triagem-comercial', ...(i === 2 ? ['triagem-fantasma', 'triagem-revisar-2027-01-10'] : [])] }));
+  await envia('AAA-1', { acao: 'classificar', motivo: 'fantasma', base: null }); await envia('AAA-2', { acao: 'limpar', base: { m: 'fantasma', rev: '2027-01-10' } }); await envia('AAA-3', FIM);
+  const r = await envia('AAA-4', { acao: 'limpar', base: null });
+  assert.deepEqual(t.map((x) => x.labels), [['triagem-comercial', 'triagem-fantasma', 'triagem-revisar-2027-01-24'], ['triagem-comercial'], ['triagem-comercial'], ['triagem-comercial']]); assert.equal(r.corpo.ja, true);
+});
+
 test('comentário em projeto AMS sai como nota interna; categoria ilegível = não comenta e avisa', async () => {
   const d = { acao: 'classificar', motivo: 'fantasma', texto: 'sem retorno' };
   const t = T('AMS-1', {}); jira.estado.projetos.AMS = { nome: 'Acme AMS', categoria: 'Dexterity - AMS' };
@@ -348,7 +453,6 @@ test('limpar: tira só os rótulos da triagem, sem comentário; sem nenhum = `ja
   assert.equal((await envia('AAA-1', { acao: 'limpar', base: { m: 'backlog', rev: '2027-03-01' } })).corpo.ja, true);
 });
 
-const FIM = { acao: 'encerrar', destino: 'concluir', texto: 'Entregue em outro ticket.' };
 test('encerrar: ordem das chamadas, status relido, comentário e rótulos', async () => {
   const t = T('AAA-1', { labels: ['cliente', 'triagem-esquecido', 'triagem-revisar-2026-12-01'] });
   const r = await envia('AAA-1', FIM);
@@ -367,6 +471,23 @@ test('encerrar: fluxo sem o destino devolve as transições; repetir com uma del
   T('AAA-2', { fluxo: 'SEM_CONCLUIR', status: 'A fazer' });
   for (const id of ['999', '11']) { const x = await envia('AAA-2', { ...FIM, transitionId: id }); assert.equal(x.status, 400); } assert.equal(escritas().length, 0);
   assert.equal((await envia('AAA-1', { ...FIM, transitionId: '101' })).corpo.status.nome, 'Cancelado');
+});
+
+test('encerrar: proposta (Ganha/Perdida) e marketing (No ar) não são encerrados no chute — a pessoa escolhe o status', async () => {
+  const pv = T('PV-1', { fluxo: 'PV' }); const mkt = T('MKT-1', { fluxo: 'MKT' });
+  let r = await envia('PV-1', FIM); assert.deepEqual([r.corpo.codigo, r.corpo.transicoes.map((x) => x.para)], ['sem-transicao', ['Ganha', 'Perdida']]);
+  r = await envia('MKT-1', FIM); assert.deepEqual([r.corpo.codigo, r.corpo.transicoes.map((x) => x.para)], ['sem-transicao', ['No ar']]);
+  assert.equal(escritas().length, 0); assert.deepEqual([pv.status, mkt.status], ['Em andamento', 'Em andamento']);
+  assert.equal((await envia('PV-1', { ...FIM, transitionId: '71' })).corpo.status.nome, 'Perdida'); assert.equal((await envia('MKT-1', { ...FIM, transitionId: '81' })).corpo.status.nome, 'No ar');
+});
+
+test('conferir com `destinos`: diz para onde o encerrar levaria, sem escrever; sem as transições não inventa', async () => {
+  T('AAA-1', {}); T('PV-1', { fluxo: 'PV' }); T('AAA-2', { status: 'Concluído' });
+  const d = async (k) => (await envia(k, { acao: 'conferir', destinos: true })).corpo;
+  let r = await d('AAA-1'); assert.deepEqual([r.destinos.concluir.para, r.destinos.cancelar.para, r.transicoes.map((x) => x.para)], ['Concluído', 'Cancelado', ['Cancelado', 'Concluído']]);
+  r = await d('PV-1'); assert.deepEqual([r.destinos, r.transicoes.map((x) => x.para)], [{ concluir: null, cancelar: null }, ['Ganha', 'Perdida']]);
+  assert.ok(!('destinos' in await d('AAA-2'))); jira.estado.intercepta = (m, c) => (c.endsWith('/transitions') ? [500, {}] : null);
+  r = await d('AAA-1'); assert.deepEqual([r.ok, 'destinos' in r], [true, false]); assert.equal(escritas().length, 0);
 });
 
 test('encerrar: recusa do Jira, resposta duvidosa e 401 depois da transição', async () => {

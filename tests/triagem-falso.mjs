@@ -23,6 +23,13 @@ export const FLUXOS = {
   SO_CONCLUIR: {
     status: { 'A fazer': 'new', Feito: 'done' }, t: { 41: ['Feito', 'Feito'] }, saidas: { 'A fazer': [41], Feito: [] },
   },
+  // os dois casos reais em que "encerrado" não quer dizer "concluído" (conferidos no Jira): propostas e marketing
+  PV: {
+    status: { 'Em andamento': 'indeterminate', Ganha: 'done', Perdida: 'done' }, t: { 61: ['Fechar', 'Ganha'], 71: ['Fechar como perdida', 'Perdida'] }, saidas: { 'Em andamento': [61, 71], Ganha: [], Perdida: [] },
+  },
+  MKT: {
+    status: { 'Em andamento': 'indeterminate', 'No ar': 'done' }, t: { 81: ['Publicar', 'No ar'] }, saidas: { 'Em andamento': [81], 'No ar': [] },
+  },
 };
 export const transicoesDe = (fluxo, status) => (FLUXOS[fluxo].saidas[status] || []).map((id) => {
   const [nome, para] = FLUXOS[fluxo].t[id];
@@ -61,6 +68,8 @@ export function interpretaJql(jql) {
     if (campo === 'duedate' && op === 'IS') { come('EMPTY'); return (t) => !t.venc; }
     if (campo === 'duedate' && op === '<=') { const v = val(); return (t) => !!t.venc && t.venc <= v; }
     if (campo === 'created' && op === '<=') { const a = ms(val()); return (t) => Date.parse(t.criado) <= a; }
+    if (campo === 'labels' && op === 'IS') { come('EMPTY'); return (t) => !t.labels.length; }
+    if (campo === 'labels' && op === 'NOT') { come('IN'); const l = lista(); return (t) => t.labels.length > 0 && !t.labels.some((x) => l.includes(x)); }   // como no Jira: quem não tem rótulo NÃO entra
     if (campo === 'labels' && op === 'IN') { const l = lista(); return (t) => t.labels.some((x) => l.includes(x)); }
     if (campo === 'project' && op === 'IN') { const l = lista(); return (t) => l.includes(t.project); }
     if (campo === 'resolution' && op === 'IS') { come('NOT'); come('EMPTY'); return () => false; }
@@ -99,6 +108,7 @@ export async function criaJiraTriagem() {
       const pag = l.slice(ini, ini + n).map(issueDe).map((x) => ({ ...x, fields: Object.fromEntries(Object.entries(x.fields).filter(([k]) => !corpo.fields || corpo.fields.includes(k))) }));
       return [200, { issues: pag, isLast: ini + n >= l.length, ...(ini + n < l.length ? { nextPageToken: String(ini + n) } : {}) }];
     }
+    if (metodo === 'POST' && c === '/rest/api/3/search/approximate-count') { try { return [200, { count: [...estado.tickets.values()].filter(interpretaJql(corpo.jql).f).length }]; } catch (e) { return erro(400, e.message); } }
     if (c === '/rest/api/3/myself') return [200, estado.eu];
     if (c === '/rest/api/3/field') return [200, []];
     let m = /^\/rest\/api\/3\/project\/([^/]+)$/.exec(c);

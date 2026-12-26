@@ -325,20 +325,21 @@ function renderGp(){
   const pessoas=`<div class="card full gp-pessoas"><h2>👥 Por pessoa <span>pior caso primeiro · ${todosP.length} pessoa(s) com pendência</span></h2>${pessoasHTML||'<div class="gp-vazio">✓ Ninguém com pendência no escopo.</div>'}</div>`;
   // Blocos 1–7: cada um agrupado por pessoa.
   const multi=!c.keys||c.keys.length>1;
-  const linha=(t,met,cls)=>`<div class="gp-row"><div class="gp-c-k"><a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener">${esc(t.k)} ↗</a>${typeof bqSeloHTML==='function'?' '+bqSeloHTML(t.k):''}</div>
+  const linha=(t,met,cls,acoes)=>`<div class="gp-row"><div class="gp-c-k"><a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener">${esc(t.k)} ↗</a>${typeof bqSeloHTML==='function'?' '+bqSeloHTML(t.k):''}</div>
     <div class="gp-c-res" title="${escA(t.resumo||'')}">${esc(t.resumo||'—')}</div>
     <div class="gp-c-st"><span class="badge">${esc(t.status||t.resol||'—')}</span>${typeof trgSeloHTML==='function'?trgSeloHTML(t):''}${multi?` <span class="badge" data-tip="${escA(t.p)}">${esc(projNome(t.p))}</span>`:''}</div>
     <div class="gp-c-m ${cls||''}">${met}</div>
-    <div class="gp-c-acao"><button class="gp-mini" data-gx-det="${escA(t.k)}" data-tip="Ficha completa do ticket (descrição, comentários, horas) sem abrir o Jira">🔍</button></div></div>`;
+    <div class="gp-c-acao"><button class="gp-mini" data-gx-det="${escA(t.k)}" data-tip="Ficha completa do ticket (descrição, comentários, horas) sem abrir o Jira">🔍</button>${acoes||''}</div></div>`;
   const grupo=(g,col,fn)=>`<div class="gp-pessoa"><div class="gp-pessoa-h">👤 ${esc(g.nome)} <span class="badge">${g.itens.length}</span>${g.a!=='__sem__'?` <button class="lnk-ficha" data-gp-msg="${escA(g.a)}" data-tip="Copiar a mensagem de cobrança desta pessoa">📋 mensagem</button>`:''}</div>
     <div class="gp-tab"><div class="gp-tab-h"><div>Ticket</div><div>Resumo</div><div>Status</div><div>${esc(col)}</div><div></div></div>${g.itens.map(fn).join('')}</div></div>`;
   const bloco=(id2,tit,sub2,n,delta,corpo)=>`<div class="card full gp-bloco" id="gp-${id2}"><h2>${tit} <span class="gp-n">${n}</span>${delta}<span>${sub2}</span></h2>${corpo||'<div class="gp-vazio">✓ nada aqui.</div>'}</div>`;
   const porPessoa=(lista,peso,col,fn)=>gpPorPessoa(lista,peso).map(g=>grupo(g,col,fn)).join('');
   const b1=bloco('b1','⏰ Vencidos por pessoa','vencimento no passado, ainda aberto',c.b.vencidos.length,gpDelta(c.b.vencidos.length,ant.vencidos),
     porPessoa(c.b.vencidos,(t)=>gpDiasDesde(c.hoje,t.venc)||0,'Atraso',(t)=>linha(t,`${gpDiasDesde(c.hoje,t.venc)}d · venceu ${esc(alxDataBR(t.venc))}`,'gp-sev')));
-  const triar=c.b.parados.length&&typeof trgVai==='function'?`<span class="gp-triar"> · <button type="button" class="lnk-ficha" data-trg-ir="${escA(c.keys&&c.keys.length===1?c.keys[0]:'')}" title="Abre a 🧟 Fila de triagem: diga por que cada ticket está parado e quando revisar">🧟 triar</button></span>`:'';
+  const triar=c.b.parados.length&&typeof trgVai==='function'?`<span class="gp-triar"> · <button type="button" class="lnk-ficha" data-trg-ir="${escA(c.keys&&c.keys.length===1?c.keys[0]:'')}" title="A fila mostra quem está sem responsável, sem descrição ou com o STATUS parado há 30 dias ou mais: um ticket desta lista pode não estar lá. Para decidir sobre um destes, use o 🧟 triar da linha.">abrir a 🧟 Fila de triagem</button></span>`:'';
+  const triarUm=(t)=>typeof trgAbre==='function'?` <button type="button" class="gp-mini gp-triar" data-trg-abre="${escA(t.k)}" title="Diga aqui mesmo por que ${escA(t.k)} está parado e quando revisar">🧟 triar</button>`:'';
   const b2=bloco('b2',`🧊 Parados há ≥ ${c.N} dias`,`em andamento/aguardando sem nenhuma movimentação no Jira${triar}`,c.b.parados.length,gpDeltaParados(c,c.b.parados.length),
-    porPessoa(c.b.parados,(t)=>c.up(t),'Parado há',(t)=>linha(t,`${c.up(t)>=999?'?':c.up(t)+'d'} sem atualização`,'')));
+    porPessoa(c.b.parados,(t)=>c.up(t),'Parado há',(t)=>linha(t,`${c.up(t)>=999?'?':c.up(t)+'d'} sem atualização`,'',triarUm(t))));
   const b2l=c.b.deLado.length?`<details class="card full gp-bloco" id="gp-delado"><summary><b>⏸ Postos de lado</b> <span class="badge">${c.b.deLado.length}</span> <span class="muted small">fora da contagem e da cobrança dos parados até a data de revisão</span></summary>
     <div class="gp-tab"><div class="gp-tab-h"><div>Ticket</div><div>Resumo</div><div>Status</div><div>Revisar em</div><div></div></div>${c.b.deLado.map(t=>linha(t,`${esc(dataBR(t.tg.rev))} · ${esc(t.resp||'sem responsável')}`,'')).join('')}</div></details>`:'';
   const b3=bloco('b3','⏳ Vencem em até 7 dias sem movimento',`vencimento até ${esc(dataBR(somaDias(c.hoje,7)))} e ≥ ${c.N} dias sem atualização`,c.b.vencem.length,'',

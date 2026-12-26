@@ -7,10 +7,11 @@
 // ---------------------------------------------------------------------------------------
 // FORMATO v1 NO JIRA
 // ---------------------------------------------------------------------------------------
-//   Rótulos (no máximo um de motivo e um de revisão; só os que começam por `triagem-` entram ou saem, sempre por add/remove):
+//   Rótulos (no máximo um de motivo e um de revisão; SÓ ESTES entram ou saem, sempre por add/remove — outro `triagem-*` que alguém use não é tocado):
 //     triagem-fantasma · triagem-esquecido · triagem-despriorizado · triagem-backlog          o motivo
 //     triagem-revisar-AAAA-MM-DD                                                              quando volta para a fila
 //   `trgDeLabels(labels, hoje)` → null | {m, rev, vencida, multi}. Rótulo `triagem-*` desconhecido é ignorado; só a revisão, sem motivo = null.
+//   Dois motivos ou duas datas (duas pessoas ao mesmo tempo, edição à mão) = `multi:true`: as listas avisam e a próxima classificação deixa um só.
 //   Comentário (um parágrafo ADF por linha, sem emoji com seletor de variação no marcador):
 //     🧟 Triagem · ⏸ Despriorizado            (encerrar: "🧟 Triagem · ✅ Encerrado")
 //     Revisar em: 15/01/2027                   (só ao classificar)
@@ -22,23 +23,29 @@
 // ---------------------------------------------------------------------------------------
 // LEITURA — GET /api/vencimentos?triagem=1[&dias=30|90|180][&projetos=A,B][&nocache=1]   (`trgLe`)
 // ---------------------------------------------------------------------------------------
-//   Candidatos (abertos com horas e ao menos um sinal, os de mais horas primeiro, teto TRG_MAX) ∪ classificados (os 4 rótulos), e uma busca por faixa
-//   (30/90/180) para dizer há quanto tempo o status não muda. "Sem mudar de status" é JQL em lote (`trgJqlSemMudanca`): nenhum histórico é lido ticket a
+//   Candidatos (abertos com horas, ao menos um sinal e SEM rótulo de motivo, os de mais horas primeiro, teto TRG_MAX) ∪ classificados (os 4 rótulos,
+//   vencidos ou não), e uma busca por faixa (30/90/180) para dizer há quanto tempo o status não muda. Cortou no teto → `meta.fora` diz quantos ficaram
+//   de fora (contagem aproximada do Jira; null = não deu para contar). "Sem mudar de status" é JQL em lote (`trgJqlSemMudanca`): nenhum histórico é lido ticket a
 //   ticket. TRG_IGNORA_PADRAO = dias em que uma migração de fluxo mudou o status de muitos tickets de uma vez (21/12/2026: ~1.500) — a mudança
 //   daquele dia não conta. Migração nova = acrescentar o dia aqui ou em TRIAGEM_IGNORA_DIAS (lista de datas, troca o padrão).
-//   Falhou uma busca, falha a leitura inteira (nunca "fila vazia"). Administrativo (reunião, rotina, não faturável, ausência; projeto ITPR/ARQ; rótulo
+//   Falhou uma busca, falha a leitura inteira (nunca "fila vazia"); as buscas que terminaram ficam TRG_PARTE_MS na memória da instância e a tentativa
+//   seguinte só refaz as outras. Leitura que começou até TRG_ASSENTA_MS depois de uma escrita não fica no cache: a busca do Jira atrasa e a lista viria
+//   com a classificação antiga (a tela ainda reaplica por 10 min o que o servidor confirmou). Administrativo (reunião, rotina, não faturável, ausência; projeto ITPR/ARQ; rótulo
 //   `processo-administrativo`) vem com `admin:true` e fica fora dos contadores — `trgAdmin` é o ponto único dessa regra.
 //
 // ---------------------------------------------------------------------------------------
 // ESCRITA — POST /api/transicao {triagem:{acao, …}, issue, email, token}   (`trgEscreve`)
 // ---------------------------------------------------------------------------------------
-//   classificar {motivo, revisar?, texto?, base?}         lê → já está assim? → confere `base` → rótulos → comentário
-//   limpar      {base?}                                   lê → já está sem? → confere `base` → tira os `triagem-*`
-//   encerrar    {destino:'concluir'|'cancelar', texto, transitionId?, lote?}
-//                                                         lê → transições → transição → RELÊ o status → comentário → tira os `triagem-*`
-//   conferir    {}                                        só lê (status + rótulos); nunca escreve
+//   classificar {motivo, revisar?, texto?, base?}         lê → já está assim? → confere `base` → rótulos → RELÊ (deixa um motivo só) → comentário
+//   limpar      {base?}                                   lê → já está sem? → confere `base` → tira os rótulos da triagem
+//   encerrar    {destino:'concluir'|'cancelar', texto, base?, transitionId?, lote?}
+//                                                         lê → confere `base` → transições → transição → RELÊ o status → comentário → tira os rótulos
+//   conferir    {destinos?}                               só lê (status + rótulos; com `destinos`, para onde o encerrar levaria); nunca escreve
 //   Sucesso: {ok:true, acao, issue, …}. Falha: {ok:false, codigo, erro}. Regras:
 //   • `base` = o que a tela mostrava (null ou {m, rev}); o ticket tem outro agora → 409 `mudou` + `atual`, nada escrito. Sem `base` = não confere.
+//     O texto nunca diz "outra pessoa": pode ter sido a própria, noutro aparelho.
+//   • Concluir só escolhe sozinho um STATUS de nome claramente de conclusão (Concluído, Feito, Done…) e sem palavra de negação ou cancelamento; Ganha,
+//     Perdida, No ar, Reprovado… → `sem-transicao` com a lista, e a pessoa escolhe (`transitionId`).
 //   • Repetir não duplica: rótulos já iguais, ou ticket já concluído → `ja:true`, zero escrita, zero comentário.
 //   • `jira-fora` e `rede` = NADA foi enviado (falhou a leitura): pode repetir. Escrita sem resposta clara (5xx, prazo, rede) → a lib RELÊ o ticket: valeu,
 //     segue; não dá para afirmar → `nao-confirmado`, que a tela só CONFERE, nunca repete.
@@ -47,12 +54,12 @@
 //   • 401 antes de qualquer escrita → `tokenInvalido` (a rota responde `precisaToken` e o painel repete); depois de uma escrita aceita, nunca.
 //   • `lote:true` → `autoriza(projeto)` decide antes de escrever (api/transicao.js: gestor, admin ou gerente DO projeto). É o que o servidor consegue
 //     saber: um pedido por ticket sem `lote` é o "encerrar um", que qualquer pessoa já podia fazer pela mudança de status.
-import { jiraSearchAll } from './util.js';
+import { jiraSearchAll, jiraBase, jiraAuthHeader } from './util.js';
 import { pedeJson, orcamento, ErroOrigem } from './rede.js';
 
 export const TRG_V = 1;
-export const TRG_PREFIXO = 'triagem-';
 const PRE_REV = 'triagem-revisar-';
+const RE_REV = /^triagem-revisar-\d{4}-\d{2}-\d{2}$/;
 // Na ordem em que valem quando há mais de um. revPadrao = dias até a revisão quando a pessoa não escolhe.
 export const TRG_MOTIVOS = [
   { m: 'fantasma', label: 'triagem-fantasma', ic: '👻', rot: 'Fantasma', revPadrao: 30 },
@@ -74,6 +81,9 @@ export const TRG_LABEL_ADMIN = 'processo-administrativo';
 export const TRG_ACOES = ['classificar', 'limpar', 'encerrar', 'conferir'];
 export const TRG_PRAZO_MS = 8000;        // cada pedido ao Jira na escrita
 export const TRG_ORCAMENTO_MS = 50000;   // a escrita inteira (a função tem 60 s)
+export const TRG_ASSENTA_MS = 60000;     // depois de uma escrita, por quanto tempo a busca do Jira pode vir atrasada
+export const TRG_PARTE_MS = 120000;      // por quanto tempo vale a busca terminada de uma leitura que falhou
+export const TRG_DESEMPATE_MS = 700;     // dois motivos ao mesmo tempo: quanto quem perde espera antes de reler
 const PAG = 100;
 
 // Trocáveis em teste: { agora():Date, espera(ms), busca(jiraSearchAll) }.
@@ -81,6 +91,7 @@ export const TRG_DEPS = {};
 const espera = (ms) => (TRG_DEPS.espera ? TRG_DEPS.espera(ms) : new Promise((r) => { setTimeout(r, ms); }));
 const FMT_SP = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' });
 export const trgHoje = () => FMT_SP.format(TRG_DEPS.agora ? TRG_DEPS.agora() : new Date());
+const agoraMs = () => (TRG_DEPS.agora ? TRG_DEPS.agora() : new Date()).getTime();
 
 // ---------------------------------------------------------------------------------------------------------------------------- datas
 const dataOk = (s) => {
@@ -106,8 +117,10 @@ export function trgDeLabels(labels, hoje) {
   const rev = revs[0] || '';   // duas datas (edição à mão): vale a mais próxima — volta antes para a fila, nunca depois
   return { m: ms[0].m, rev, vencida: !!rev && rev <= hoje, multi: ms.length > 1 || revs.length > 1 };
 }
-// O que as listas levam: {m, rev, vencida} ou null.
-export const trgDaLista = (labels, hoje) => { const t = trgDeLabels(labels, hoje); return t ? { m: t.m, rev: t.rev, vencida: t.vencida } : null; };
+// O que as listas levam: {m, rev, vencida[, multi]} ou null.
+export const trgDaLista = (labels, hoje) => { const t = trgDeLabels(labels, hoje); return t ? { m: t.m, rev: t.rev, vencida: t.vencida, ...(t.multi ? { multi: true } : {}) } : null; };
+/** Rótulo desta função? Os 4 motivos e `triagem-revisar-AAAA-MM-DD`; `triagem-n1`, `triagem-comercial` e qualquer outro são de quem os criou. */
+export const trgRotuloNosso = (l) => TRG_MOTIVOS.some((m) => m.label === l) || RE_REV.test(l);
 
 // Sigla da categoria do projeto (o porte de fatSiglaDe/relSiglaDe só para o que importa aqui: ITPR e ARQ; as outras devolvem '').
 export function trgSiglaCat(categoria, nome) {
@@ -130,19 +143,20 @@ export function trgAdmin(t, categoria, nome) {
     || TRG_CAT_ADMIN.test(trgSiglaCat(categoria, nome));
 }
 
+const CARTAO = ['inlineCard', 'blockCard', 'embedCard'];
 /** Caracteres ÚTEIS da descrição: sem títulos, sem linha-rótulo de modelo ("Contexto:") e sem linha de menos de 3 caracteres. */
 export function trgDescLen(adf) {
   let n = 0;
   const texto = (no) => {
     if (!no || typeof no !== 'object') return '';
     if (no.type === 'text') return no.text || '';
-    if (no.type === 'inlineCard') return (no.attrs && no.attrs.url) || '';   // link para a especificação é descrição
+    if (CARTAO.includes(no.type)) return String((no.attrs && no.attrs.url) || '').padEnd(TRG_DESC_MIN, '.');   // link para a especificação é descrição, mesmo curto
     if (no.type === 'hardBreak') return '\n';
     return (no.content || []).map(texto).join('');
   };
   const anda = (no) => {
     if (!no || typeof no !== 'object' || no.type === 'heading') return;
-    if (['paragraph', 'codeBlock', 'taskItem', 'decisionItem'].includes(no.type)) {
+    if (['paragraph', 'codeBlock', 'taskItem', 'decisionItem', ...CARTAO].includes(no.type)) {
       texto(no).split('\n').forEach((l) => { const s = l.replace(/\s+/g, ' ').trim(); if (s.length >= 3 && !s.endsWith(':')) n += s.length; });
       return;
     }
@@ -201,26 +215,29 @@ export function trgDias(q) {
   return n || TRG_DIAS_PADRAO;
 }
 
-/** Rótulos do ticket × alvo ({m, rev} ou null) → o que pôr e o que tirar. Só mexe nos que começam por `triagem-`. */
+/** Rótulos do ticket × alvo ({m, rev} ou null) → o que pôr e o que tirar. Só mexe nos rótulos desta função (`trgRotuloNosso`). */
 export function trgLabelsDesejadas(atuais, alvo) {
   const ls = Array.isArray(atuais) ? atuais.map(String) : [];
   const mot = alvo && motivoDe(alvo.m);
   const quer = mot ? [mot.label, ...(alvo.rev ? [`${PRE_REV}${alvo.rev}`] : [])] : [];
-  return { add: quer.filter((l) => !ls.includes(l)), remove: ls.filter((l) => l.startsWith(TRG_PREFIXO) && !quer.includes(l)) };
+  return { add: quer.filter((l) => !ls.includes(l)), remove: ls.filter((l) => trgRotuloNosso(l) && !quer.includes(l)) };
 }
 
 /** Resposta do GET /transitions → [{id, nome, para, categoria}]. */
 export const trgTransicoes = (raw) => (Array.isArray(raw) ? raw : []).filter((t) => t && t.id && t.isAvailable !== false).map((t) => ({
   id: String(t.id), nome: t.name || '', para: (t.to && t.to.name) || '', categoria: (t.to && t.to.statusCategory && t.to.statusCategory.key) || '',
 }));
-/** 'concluir' = categoria done sem "cancel" (Concluído/Feito primeiro) · 'cancelar' = categoria done com "cancel". null = o fluxo não tem. */
+// O que decide é o nome do STATUS de destino ("Fechar" pode levar a Perdida); o da transição só veta e desempata.
+const semAcento = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const RE_FIM = /\b(conclu(id[oa]s?|sao)|feit[oa]s?|done|completed?|closed|resolved|encerrad[oa]s?|finalizad[oa]s?|resolvid[oa]s?|fechad[oa]s?|entregues?)\b/;
+const RE_VETO = /\b(nao|sem sucesso|not|won'?t|perdid[oa]s?|ganh[oa]s?|invalid[oa]s?)\b|cancel|reprov|duplic|rejeit|reject|recus|declin|descart|abandon/;
+/** 'concluir' = status de conclusão inequívoco · 'cancelar' = status com "cancel". null = o fluxo não tem um que seja claro: a pessoa escolhe. */
 export function trgEscolheTransicao(transicoes, destino) {
   const done = (Array.isArray(transicoes) ? transicoes : []).filter((t) => t && t.categoria === 'done');
-  const RE = /cancel/i;
-  if (destino === 'cancelar') return done.find((t) => RE.test(t.para)) || done.find((t) => RE.test(t.nome)) || null;
+  if (destino === 'cancelar') return done.find((t) => /cancel/.test(semAcento(t.para))) || null;
   if (destino !== 'concluir') return null;
-  const l = done.filter((t) => !RE.test(`${t.nome} ${t.para}`));
-  return l.find((t) => /conclu|feito|done|particip|realiz/i.test(`${t.nome} ${t.para}`)) || l[0] || null;
+  const l = done.filter((t) => RE_FIM.test(semAcento(t.para)) && !RE_VETO.test(semAcento(t.para)) && !RE_VETO.test(semAcento(t.nome)));
+  return l.find((t) => /conclu/.test(semAcento(t.para))) || l[0] || null;
 }
 
 const limpaTexto = (s) => String(s == null ? '' : s).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0009\u000b-\u001f\u007f]+/g, ' ').trim();
@@ -230,7 +247,7 @@ export function trgValida(acao, dados, hoje) {
   const nao = (erro) => ({ ok: false, erro });
   if (!TRG_ACOES.includes(acao)) return nao('Ação inválida (classificar, limpar, encerrar ou conferir).');
   const out = {};
-  if (acao === 'conferir') return { ok: true, dados: out };
+  if (acao === 'conferir') return { ok: true, dados: { destinos: d.destinos === true } };
   if (d.base !== undefined) {
     const b = d.base;
     if (b !== null && !(b && typeof b === 'object' && motivoDe(b.m) && (!b.rev || dataOk(b.rev)))) return nao('Classificação anterior inválida.');
@@ -281,8 +298,31 @@ export function trgMontaADF({ acao, motivo, revisar, texto }) {
 // ---------------------------------------------------------------------------------------------------------------------------- leitura
 const CAMPOS = ['summary', 'issuetype', 'status', 'project', 'assignee', 'priority', 'timespent', 'updated', 'created', 'statuscategorychangedate',
   'duedate', 'parent', 'labels', 'description'];
-/** O payload do ?triagem=1. `projJql` = o recorte por projeto já montado pela rota ('project in (…) AND ' ou ''); `ctl` = orçamento e medidor. */
-export async function trgLe({ dias = TRG_DIAS_PADRAO, projJql = '', ctl } = {}) {
+// Buscas terminadas de uma leitura que falhou: jql → {em, r}. Saem quando uma leitura completa as usa, na escrita desta instância e em TRG_PARTE_MS.
+const partes = new Map();
+async function parte(busca, o, vale) {
+  const g = partes.get(o.jql);
+  if (g && agoraMs() - g.em < TRG_PARTE_MS && (!vale || vale(g.em))) return g;
+  const n = { em: agoraMs() }; n.r = await busca(o);
+  partes.forEach((x, k) => { if (agoraMs() - x.em >= TRG_PARTE_MS) partes.delete(k); });
+  partes.set(o.jql, n); return n;
+}
+let ultimaEscrita = 0;
+/** A leitura que começou em `em` (ms) pode ter vindo com a classificação antiga? (houve escrita da triagem nesta instância depois dela ou pouco antes) */
+export const trgLeituraDuvidosa = (em) => !!ultimaEscrita && em < ultimaEscrita + TRG_ASSENTA_MS;
+export function trgZera() { partes.clear(); ultimaEscrita = 0; }   // só para teste
+
+// Quantos tickets a JQL tem no Jira (contagem aproximada, a mesma do cartão do Teams). null = não deu para contar: melhor esforço, nunca derruba a leitura.
+async function conta(jql, ctl) {
+  try {
+    const r = await pedeJson(`${jiraBase()}/rest/api/3/search/approximate-count`, { method: 'POST', headers: { Authorization: jiraAuthHeader(), 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ jql }) }, { origem: 'Jira', prazoMs: TRG_PRAZO_MS, ctl });
+    return r.ok && Number.isFinite(r.dados && r.dados.count) ? r.dados.count : null;
+  } catch (e) { return null; }
+}
+/** O payload do ?triagem=1. `projJql` = o recorte por projeto já montado pela rota ('project in (…) AND ' ou ''); `ctl` = orçamento e medidor;
+ *  `vale(em)` = a busca guardada em `em` ainda serve? (a rota confere a marca de escrita das outras instâncias) */
+export async function trgLe({ dias = TRG_DIAS_PADRAO, projJql = '', ctl, vale } = {}) {
   const hoje = trgHoje(); const ignora = trgIgnora();
   const busca = TRG_DEPS.busca || jiraSearchAll;
   let parou = false;   // falhou uma, as outras não pedem mais páginas
@@ -290,15 +330,20 @@ export async function trgLe({ dias = TRG_DIAS_PADRAO, projJql = '', ctl } = {}) 
   const faixas = TRG_FAIXAS.filter((f) => f >= dias);
   const aberto = `${projJql}statusCategory != Done`;
   const sem = (n) => trgJqlSemMudanca(n, hoje, ignora);
-  let rc; let rk; let rf;
+  const motivos = `(${TRG_MOTIVOS.map((m) => m.label).join(', ')})`;
+  // Quem já tem motivo vem pela 2ª busca: na 1ª, os de mais horas já decididos ocupariam o teto e esconderiam os que faltam triar.
+  // (no Jira, `labels not in` deixa de fora quem não tem rótulo nenhum — daí o `is EMPTY`)
+  const jqlCand = `${aberto} AND timespent > 0 AND (labels is EMPTY OR labels not in ${motivos}) AND (description is EMPTY OR assignee is EMPTY OR (${sem(dias)}))`;
+  const jqlClass = `${aberto} AND labels in ${motivos}`;
+  let ps;
+  const le1 = (jql, fields) => parte(busca, { jql: `${jql} ORDER BY timespent DESC`, fields, pageSize: PAG, maxPages: TRG_MAX / PAG, ctl: c }, vale);
   try {
-    [rc, rk, ...rf] = await Promise.all([
-      busca({ jql: `${aberto} AND timespent > 0 AND (description is EMPTY OR assignee is EMPTY OR (${sem(dias)})) ORDER BY timespent DESC`,
-        fields: CAMPOS, pageSize: PAG, maxPages: TRG_MAX / PAG, ctl: c }),
-      busca({ jql: `${aberto} AND labels in (${TRG_MOTIVOS.map((m) => m.label).join(', ')}) ORDER BY timespent DESC`, fields: CAMPOS, pageSize: PAG, maxPages: 3, ctl: c }),
-      ...faixas.map((f) => busca({ jql: `${aberto} AND timespent > 0 AND (${sem(f)}) ORDER BY timespent DESC`, fields: ['status'], pageSize: PAG, maxPages: TRG_MAX / PAG, ctl: c })),
-    ]);
+    ps = await Promise.all([le1(jqlCand, CAMPOS), le1(jqlClass, CAMPOS), ...faixas.map((f) => le1(`${aberto} AND timespent > 0 AND (${sem(f)})`, ['status']))]);
   } catch (e) { parou = true; throw e; }
+  partes.forEach((x, k) => { if (ps.includes(x)) partes.delete(k); });
+  const lidoEm = Math.min(...ps.map((x) => x.em)); const [rc, rk, ...rf] = ps.map((x) => x.r);
+  const sobra = async (r, jql) => { if (!r.truncado) return 0; const n = await conta(jql, ctl); return n == null ? null : Math.max(1, n - r.issues.length); };
+  const [foraCand, foraClass] = await Promise.all([sobra(rc, jqlCand), sobra(rk, jqlClass)]);
 
   const cortouFaixas = rf.some((r) => r.truncado);
   const faixaDe = new Map();
@@ -333,11 +378,11 @@ export async function trgLe({ dias = TRG_DIAS_PADRAO, projJql = '', ctl } = {}) 
   const val = itens.filter((t) => !t.admin); const fila = val.filter((t) => t.naFila);
   return {
     meta: {
-      v: TRG_V, hoje, geradoEm: (TRG_DEPS.agora ? TRG_DEPS.agora() : new Date()).toISOString(), dias, faixas: TRG_FAIXAS, ignora,
-      truncado: { cand: !!rc.truncado, class: !!rk.truncado, faixas: cortouFaixas }, admin: itens.length - val.length,
+      v: TRG_V, hoje, geradoEm: new Date(lidoEm).toISOString(), dias, faixas: TRG_FAIXAS, ignora,
+      truncado: { cand: !!rc.truncado, class: !!rk.truncado, faixas: cortouFaixas }, fora: { cand: foraCand, class: foraClass }, admin: itens.length - val.length,
       fila: soma(fila), semResp: soma(fila.filter((t) => t.sinais.includes('sem-resp') && t.seg > 0)),
       porMotivo: Object.fromEntries(TRG_MOTIVOS.map((m) => [m.m, val.filter((t) => !t.naFila && t.tg && t.tg.m === m.m).length])),
-      porSinal: Object.fromEntries(['sem-resp', 'sem-desc', 'st-parado', 'revisao'].map((s) => [s, fila.filter((t) => t.sinais.includes(s)).length])),
+      porSinal: Object.fromEntries(['sem-resp', 'sem-desc', 'st-parado', 'revisao'].map((s) => [s, fila.filter((t) => t.sinais.includes(s) && (s !== 'sem-resp' || t.seg > 0)).length])),
     },
     projetos, itens,
   };
@@ -414,6 +459,22 @@ async function gravaRotulos(dif, alvo, C) {
   if (r.status === 404) return falha('nao-encontrado', `${C.issue} não existe ou você não tem acesso a ele.`);
   return falha('rotulo', 'O Jira não aceitou o rótulo neste projeto (o campo Rótulos não está na tela de edição). Nada foi gravado.', { detalhe: jiraMsg(r.texto) });
 }
+// Depois de gravar o motivo: ficou só o meu? Duas pessoas que leram o ticket sem motivo gravam os dois rótulos, e nenhuma das duas veria. As duas releem e
+// chegam à MESMA conclusão: vale o 1º motivo da lista (no mesmo motivo, a data mais próxima); quem vale tira o do outro na hora; quem não vale espera um instante e relê — se o outro já tinha
+// terminado antes (o rótulo dele continua lá), o meu é o mais novo e fica. → null (só o meu, ou não deu para reler: o PUT foi aceito) | a falha a devolver.
+async function deixaSoOMeu(alvo, C) {
+  const outro = (T) => falha('mudou', `A classificação de ${C.issue} mudou enquanto você gravava.`, { http: 409, atual: tgCurto(T.tg) });
+  let T = await leTicket(C); if (!T.ok) return null;
+  let dif = trgLabelsDesejadas(T.labels, alvo);
+  if (!dif.add.length && !dif.remove.length) return null;
+  const dois = TRG_MOTIVOS.filter((m) => T.labels.includes(m.label)).length > 1;
+  if (!dif.add.length && !(T.tg.m === alvo.m && (dois || T.tg.rev === alvo.rev))) { await espera(TRG_DESEMPATE_MS); T = await leTicket(C); if (!T.ok) return null; dif = trgLabelsDesejadas(T.labels, alvo); }
+  if (dif.add.length) return T.tg ? outro(T) : null;   // o meu saiu e há outro no lugar = perdi; sem nenhum = o Jira aceitou e a leitura ainda não mostra
+  if (!dif.remove.length) return null;
+  const g = await gravaRotulos({ add: [], remove: dif.remove }, alvo, C); if (!g.ok) return null;   // continuam dois: a lista avisa (`multi`)
+  T = await leTicket(C); if (!T.ok || !trgLabelsDesejadas(T.labels, alvo).add.length) return null;
+  return T.tg ? outro(T) : falha('nao-confirmado', `Duas pessoas classificaram ${C.issue} ao mesmo tempo. Confira antes de tentar de novo.`);
+}
 // Comentário depois da decisão já gravada. → {comentario, aviso?}
 async function comenta(adf, C, proj) {
   let interno = null;
@@ -431,8 +492,9 @@ async function classifica(d, C) {
   const dif = trgLabelsDesejadas(T.labels, alvo);
   // ANTES de conferir a `base`: o navegador reenvia sozinho um POST cuja conexão caiu, e a 2ª chegada encontra o que a 1ª gravou — não é "outra pessoa"
   if (!dif.add.length && !dif.remove.length) return { ok: true, tg: alvo, ja: true, comentario: null, avisos: d.texto ? ['ja-sem-comentario'] : [] };
-  if (d.base !== undefined && !igualTg(d.base, T.tg)) return falha('mudou', 'Outra pessoa classificou este ticket enquanto você decidia.', { http: 409, atual: tgCurto(T.tg) });
+  if (d.base !== undefined && !igualTg(d.base, T.tg)) return falha('mudou', `A classificação de ${C.issue} mudou enquanto você decidia. Nada foi gravado.`, { http: 409, atual: tgCurto(T.tg) });
   const g = await gravaRotulos(dif, alvo, C); if (!g.ok) return g;
+  const perdi = await deixaSoOMeu(alvo, C); if (perdi) return perdi;
   const avisos = []; let comentario = null; let interno;
   if (d.texto) { const c = await comenta(trgMontaADF({ acao: 'classificar', motivo: d.motivo, revisar: d.revisar, texto: d.texto }), C, T.proj); comentario = c.comentario; interno = c.interno; if (c.aviso) avisos.push(c.aviso); }
   return { ok: true, tg: alvo, comentario, ...(interno ? { interno: true } : {}), avisos };
@@ -441,7 +503,7 @@ async function limpa(d, C) {
   const T = await leTicket(C); if (!T.ok) return T;
   const dif = trgLabelsDesejadas(T.labels, null);
   if (!dif.remove.length) return { ok: true, tg: null, ja: true, comentario: null, avisos: [] };   // antes da `base`, como no classificar
-  if (d.base !== undefined && !igualTg(d.base, T.tg)) return falha('mudou', 'Outra pessoa mudou a classificação deste ticket enquanto você decidia.', { http: 409, atual: tgCurto(T.tg) });
+  if (d.base !== undefined && !igualTg(d.base, T.tg)) return falha('mudou', `A classificação de ${C.issue} mudou enquanto você decidia. Nada foi gravado.`, { http: 409, atual: tgCurto(T.tg) });
   const g = await gravaRotulos(dif, null, C); if (!g.ok) return g;
   return { ok: true, tg: null, comentario: null, avisos: [] };
 }
@@ -449,6 +511,7 @@ async function encerra(d, C) {
   const T = await leTicket(C); if (!T.ok) return T;
   if (T.status.categoria === 'done') return { ok: true, feito: true, ja: true, status: T.status, tg: tgCurto(T.tg), comentario: null, avisos: [] };
   if (d.lote) { const nao = C.autoriza ? await C.autoriza(T.proj) : falha('papel', 'Encerrar em lote não está disponível.', { http: 403 }); if (nao) return nao; }
+  if (d.base !== undefined && !igualTg(d.base, T.tg)) return falha('mudou', `A classificação de ${C.issue} mudou enquanto você decidia. Nada foi gravado.`, { http: 409, atual: tgCurto(T.tg) });
   const l = await le(`${C.url}/transitions`, C); if (!l.ok) return l;
   const trs = trgTransicoes(l.dados.transitions);
   let tr;
@@ -457,7 +520,7 @@ async function encerra(d, C) {
     if (!tr) return falha('transicao', 'Essa transição não está disponível para este ticket agora.', { http: 400, transicoes: trs });
   } else {
     tr = trgEscolheTransicao(trs, d.destino);
-    if (!tr) return falha('sem-transicao', `O fluxo de ${C.issue} não tem uma transição para ${d.destino === 'cancelar' ? 'Cancelado' : 'Concluído'} a partir de "${T.status.nome}". Nada foi gravado.`, { transicoes: trs });
+    if (!tr) return falha('sem-transicao', `O fluxo de ${C.issue} não tem, a partir de "${T.status.nome}", um status que seja claramente de ${d.destino === 'cancelar' ? 'cancelamento' : 'conclusão'}. Nada foi gravado.`, { transicoes: trs });
   }
   const p = await escreve('POST', `${C.url}/transitions`, { transition: { id: tr.id } }, C);
   if (!p.ok && !p.incerto) {
@@ -483,6 +546,16 @@ async function encerra(d, C) {
   return { ok: true, feito: true, status, tg, comentario: c.comentario, ...(c.interno ? { interno: true } : {}), avisos };
 }
 
+// Só leitura. Com `destinos`: para onde o encerrar levaria (a MESMA regra da escrita) e os status encerrados que o fluxo oferece agora.
+async function confere(d, C) {
+  const T = await leTicket(C); if (!T.ok) return T;
+  const r = { ok: true, status: T.status, tg: tgCurto(T.tg) };
+  if (!d.destinos || T.status.categoria === 'done') return r;
+  const l = await le(`${C.url}/transitions`, C); if (!l.ok) return r;   // sem `destinos` na resposta = não deu para saber
+  const trs = trgTransicoes(l.dados.transitions);
+  return { ...r, destinos: { concluir: trgEscolheTransicao(trs, 'concluir'), cancelar: trgEscolheTransicao(trs, 'cancelar') }, transicoes: trs.filter((t) => t.categoria === 'done') };
+}
+
 /**
  * Uma escrita de triagem com o token da pessoa. `interno(projeto)` → true (nota interna) | false (público) | null (não deu para saber);
  * `autoriza(projeto)` → null (pode) | a falha a devolver — só chamada com `lote:true`. Devolve o corpo da resposta (+ `http` e `tokenInvalido`).
@@ -496,6 +569,7 @@ export async function trgEscreve({ issue, acao, dados, headers, base, interno, a
   if (acao === 'classificar') r = await classifica(v.dados, C);
   else if (acao === 'limpar') r = await limpa(v.dados, C);
   else if (acao === 'encerrar') r = await encerra(v.dados, C);
-  else { const T = await leTicket(C); r = T.ok ? { ok: true, status: T.status, tg: tgCurto(T.tg) } : T; }
+  else r = await confere(v.dados, C);
+  if (acao !== 'conferir') { ultimaEscrita = agoraMs(); partes.clear(); }
   return { ...r, acao, issue };
 }
