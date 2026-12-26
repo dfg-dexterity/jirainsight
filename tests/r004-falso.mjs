@@ -6,6 +6,7 @@ import { criaSbFalso } from './sb-falso.mjs';
 export const SB = 'https://sb.falso';
 export const CANAL = 'https://teams.falso/canal';
 export const DM = 'https://teams.falso/dm';
+export const GESTORES = 'https://teams.falso/gestores';
 export const SEGREDO = 'segredo-de-teste';
 export const PESSOAS = {
   A1: { nome: 'Ana Souza', email: 'ana@exemplo.invalid' }, A2: { nome: 'Bia Lima', email: 'bia@exemplo.invalid' }, A3: { nome: 'Caio Reis', email: 'caio@exemplo.invalid' },
@@ -13,15 +14,17 @@ export const PESSOAS = {
 const LIMPAS = ['CRON_SECRET', 'TEAMS_BOT_SECRET', 'TEAMS_DM_WEBHOOK_URL', 'TEAMS_GESTORES_WEBHOOK_URL', 'TEAMS_AVISOS_WEBHOOK_URL', 'ANTHROPIC_API_KEY', 'NOTION_TOKEN', 'ODOO_URL', 'ODOO_DB',
   'ODOO_LOGIN', 'ODOO_API_KEY', 'MS_TENANT_ID', 'MS_CLIENT_ID', 'MS_CLIENT_SECRET', 'VAPID_PUBLIC_KEY', 'VAPID_PRIVATE_KEY', 'AGENDA_ALERTA_HORA', 'CLOCKWORK_PAGINA', 'CLOCKWORK_PARALELO'];
 
-const resp = (status, corpo) => ({ ok: status >= 200 && status < 300, status, headers: { get: () => null }, json: async () => corpo, text: async () => (typeof corpo === 'string' ? corpo : JSON.stringify(corpo)) });
+export const resp = (status, corpo) => ({ ok: status >= 200 && status < 300, status, headers: { get: () => null }, json: async () => corpo, text: async () => (typeof corpo === 'string' ? corpo : JSON.stringify(corpo)) });
 const espera = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 /** Um apontamento no formato do Clockwork. `quando` = ISO com o fuso de São Paulo. */
 export const wl = (a, quando, seg, k = 'COPEL-1') => ({ id: `${a}|${quando}|${seg}|${k}`, author: { accountId: a }, started: quando, timeSpentSeconds: seg, issue: { id: k, key: k } });
 
 /**
- * opc: { agora:ISO (relógio fixo), cfg, estado (teams_estado), segredo, supabase:false, dm:true, worklogs:[], pessoas, convites:[linhas de jirainsight_convites] }
- * → { sb, canal, dms, fora, opc, chama(req), estado(), linha(id), restaura() }. `opc` pode mudar no meio: cwMs (atraso), cwStatus, dmStatus, aoReceberCartao(corpo).
+ * opc: { agora:ISO (relógio fixo), cfg, estado (teams_estado), segredo, supabase:false, dm:true, gestores:true, worklogs:[], pessoas, convites:[linhas de jirainsight_convites] }
+ * → { sb, canal, gestores, dms, fora, opc, chama(req), relogio(iso), estado(), linha(id), restaura() }. `opc` pode mudar no meio: cwMs (atraso), cwStatus,
+ * aoReceberCartao(corpo), rota(url, o) → resposta | undefined (vence as rotas de baixo), e o que o Teams responde: dmStatus, canalStatus, gestoresStatus = um status
+ * HTTP, 'sem-resposta' (o prazo estoura), 'pendura' (só acaba com o `signal` do pedido), 'recusada' (nem conecta) ou uma função (corpo) → um desses.
  */
 export function criaMundo(opc = {}) {
   const antes = { env: { ...process.env }, fetch: globalThis.fetch, log: console.log };
@@ -31,8 +34,9 @@ export function criaMundo(opc = {}) {
   if (opc.supabase === false) { delete process.env.SUPABASE_URL; delete process.env.SUPABASE_ANON_KEY; }
   if (opc.segredo) process.env.CRON_SECRET = opc.segredo;
   if (opc.dm) process.env.TEAMS_DM_WEBHOOK_URL = DM;
+  if (opc.gestores) process.env.TEAMS_GESTORES_WEBHOOK_URL = GESTORES;
   const sb = criaSbFalso({ base: SB });
-  const m = { sb, canal: [], dms: [], fora: [], cw: [], logs: [], opc };
+  const m = { sb, canal: [], gestores: [], dms: [], fora: [], cw: [], logs: [], opc };
   // O PostgREST aceita um objeto solto no POST; o falso comum só entende lista.
   const sbFetch = (url, o) => {
     if (String(url).includes('/rest/v1/jirainsight_convites')) {
@@ -47,11 +51,17 @@ export function criaMundo(opc = {}) {
   globalThis.fetch = async (url, o) => {
     const u = String(url);
     if (u.startsWith(SB)) return sbFetch(u, o);
-    if (u === CANAL || u === DM) {
-      const corpo = JSON.parse(o.body);
-      (u === CANAL ? m.canal : m.dms).push(corpo);
+    const especial = opc.rota ? await opc.rota(u, o) : undefined;
+    if (especial) return especial;
+    if (u === CANAL || u === DM || u === GESTORES) {
+      const corpo = JSON.parse(o.body); const qual = { [CANAL]: 'canal', [DM]: 'dm', [GESTORES]: 'gestores' }[u];
+      (qual === 'dm' ? m.dms : m[qual]).push({ ...corpo, quando: new Date().toISOString() });
       if (u === CANAL && opc.aoReceberCartao) await opc.aoReceberCartao(corpo);
-      return resp((u === DM && opc.dmStatus) || 200, '');
+      const r = opc[`${qual}Status`]; const st = (typeof r === 'function' ? r(corpo) : r) || 200;
+      if (st === 'sem-resposta') throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+      if (st === 'recusada') throw Object.assign(new TypeError('fetch failed'), { cause: { code: 'ECONNREFUSED' } });
+      if (st === 'pendura') return new Promise((_, falha) => { if (o.signal) o.signal.addEventListener('abort', () => falha(o.signal.reason)); });
+      return resp(st, '');
     }
     if (u.startsWith('https://api.clockwork.report/')) {
       const p = new URL(u).searchParams;
@@ -77,6 +87,7 @@ export function criaMundo(opc = {}) {
   console.log = (...a) => { m.logs.push(a.join(' ')); };
   if (opc.agora) mock.timers.enable({ apis: ['Date'], now: new Date(opc.agora) });
 
+  m.relogio = (iso) => mock.timers.setTime(Date.parse(iso));
   m.linha = (id) => { const r = sb.rows.get(id); return r ? r.data : null; };
   m.estado = () => m.linha('teams_estado') || {};
   m.gravacoes = (id) => sb.chamadas.filter((c) => c.metodo !== 'GET' && (c.caminho.includes(id) || JSON.stringify(c.corpo || '').includes(`"id":"${id}"`)));

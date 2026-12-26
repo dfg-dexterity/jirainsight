@@ -1,14 +1,16 @@
 // ⏲ TRAVA DO TIQUE do agendador (R004, 2026-12-26): só UM `?cron=1` do api/teams.js roda por vez.
 //
-// Por quê: ranking, resumo IA, prioridades, relatório de sexta e bloqueios leem o cursor no começo do tique e o gravam depois do envio, sem
-// condição. Dois agendadores (os `crons` da Vercel e o workflow do GitHub, que ficou de reserva) no mesmo minuto mandariam tudo em dobro. A trava
-// vale para o tique inteiro: fase nova não precisa de proteção própria contra tique em dobro (lembrete por pessoa continua marcando ANTES do envio).
+// Por quê: as fases leem o cursor delas no começo do tique e o gravam por cima, sem condição. Dois agendadores (os `crons` da Vercel e o workflow do
+// GitHub, que ficou de reserva) no mesmo minuto mandariam tudo em dobro. A trava vale para o tique inteiro: fase nova não precisa de proteção própria
+// contra tique em dobro — mas continua marcando ANTES de enviar, porque a função pode morrer no meio.
 //
 // FORMATO v1 — UMA linha `cron_tique` em jirainsight_config (nunca na cfg):
 //   { v:1, dono:'<uuid>', origem:'vercel'|'github'|'externo'|…, noturno:bool, em:ISO, ate:ISO,
-//     hist:[{ em, origem, noturno, ms, ok, fases:{ <nome da fase>: ms } }] }          hist = os últimos TIQUE_HIST_MAX tiques, o mais novo primeiro
+//     hist:[{ em, origem, noturno, ms, ok, fases:{ <nome da fase>: ms } } | { em, origem, noturno, ok:false, morto:true }] }
+//                                                                                     hist = os últimos TIQUE_HIST_MAX tiques, o mais novo primeiro
 //   · viva enquanto `ate` > agora; o tique que termina (bem ou mal) grava `ate` = agora. Função morta pela plataforma no meio não solta: a trava vence
-//     sozinha em TIQUE_TTL_MS, que é maior que o maxDuration da função (300 s) e menor que o intervalo do agendador (30 min).
+//     sozinha em TIQUE_TTL_MS, que é maior que o maxDuration da função (300 s) e menor que o intervalo do agendador (30 min). Quem a pega depois registra
+//     o tique que ninguém soltou como `morto`.
 //   · `ate` ilegível ou bem mais longe que o TTL (linha mexida à mão) = vencida: a trava nunca prende para sempre.
 //   · só nome de fase, origem e milissegundos — nenhum nome de pessoa, e-mail, accountId ou texto de erro.
 //
@@ -58,9 +60,15 @@ async function escreve(sb, atual, data, agora) {
   })).length > 0;
 }
 
+/** O registro do tique que pegou a trava e nunca a soltou (null = o último foi solto: ele já está no histórico). PURA. */
+function tiqueMorto(d) {
+  if (!d.dono || !d.em || (historico(d)[0] || {}).em === d.em) return null;
+  return { em: d.em, origem: String(d.origem || ''), noturno: !!d.noturno, ok: false, morto: true };
+}
+
 /**
  * Tenta pegar a trava. Nunca lança.
- * → { ok:true, dono } | { ok:false, ocupado:true, desde:ISO|'', origem } (outro tique em andamento) | { ok:false, erro } (banco fora)
+ * → { ok:true, dono[, morto:ISO] } (morto = o começo do tique anterior, que não terminou) | { ok:false, ocupado:true, desde:ISO|'', origem } (outro tique em andamento) | { ok:false, erro } (banco fora)
  */
 export async function tiquePega(sb, { origem = 'externo', noturno = false } = {}) {
   try {
@@ -69,8 +77,9 @@ export async function tiquePega(sb, { origem = 'externo', noturno = false } = {}
     const d = objeto(atual && atual.data);
     if (tiqueViva(d, agora)) return { ok: false, ocupado: true, desde: String(d.em || ''), origem: String(d.origem || '') };
     const dono = randomUUID();
-    const data = { v: 1, dono, origem, noturno: !!noturno, em: iso(agora), ate: iso(agora + TIQUE_TTL_MS), hist: historico(d) };
-    if (await escreve(sb, atual, data, agora)) return { ok: true, dono };
+    const morto = tiqueMorto(d);
+    const data = { v: 1, dono, origem, noturno: !!noturno, em: iso(agora), ate: iso(agora + TIQUE_TTL_MS), hist: [...(morto ? [morto] : []), ...historico(d)].slice(0, TIQUE_HIST_MAX) };
+    if (await escreve(sb, atual, data, agora)) return { ok: true, dono, ...(morto ? { morto: morto.em } : {}) };
     return { ok: false, ocupado: true, desde: iso(agora), origem: '' };   // outro pedido pegou entre a leitura e a escrita
   } catch (e) { return { ok: false, erro: String(e && e.message ? e.message : e).slice(0, 200) }; }
 }

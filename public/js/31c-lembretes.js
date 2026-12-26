@@ -161,7 +161,7 @@ function lmbCorpoHTML(){
   const ks=LMB_ORDEM.filter(k=>tipos[k]);
   const c=j.canais||{}; const semCanal=c.teams===false&&c.push===false;
   const canais=semCanal?'<div class="aviso lmb-aviso" role="note">Nenhum canal configurado no servidor — os lembretes não têm como chegar até você (faltam o fluxo de mensagem direta do Teams e as chaves de notificação).</div>'
-    :`<div class="muted small">Chegam por ${c.teams===false?'':'mensagem direta no <strong>Teams</strong>'}${c.teams!==false&&c.push!==false?' e ':''}${c.push===false?'':'<strong>notificação</strong> do aparelho (ative em 🔔 Notificações)'}. Só título e uma linha — nunca valores em R$.</div>`;
+    :`<div class="muted small">Chegam por ${c.teams===false?'':'mensagem direta no <strong>Teams</strong>, só para você, com os detalhes e os atalhos'}${c.teams!==false&&c.push!==false?', e por ':''}${c.push===false?'':'<strong>notificação</strong> do aparelho, só com o título e uma linha (ative em 🔔 Notificações)'}. Nunca trazem valores em R$.</div>`;
   return canais+ks.map(k=>lmbItemHTML(k,tipos[k],prefs,tm[k])).join('')+'<div class="muted small lmb-nota">Os lembretes só saem em dia útil, fora de ausência e férias. O de planejar some depois que você planeja o dia; o das horas, quando você passa do limite.</div>';
 }
 function lmbCardHTML(){

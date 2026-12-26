@@ -150,6 +150,13 @@ test('tiquePega: relógio 5 s atrasado em outra instância não rouba a trava; `
   await L.tiquePega(sb, {}); passa(-5_000); assert.equal((await L.tiquePega(sb, {})).ocupado, true);
   for (const ate of ['2099-01-01T00:00:00.000Z', 'lixo', undefined]) { m.sb.poe('cron_tique', trava({ ate })); assert.equal((await L.tiquePega(sb, {})).ok, true, String(ate)); }
 }));
+test('tique que ninguém soltou aparece no histórico como morto, uma vez só', () => comLib(T0610, async (L, m, sb, passa) => {
+  await L.tiquePega(sb, { origem: 'vercel', noturno: true }); passa(1800_000);
+  const b = await L.tiquePega(sb, { origem: 'github' }); assert.equal(b.morto, T0610);
+  await L.tiqueSolta(sb, b.dono, { ms: 5, ok: true }); passa(1800_000);
+  const c = await L.tiquePega(sb, {}); assert.equal(c.morto, undefined);
+  const h = m.linha('cron_tique').hist; assert.equal(h.length, 2); assert.equal(h[0].ok, true); assert.deepEqual(h[1], { em: T0610, origem: 'vercel', noturno: true, ok: false, morto: true });
+}));
 test('dez pedidos juntos: só um pega, com e sem a linha já criada', () => comLib(T0610, async (L, m, sb, passa) => {
   for (let i = 0; i < 2; i += 1) {
     const rs = await Promise.all(Array.from({ length: 10 }, () => L.tiquePega(sb, {})));
@@ -169,7 +176,8 @@ test('tiqueSolta: guarda os últimos 60 tiques, tenta de novo se o banco falha u
 
 // ------------------------------------------------------------------------------------------------ teams_estado
 test('o que outro escritor grava no teams_estado DURANTE o tique continua lá depois do carimbo', () => noMundo(RANKING_VENCIDO, async (m) => {
-  m.opc.aoReceberCartao = () => { m.sb.poe('teams_estado', { ...m.estado(), roadmapJiraAviso: { pend: { cancelar: ['R001'] } } }); };
+  const outro = () => { m.sb.poe('teams_estado', { ...m.estado(), roadmapJiraAviso: { pend: { cancelar: ['R001'] } } }); };
+  m.opc.rota = (u) => { if (u.includes('clockwork')) outro(); };   // entre a leitura do estado (começo do tique) e o carimbo
   await m.chama({ query: { cron: '1' } });
   assert.equal(m.estado().ultimoEnvio, '2026-12-09');
   assert.deepEqual(m.estado().roadmapJiraAviso, { pend: { cancelar: ['R001'] } });

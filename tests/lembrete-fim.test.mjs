@@ -72,11 +72,11 @@ test('prefs: limite vazio = o do time; valor fora da lista e limite em lembrete 
 // ------------------------------------------------------------------------------------------------ a mensagem
 const RODAPE = '_Se você acabou de apontar, desconsidere. Para mudar a hora, o limite ou desligar: ⚙️ Central de configurações › ⏰ Meus lembretes._';
 test('mensagem: com horas, convites e o último ticket', () => {
-  const m = L.lembFimMsg({ nome: 'Ana Souza', seg: 3 * H, metaSeg: 8 * H, convites: { n: 2, seg: 4 * H }, exemploK: 'COPEL-42' }, `${PAINEL}/`, HOJE, '17:30');
+  const m = L.lembFimMsg({ nome: 'Ana Souza', seg: 3 * H, metaSeg: 8 * H, convites: { n: 2, seg: 3 * H }, exemploK: 'COPEL-42' }, `${PAINEL}/`, HOJE, '17:30');
   assert.equal(m.teams.titulo, '🌙 Suas horas de hoje: 3h de 8h');
   assert.equal(m.teams.texto, ['Oi, Ana! Pelo que li às 17:30, você apontou **3h** de **8h** hoje — faltam **5h** para a meta do dia.',
-    `📥 Você tem **2 apontamento(s) esperando a sua confirmação** (4h de hoje): [confirmar no Inbox](${PAINEL}/?v=inbox)`, `[⏱ Apontar agora](${PAINEL}/?v=apontar)`,
-    '💬 Ou peça ao bot do Teams: `aponte 4h no COPEL-42` — ele deixa pronto e você confirma com 1 toque.', RODAPE].join('\n\n'));
+    `📥 Você tem **2 apontamento(s) esperando a sua confirmação** (3h de hoje): [confirmar no Inbox](${PAINEL}/?v=inbox)`, `[⏱ Apontar agora](${PAINEL}/?v=apontar)`,
+    '💬 Ou peça ao bot do Teams: `aponte 2h no COPEL-42` — ele deixa pronto e você confirma com 1 toque.', RODAPE].join('\n\n'));
   assert.deepEqual(m.push, { titulo: '🌙 Suas horas de hoje', corpo: 'Você tem 3h de 8h hoje.', url: '/?v=inbox', tag: `lemb-fim-${HOJE}` });
 });
 test('mensagem: sem nada apontado, sem nome, sem ticket recente e sem convites', () => {
@@ -88,12 +88,17 @@ test('mensagem: sem nada apontado, sem nome, sem ticket recente e sem convites',
 });
 test('mensagem: o exemplo do bot é um pedido que o próprio bot entende, de 30m a 4h', async () => {
   const { botHorasIntent } = await import('../api/_lib/botHoras.js');
-  for (const [falta, tempo, seg] of [[10 * 60, '30m', 1800], [59 * 60, '30m', 1800], [H, '1h', H], [100 * 60, '1h30', 5400], [2 * H, '2h', 2 * H], [7 * H, '4h', 4 * H]]) {
+  for (const [falta, tempo, seg] of [[30 * 60, '30m', 1800], [59 * 60, '30m', 1800], [H, '1h', H], [100 * 60, '1h30', 5400], [2 * H, '2h', 2 * H], [7 * H, '4h', 4 * H]]) {
     const texto = L.lembFimMsg({ seg: 8 * H - falta, metaSeg: 8 * H, exemploK: 'COPEL-42' }, PAINEL, HOJE, '17:30').teams.texto;
     const pedido = /`([^`]+)`/.exec(texto)[1];
     assert.equal(pedido, `aponte ${tempo} no COPEL-42`);
     const i = botHorasIntent(pedido, HOJE); assert.equal(i.tipo, 'apontar'); assert.equal(i.seg, seg); assert.equal(i.issue, 'COPEL-42');
   }
+});
+test('mensagem: o exemplo do bot desconta o que já espera confirmação; sobrando menos de 30 min, a linha não sai', () => {
+  const linha = (seg, convSeg) => (/💬.*/.exec(L.lembFimMsg({ seg, metaSeg: 8 * H, exemploK: 'COPEL-42', ...(convSeg === undefined ? {} : { convites: { n: 1, seg: convSeg } }) }, PAINEL, HOJE, '17:30').teams.texto) || [''])[0];
+  assert.match(linha(3 * H, 3.5 * H), /`aponte 1h30 no COPEL-42`/); assert.match(linha(3 * H), /`aponte 4h no/);
+  assert.equal(linha(3 * H, 5 * H), ''); assert.equal(linha(3 * H, 6 * H), ''); assert.equal(linha(3 * H, 4.6 * H), ''); assert.equal(linha(7.7 * H), '');
 });
 test('push: sem chave de ticket, link, e-mail nem R$', () => {
   const { push } = L.lembFimMsg({ nome: 'Ana', seg: 3 * H, metaSeg: 8 * H, convites: { n: 1, seg: H }, exemploK: 'COPEL-42' }, PAINEL, HOJE, '17:30');
@@ -116,8 +121,9 @@ async function amb(opc, fn) {
     convites: async (a) => { if (opc.convites instanceof Error) throw opc.convites; return opc.convites === null ? null : (opc.convites || []).filter((c) => c.account_id === a); },
     notifica: async (ps, msgDe, o) => {
       ps.forEach((p) => x.envios.push({ a: p.accountId, tipo: o.tipo, teams: msgDe(p), push: o.push(p) }));
-      const falhasIds = ps.map((p) => p.accountId).filter((a) => (opc.falham || []).includes(a));
-      return { teams: { enviados: ps.length - falhasIds.length, falhasIds }, push: null };
+      const semRespostaIds = ps.map((p) => p.accountId).filter((a) => (opc.semResposta || []).includes(a));
+      const falhasIds = ps.map((p) => p.accountId).filter((a) => (opc.falham || []).includes(a) || semRespostaIds.includes(a));
+      return { teams: { enviados: ps.length - falhasIds.length, falhasIds, ...(semRespostaIds.length ? { semRespostaIds } : {}) }, push: null };
     },
   });
   L.lembPodaReinicia();
@@ -153,10 +159,10 @@ test('a marca `fim` sobrevive às marcas de planejar e do resumo gravadas depois
   assert.equal(JSON.stringify(d.fim), fim); assert.deepEqual(d.futuro, { A1: { n: 1, ok: true } }); assert.equal(d.plano.A1.ok, true); assert.equal(d.resumo.p.A2.nota, 80);
   assert.equal((await x.roda()).alvos, 0, 'ninguém é lembrado de novo');
 }));
-test('leitura das horas que falha, não é lista ou vem cortada: ninguém marcado, ninguém avisado, sem o texto da origem na resposta', async () => {
+test('leitura das horas que falha, não é lista, vem cortada ou VAZIA para o time todo: ninguém marcado, ninguém avisado, sem o texto da origem na resposta', async () => {
   const erro = new Error('Clockwork 500: {"user":"ana@exemplo.invalid"}');
   const prazo = Object.assign(new Error('tempo esgotado'), { codigo: 'prazo' });
-  for (const cw of [erro, prazo, null, { erro: 'x' }, new Array(CLOCKWORK_TETO).fill(null)]) {
+  for (const cw of [erro, prazo, null, { erro: 'x' }, new Array(CLOCKWORK_TETO).fill(null), []]) {
     await amb({ cw }, async (x) => {
       const r = await x.roda();
       assert.equal(r.feito, false); assert.ok(r.erro); assert.ok(!/@|user/.test(r.erro), r.erro); assert.equal(x.envios.length, 0); assert.equal(x.dia(), undefined);
@@ -164,9 +170,25 @@ test('leitura das horas que falha, não é lista ou vem cortada: ninguém marcad
   }
   await amb({ cw: erro }, async (x) => { assert.match((await x.roda()).erro, /Clockwork \(500\)/); x.opc.cw = APONTADO; assert.equal((await x.roda()).enviados, 2, 'o tique seguinte tenta de novo'); });
 });
-test('ninguém na janela (ou todos já marcados): o Clockwork não é chamado', () => amb({ cw: APONTADO }, async (x) => {
+test('ninguém na janela: o Clockwork não é chamado', () => amb({ cw: APONTADO }, async (x) => {
   assert.deepEqual(await x.roda({ agora: '16:00' }), { feito: true, alvos: 0, enviados: 0, falhas: 0, leu: false });
   assert.equal(x.leituras.length, 0);
+}));
+test('quem já foi lido acima do limite sai dos candidatos: os tiques seguintes nem esperam nem leem, e ninguém vira "enviado"', () => amb({ cw: APONTADO }, async (x) => {
+  await x.roda(); assert.equal(x.leituras.length, 1);
+  x.opc.marcas = { ok: true, horas: Date.now() - 20_000 };
+  assert.deepEqual(await x.roda({ agora: '18:00' }), { feito: true, alvos: 0, enviados: 0, falhas: 0, leu: false });
+  assert.equal(x.leituras.length, 1); assert.equal(x.esperas.length, 0);
+  assert.equal(x.dia().fim.A2, undefined); assert.equal(x.dia().fimLido.A2.s, 7 * H); assert.equal(x.dia().fimLido.A1, undefined);
+}));
+test('quem subiu o próprio limite depois de lido volta a ser candidato; a janela de cada pessoa continua valendo', () => amb({ cw: APONTADO }, async (x) => {
+  await x.roda();
+  x.sb.poe('lemb_A2', { v: 1, fim: { on: true, hora: '', limiarH: 'meta' } });
+  assert.equal((await x.roda({ agora: '18:00' })).enviados, 1); assert.equal(x.quem(), 'A1,A2,A3'); assert.equal(x.dia().fim.A2.al, 8 * H);
+}));
+test('Teams sem resposta (pode ter chegado): não repete, não conta como enviado nem como falha', () => amb({ cw: APONTADO, semResposta: ['A1'] }, async (x) => {
+  assert.deepEqual(await x.roda(), { feito: true, leu: true, alvos: 2, enviados: 1, falhas: 0, semResposta: 1 });
+  assert.equal((await x.roda()).alvos, 0); assert.equal(x.envios.filter((e) => e.a === 'A1').length, 1); assert.equal(x.dia().fim.A1.ok, null);
 }));
 test('alguém apontou pelo app há 30 s: espera o que falta dos 90 s ANTES de ler; marca antiga não espera; relógio adiantado espera no máximo 90 s', async () => {
   const t = Date.parse('2026-12-09T20:30:00.000Z');

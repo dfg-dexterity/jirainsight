@@ -13,17 +13,19 @@
 //                                                                                               ausente (ou '') = on:true, a hora e o limite do time
 //       resumo.ia:false = sem o parágrafo, e NADA da pessoa vai à IA; ausente = aceita o que o time ligou
 //   ESTADO DO DIA (linha `lbdia_<AAAA-MM-DD>` — só o servidor grava; 60 linhas, poda das mais antigas):
-//     { v:1, dia, plano:{ [accountId]:{ em, n, ok:true|false|null } }, fim?:{ [accountId]:{ em, n, ok, s, ms, al } },
+//     { v:1, dia, plano:{ [accountId]:{ em, n, ok:true|false|null } }, fim?:{ [accountId]:{ em, n, ok, s, ms, al } }, fimLido?:{ [accountId]:{ em, s } },
 //       resumo?:{ sem:'<segunda>', p:{ [accountId]:{ em, n, ok, h?, nota?, s?, ms?, pct?, ia?, iaf? } } } }
 //       s/ms/pct = segundos apontados, meta em segundos e % (a tendência das semanas seguintes lê daqui) · ia = o parágrafo aprovado que a mensagem levou
 //       iaf = a impressão digital dos FATOS a partir dos quais ele foi escrito: o reenvio só o reusa se os fatos de agora derem a mesma (sem iaf = não reusa)
 //       fim: s = segundos apontados na hora da leitura · ms = meta do dia · al = o alvo usado (o menor entre o limite e a meta), os três em segundos
-//       n = quantas vezes ESTE pedido reivindicou o envio · ok:null = reivindicado e ainda sem resultado · ok:false = falhou (tenta de novo enquanto n < 2)
+//       fimLido = quem foi lido HOJE já acima do limite, com as horas lidas (s): não é aviso, não conta como enviado e só serve para não reler o Clockwork à toa
+//       n = quantas vezes ESTE pedido reivindicou o envio · ok:null = reivindicado e sem resultado (em andamento, ou o Teams não respondeu e pode ter
+//           entregado): não se repete nem conta como enviado · ok:false = com certeza não chegou (tenta de novo enquanto n < 2)
 // REGRA DE OURO: a marca vem ANTES do envio (como a trava das reuniões). Dois tiques ao mesmo tempo (cron + disparo manual) disputam a mesma linha
 // por escrita condicional ao `updated_at`; quem perde sai com a lista vazia. O pior caso é um lembrete PERDIDO (a função morreu entre marcar e enviar),
 // nunca um lembrete em dobro.
 // HORAS DO DIA (R004): lidas DIRETO do Clockwork na hora do envio (sem cache), só quando há alguém na janela; se alguém apontou pelo app há menos de 90 s, espera o
-// Clockwork alcançar. Leitura que falha = ninguém é marcado nem avisado: falha nunca vira "0h". Convite pendente não conta como hora; a mensagem só o mostra.
+// Clockwork alcançar. Leitura que falha, ou vem vazia para o time todo, = ninguém é marcado nem avisado: falha nunca vira "0h". Convite pendente não conta como hora; a mensagem só o mostra.
 // IA DO RESUMO (R329): a onda de chamadas roda ANTES da marca, só redige números já calculados (mtpIaFatos → mtpIaValida) e usa só o tempo que sobra depois de
 // reservar o envio de todos. Ela nunca atrasa além do teto, nunca impede e nunca repete um envio: sem chave, erro, demora ou texto reprovado = resumo sem parágrafo.
 //
@@ -197,7 +199,8 @@ export function lembPlanoAlvos({ cfg, pessoas, linhasDia, prefs, estadoDia, hoje
 
 /**
  * Quem PODE receber o lembrete das horas AGORA, sem olhar as horas: o mesmo público do de planejar (dia útil, o time ligou, ativa, sem ocultar, sem ausência,
- * meta > 0, dentro da vigência, não desligou, na janela da hora dela, sem marca do dia). Serve para decidir se vale ler o Clockwork.
+ * meta > 0, dentro da vigência, não desligou, na janela da hora dela, sem marca do dia) e que ainda não foi lido hoje acima do alvo (`fimLido`; quem subiu o próprio
+ * limite depois disso volta). Serve para decidir se vale ler o Clockwork.
  * → [{ accountId, nome, email, metaSeg, alvoSeg }], alvoSeg = o limite dela › do time › 6h, nunca acima da meta do dia.
  */
 export function lembFimCandidatos({ cfg, pessoas, prefs, estadoDia, hoje, agora }) {
@@ -216,11 +219,12 @@ export function lembFimCandidatos({ cfg, pessoas, prefs, estadoDia, hoje, agora 
     const lim = proprio === '' ? L.fim.limiarH : proprio;
     return { accountId: p.a, nome: p.nome, email: String(((pessoas || {})[p.a] || {}).email || '').toLowerCase(),
       metaSeg: p.metaSeg, alvoSeg: lim === 'meta' ? p.metaSeg : Math.min(lim * 3600, p.metaSeg) };
-  });
+  }).filter((p) => { const x = objeto(objeto(estadoDia).fimLido)[p.accountId]; return !x || abaixoDoAlvo(Number(x.s) || 0, p.alvoSeg); });
 }
+const abaixoDoAlvo = (seg, alvoSeg) => seg + LEMB_FIM_FOLGA_SEG < alvoSeg;
 /** Os candidatos que estão abaixo do alvo (com 5 min de tolerância). `porPessoa` = { accountId: segundos de hoje }, de uma leitura que DEU CERTO. */
 export function lembFimAlvos({ porPessoa, ...o }) {
-  return lembFimCandidatos(o).map((p) => ({ ...p, seg: Number(objeto(porPessoa)[p.accountId]) || 0 })).filter((p) => p.seg + LEMB_FIM_FOLGA_SEG < p.alvoSeg);
+  return lembFimCandidatos(o).map((p) => ({ ...p, seg: Number(objeto(porPessoa)[p.accountId]) || 0 })).filter((p) => abaixoDoAlvo(p.seg, p.alvoSeg));
 }
 
 const atualDe = (r) => ({ s: r.segundos, ms: r.metaSeg, pct: r.pct, nota: r.nota });
@@ -240,9 +244,10 @@ export function lembPlanoMsg(p, painel, dia) {
     push: { titulo: '🌅 Planeje o seu dia', corpo: (p && p.usou) ? 'Você ainda não concluiu o planejamento de hoje.' : 'Você ainda não planejou o dia de hoje.', url: '/?v=hoje', tag: `lemb-plano-${dia || 'hoje'}` },
   };
 }
-/** O tempo do exemplo do bot: o que falta para a meta, de meia em meia hora, entre 30m e 4h, no formato que o bot entende (30m, 1h30, 2h). */
+/** O tempo do exemplo do bot: `falta` de meia em meia hora, até 4h, no formato que o bot entende (30m, 1h30, 2h). Menos de 30 min = '' (não vale um exemplo). */
 function exemploTempo(falta) {
-  const meias = Math.min(8, Math.max(1, Math.floor(falta / 1800)));
+  const meias = Math.min(8, Math.floor(falta / 1800));
+  if (meias < 1) return '';
   return meias === 1 ? '30m' : `${Math.floor(meias / 2)}h${meias % 2 ? '30' : ''}`;
 }
 /**
@@ -258,7 +263,8 @@ export function lembFimMsg(p, painel, dia, lidoAs) {
     : `ainda não apontou nada hoje (meta do dia: **${meta}**).`}`];
   if (nConv) linhas.push(`📥 Você tem **${nConv} apontamento(s) esperando a sua confirmação** (${mtpFmtH(x.convites.seg)} de hoje): [confirmar no Inbox](${raiz}/?v=inbox)`);
   linhas.push(`[⏱ Apontar agora](${raiz}/?v=apontar)`);
-  linhas.push(`💬 Ou peça ao bot do Teams: \`aponte ${exemploTempo(falta)} no ${x.exemploK || 'ABC-123'}\`${x.exemploK ? '' : ' (troque pela chave do seu ticket)'} — ele deixa pronto e você confirma com 1 toque.`);
+  const exemplo = exemploTempo(falta - (nConv ? Number(x.convites.seg) || 0 : 0));   // o que já espera confirmação não se aponta de novo
+  if (exemplo) linhas.push(`💬 Ou peça ao bot do Teams: \`aponte ${exemplo} no ${x.exemploK || 'ABC-123'}\`${x.exemploK ? '' : ' (troque pela chave do seu ticket)'} — ele deixa pronto e você confirma com 1 toque.`);
   linhas.push('_Se você acabou de apontar, desconsidere. Para mudar a hora, o limite ou desligar: ⚙️ Central de configurações › ⏰ Meus lembretes._');
   return {
     teams: { titulo: seg > 0 ? `🌙 Suas horas de hoje: ${mtpFmtH(seg)} de ${meta}` : '🌙 Você ainda não apontou hoje', texto: linhas.join('\n\n') },
@@ -376,7 +382,7 @@ export async function lembReivindica(ctx, dia, tipo, accs, extra) {
   return [];
 }
 
-/** Grava o resultado (ok:true|false) de quem foi reivindicado. `resultados` = { accountId: boolean }; `opc.sem` só no resumo. → true se gravou. Nunca lança. */
+/** Grava o resultado (ok:true|false; null = sem resposta, fica como está) de quem foi reivindicado. `resultados` = { accountId: boolean|null }; `opc.sem` só no resumo. → true se gravou. Nunca lança. */
 export async function lembConfirma(ctx, dia, tipo, resultados, opc) {
   try {
     const id = lembRowId(dia);
@@ -385,11 +391,25 @@ export async function lembConfirma(ctx, dia, tipo, resultados, opc) {
       const atual = rows[0]; if (!atual) return false;
       const d = clonaDia(atual.data, dia);
       const marcas = marcasDe(d, tipo, objeto(opc).sem);
-      Object.keys(objeto(resultados)).forEach((a) => { if (marcas[a]) marcas[a] = { ...marcas[a], ok: resultados[a] === true }; });
+      Object.keys(objeto(resultados)).forEach((a) => { if (marcas[a] && resultados[a] !== null) marcas[a] = { ...marcas[a], ok: resultados[a] === true }; });
       if ((await escreve(ctx, id, atual, d)) === true) return true;
     }
   } catch (e) { /* a marca fica com ok:null — o pior caso é um lembrete que não repete */ }
   return false;
+}
+
+/** Anota em `fimLido` quem foi lido acima do limite ({ accountId: segundos }). Nunca lança: sem a anotação, o próximo tique só relê. */
+async function lembAnotaLidos(ctx, dia, segs) {
+  const ids = Object.keys(segs).filter(lembIdValida); if (!ids.length) return;
+  try {
+    const id = lembRowId(dia); const em = new Date().toISOString();
+    for (let t = 0; t < 3; t += 1) {
+      const rows = await rowsDe(await sbf(ctx, `${TABELA}?id=eq.${enc(id)}&select=id,data,updated_at`), 'ler os lembretes do dia');
+      const atual = rows[0] || null; const d = atual ? clonaDia(atual.data, dia) : diaVazio(dia);
+      d.fimLido = { ...objeto(d.fimLido) }; ids.forEach((a) => { d.fimLido[a] = { em, s: segs[a] }; });
+      if ((await escreve(ctx, id, atual, d)) === true) return;
+    }
+  } catch (e) { /* melhor esforço */ }
 }
 
 let _podaDia = '';
@@ -437,7 +457,7 @@ export async function lembPlanoRoda({ cfg, hoje, agora, sb, dry = false, t0 = Da
 
 /**
  * MARCA → envia SÓ a quem este pedido marcou → confirma o resultado. O miolo dos lembretes de uma mensagem por pessoa e dia (planejar, horas do dia).
- * msgDe(p) → { teams, push } · dadosDe(p) → o que mais vai na marca. → { alvos, enviados, falhas, jaMarcados? }. Lança se o banco falha ANTES da marca.
+ * msgDe(p) → { teams, push } · dadosDe(p) → o que mais vai na marca. → { alvos, enviados, falhas, semResposta?, jaMarcados? }. Lança se o banco falha ANTES da marca.
  */
 async function lembEnviaDia({ sb, hoje, tipo, alvos, canais, msgDe, dadosDe }) {
   const dados = {}; if (dadosDe) alvos.forEach((p) => { dados[p.accountId] = dadosDe(p); });
@@ -451,13 +471,18 @@ async function lembEnviaDia({ sb, hoje, tipo, alvos, canais, msgDe, dadosDe }) {
   const t = r ? r.teams : null;
   const falhou = new Set((t && t.falhasIds) || []);
   const resultados = {};
-  aceitos.forEach((p) => { resultados[p.accountId] = lembEntregue(p, t, r && r.push, canais, falhou); });
+  aceitos.forEach((p) => { resultados[p.accountId] = lembResultado(p, t, r && r.push, canais, falhou); });
   await lembConfirma(sb, hoje, tipo, resultados);
   await lembPoda(sb, hoje);
-  const enviados = Object.values(resultados).filter(Boolean).length;
-  return { alvos: alvos.length, enviados, falhas: aceitos.length - enviados, ...(aceitos.length < alvos.length ? { jaMarcados: alvos.length - aceitos.length } : {}) };
+  const conta = (v) => Object.values(resultados).filter((x) => x === v).length;
+  return { alvos: alvos.length, enviados: conta(true), falhas: conta(false), ...(conta(null) ? { semResposta: conta(null) } : {}), ...(aceitos.length < alvos.length ? { jaMarcados: alvos.length - aceitos.length } : {}) };
 }
 
+/** Com certeza não chegou (true), chegou (false) ou não dá para saber (null: o Teams não respondeu e pode ter entregado — api/_lib/envio.js). */
+function lembResultado(p, t, push, canais, falhou) {
+  if (lembEntregue(p, t, push, canais, falhou)) return true;
+  return t && Array.isArray(t.semRespostaIds) && t.semRespostaIds.includes(p.accountId) ? null : false;
+}
 /** Entregue = o Teams chegou à pessoa OU o push chegou a pelo menos uma inscrição dela. Push sem a lista `okIds` (resposta antiga) = o palpite de sempre: canal ligado. */
 function lembEntregue(p, t, push, canais, falhou) {
   const teams = t !== null && t !== undefined && !falhou.has(p.accountId) && RE_EMAIL.test(p.email || '');
@@ -469,14 +494,15 @@ function lembEntregue(p, t, push, canais, falhou) {
 // ------------------------------------------------------------------------------------------------ horas do dia (R004)
 const RE_TICKET = /^[A-Z][A-Z0-9]{1,9}-\d{1,6}$/;   // o que o bot entende como chave
 /**
- * As horas de HOJE por pessoa e o ticket do apontamento mais recente de cada uma (7 dias), direto do Clockwork. LANÇA quando a leitura falha, não é uma lista ou pode
- * estar cortada: quem chama não pode confundir "não li" com "0h". O texto do erro não leva nada do que a origem respondeu.
+ * As horas de HOJE por pessoa e o ticket do apontamento mais recente de cada uma (7 dias), direto do Clockwork. LANÇA quando a leitura falha, não é uma lista, pode
+ * estar cortada ou vem VAZIA (o time inteiro sem nenhum apontamento em 7 dias é defeito da leitura, não "0h"): quem chama não pode confundir "não li" com "0h". O texto do erro não leva nada do que a origem respondeu.
  */
 async function lembFimLeHoras(hoje) {
   let brutos;
   try { brutos = await LEMB_DEPS.cw(addDias(hoje, -6), hoje); }
   catch (e) { throw new Error(`não consegui ler as horas no Clockwork (${String((e && (e.codigo || e.status)) || (/^Clockwork (\d{3})/.exec(String(e && e.message)) || [])[1] || 'falha')}) — ninguém foi avisado`); }
   if (!Array.isArray(brutos) || brutos.length >= CLOCKWORK_TETO) throw new Error('leitura incompleta das horas no Clockwork — ninguém foi avisado');
+  if (!brutos.length) throw new Error('o Clockwork não devolveu nenhum apontamento do time em 7 dias (leitura suspeita) — ninguém foi avisado');
   const porPessoa = {}; const ultimo = {};
   brutos.forEach((w) => {
     const a = w && w.author && w.author.accountId; if (!a) return;
@@ -489,9 +515,11 @@ async function lembFimLeHoras(hoje) {
 }
 /**
  * A rodada do lembrete das horas do dia. Os parâmetros são os do lembrete de planejar. → só CONTAGENS { feito, alvos, enviados, falhas, leu, esperouMs?, jaMarcados?,
- * semCanal?, motivo?, erro?, previa? } — nenhum nome. Ninguém na janela = o Clockwork nem é chamado (é o caso de quase todos os tiques). Nunca lança.
+ * semResposta?, semCanal?, motivo?, erro?, previa? } — nenhum nome. Ninguém para avisar (fora da janela, já marcado ou já lido acima do limite) = nem espera nem lê.
+ * `esperouMs` = quanto parou esperando o Clockwork: quem chama desconta do orçamento das outras fases. Nunca lança.
  */
 export async function lembFimRoda({ cfg, hoje, agora, sb, dry = false, t0 = Date.now(), painel } = {}) {
+  let esperouMs = 0;
   try {
     if (!lembCfg(cfg).fim.ativo) return { feito: false, motivo: 'desligado para o time (⚙️ Central › ⏰ Lembretes do time)' };
     if (!discEhUtil(hoje, cfg)) return { feito: false, motivo: `${hoje} não é dia útil` };
@@ -505,7 +533,6 @@ export async function lembFimRoda({ cfg, hoje, agora, sb, dry = false, t0 = Date
     const canais = LEMB_DEPS.canais();
     if (!dry && !canais.teams && !canais.push) return { feito: false, semCanal: true, candidatos: candidatos.length, alvos: 0, enviados: 0, falhas: 0, leu: false, motivo: 'nenhum canal configurado (TEAMS_DM_WEBHOOK_URL e VAPID) — ninguém foi marcado' };
     // Alguém acabou de apontar pelo app: o Clockwork pode ainda não mostrar. (A prévia não espera.)
-    let esperouMs = 0;
     if (!dry) {
       const m = objeto(await LEMB_DEPS.marcas());
       const falta = m.ok && m.horas ? MARCA_FOLGA.horas - (Date.now() - m.horas) : 0;
@@ -514,6 +541,10 @@ export async function lembFimRoda({ cfg, hoje, agora, sb, dry = false, t0 = Date
     const horas = await lembFimLeHoras(hoje);
     const lidoAs = discHoraSP(new Date().toISOString());
     const alvos = lembFimAlvos({ ...quem, porPessoa: horas.porPessoa });
+    if (!dry) {
+      const abaixo = new Set(alvos.map((p) => p.accountId));
+      await lembAnotaLidos(sb, hoje, Object.fromEntries(candidatos.filter((p) => !abaixo.has(p.accountId)).map((p) => [p.accountId, horas.porPessoa[p.accountId] || 0])));
+    }
     const base = { feito: true, leu: true, ...(esperouMs ? { esperouMs } : {}) };
     if (dry || !alvos.length) return { ...base, ...previa, alvos: alvos.length, enviados: 0, falhas: 0 };
     await emParalelo(alvos, 4, async (p) => {
@@ -525,7 +556,7 @@ export async function lembFimRoda({ cfg, hoje, agora, sb, dry = false, t0 = Date
     });
     return { ...base, ...(await lembEnviaDia({ sb, hoje, tipo: 'fim', alvos, canais, msgDe: (p) => lembFimMsg(p, painel, hoje, lidoAs), dadosDe: (p) => ({ s: p.seg, ms: p.metaSeg, al: p.alvoSeg }) })) };
   } catch (e) {
-    return { feito: false, erro: String(e && e.message ? e.message : e).replace(/^([^:]{0,40}\b\d{3}): [\s\S]*$/, '$1').slice(0, 200) };   // sem o corpo que a origem respondeu
+    return { feito: false, ...(esperouMs ? { esperouMs } : {}), erro: String(e && e.message ? e.message : e).replace(/^([^:]{0,40}\b\d{3}): [\s\S]*$/, '$1').slice(0, 200) };   // sem o corpo que a origem respondeu
   }
 }
 
@@ -693,7 +724,7 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
       } catch (e) { /* a IA nunca impede o envio: quem ficou sem parágrafo recebe só os números */ }
     }
     fila.forEach((f) => { f.msg = mtpResumoMsg(f.r, f.p.nome, painel, f.ant, { tend: f.tend, ia: f.ia }); });
-    let enviados = 0; let falhas = 0; let i = 0;
+    let enviados = 0; let falhas = 0; let semResposta = 0; let i = 0;
     while (i < fila.length && Date.now() - t0 < LEMB_RESUMO_ORC_MS) {
       const grupo = fila.slice(i, i + LEMB_RESUMO_LOTE); i += LEMB_RESUMO_LOTE;
       const dados = {}; grupo.forEach((f) => { dados[f.p.accountId] = { h: Math.round(f.r.segundos / 360) / 10, nota: f.r.nota, s: f.r.segundos, ms: f.r.metaSeg, pct: f.r.pct, ...(f.ia ? { ia: f.ia, iaf: f.iaf } : {}) }; });
@@ -707,12 +738,12 @@ export async function lembResumoRoda({ cfg, hoje, agora, sb, dry = false, t0 = D
       catch (e) { rn = { teams: { falhasIds: aceitos.map((f) => f.p.accountId) }, push: null }; }
       const t = rn ? rn.teams : null; const falhou = new Set((t && t.falhasIds) || []);
       const resultados = {};
-      aceitos.forEach((f) => { resultados[f.p.accountId] = lembEntregue(f.p, t, rn && rn.push, canais, falhou); });
+      aceitos.forEach((f) => { resultados[f.p.accountId] = lembResultado(f.p, t, rn && rn.push, canais, falhou); });
       await lembConfirma(sb, hoje, 'resumo', resultados, { sem });
-      const ok = Object.values(resultados).filter(Boolean).length; enviados += ok; falhas += aceitos.length - ok;
+      Object.values(resultados).forEach((x) => { if (x === true) enviados += 1; else if (x === false) falhas += 1; else semResposta += 1; });
     }
     await lembPoda(sb, hoje);
-    return { feito: true, sem, alvos: fila.length, enviados, falhas, restam: Math.max(0, fila.length - i), semMeta, ...(iaLigada ? { ia: conta } : {}) };
+    return { feito: true, sem, alvos: fila.length, enviados, falhas, restam: Math.max(0, fila.length - i), semMeta, ...(semResposta ? { semResposta } : {}), ...(iaLigada ? { ia: conta } : {}) };
   } catch (e) {
     return { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) };
   }

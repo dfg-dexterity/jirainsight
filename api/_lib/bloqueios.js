@@ -41,7 +41,12 @@
 //     limpou, concluido, passos, item}. Só TIRA etiqueta/flag quando leu ao menos um bloqueio e todos estão resolvidos; sem nenhum evento legível (ou histórico
 //     truncado) não remove nada — `item.ilegivel` continua e `limpou:false`. Idempotente.
 //   • toda escrita devolve `concluido` (o ticket está concluído): a tela avisa ANTES de registrar e diz depois que o bloqueio aparece com o selo ✔.
-// Linhas no Supabase (jirainsight_config, nunca na cfg): `bloq_idx` {v:1, chaves:{K:{em,motivo}}} e `bloq_estado` {v:1, esc:{'K#id':{prazo,em,n}}, lemb:{'K#id':{prazo,em}}, em}.
+// Linhas no Supabase (jirainsight_config, nunca na cfg): `bloq_idx` {v:1, chaves:{K:{em,motivo}}} e
+//   `bloq_estado` {v:1, esc:{'K#id':{prazo,em,n[,falta]}}, lemb:{'K#id':{prazo,em[,falta]}}[, tent:{accountId:{d,n}}], em}.
+//   • a chave é marcada ANTES do envio (dois pedidos ou uma função morta no meio nunca mandam em dobro) e vale para TODOS os destinatários;
+//   • falta = [accountId] de quem COM CERTEZA não recebeu aquela chave (R004, 2026-12-26): só essas pessoas são tentadas de novo; quem já recebeu — ou ficou sem
+//     resposta e pode ter recebido (api/_lib/envio.js) — não recebe outra vez. Linha antiga, sem `falta`, = todos avisados;
+//   • tent = as tentativas de hoje (d = dia) de cada pessoa cujo aviso falhou: no máximo BQ_TENTATIVAS_DIA; depois disso, só no dia seguinte.
 import { jiraBase, jiraAuthHeader, jiraSearchAll, jiraUsuariosAtivos, configCompartilhada, cacheGet, cacheSetTTL } from './util.js';
 import { addDias } from './rentab.js';
 import { notificaPessoas } from './notifica.js';
@@ -57,6 +62,7 @@ export const BQ_MAX_COMENT = 300;
 export const BQ_ESCALA_HORA = '09:00';
 export const BQ_REESCALA_DIAS = 3;
 export const BQ_ESCALA_MAX = 3;
+export const BQ_TENTATIVAS_DIA = 2;       // por pessoa: a 1ª e mais uma
 export const BQ_CRITICO_AVISA_GERENTE = true;
 export const BQ_AVISO_MS = 6000;
 export const BQ_IDX_MAX = 200;
@@ -374,14 +380,26 @@ export function bqDestinatarios(evento, estNovo, ticket, ator, cfg, usuarios) {
 // Escalonamento (pura)
 // ===========================================================================
 const pessoaDe = (a, usuarios) => ({ accountId: a, nome: (usuarios[a] && usuarios[a].nome) || a, email: (usuarios[a] && usuarios[a].email) || '' });
-/** itens = itens de bqLista · estado = linha bloq_estado ({esc, lemb}). → {lembretes, escalas, novoEstado, conta} */
+/**
+ * itens = itens de bqLista · estado = linha bloq_estado ({esc, lemb, tent}). → {lembretes, escalas, novoEstado, conta}. `novoEstado` é a MARCA a gravar antes de enviar:
+ * supõe que tudo chega (quem falhar volta para o `falta` da chave depois). Quem já gastou as tentativas de hoje fica no `falta` sem ser chamado.
+ */
 export function bqEscalaCalcula({ itens, estado, hoje, cfg, usuarios, truncado }) {
   const est = { esc: { ...((estado || {}).esc || {}) }, lemb: { ...((estado || {}).lemb || {}) } };
+  const tent = tentDeHoje(estado, hoje);
   const us = usuarios || {};
   const lemb = new Map(); const escs = new Map();
   const conta = { abertos: 0, vencidos: 0, lembrados: 0, escalados: 0 };
   const vivas = new Set();
   const poe = (mapa, a, item) => { if (!mapa.has(a)) mapa.set(a, { para: pessoaDe(a, us), itens: [] }); mapa.get(a).itens.push(item); };
+  // Chama quem ainda tem tentativa hoje e devolve { n: quantos, falta: quem fica para o dia seguinte }.
+  const chama = (mapa, ids, item) => {
+    const agora = ids.filter((a) => (tent[a] || {}).n === undefined || tent[a].n < BQ_TENTATIVAS_DIA);
+    agora.forEach((a) => poe(mapa, a, item));
+    return { n: agora.length, falta: ids.filter((a) => !agora.includes(a)) };
+  };
+  const marca = (m, falta) => { const { falta: _antes, ...resto } = m; void _antes; return falta.length ? { ...resto, falta } : resto; };
+  const pendentes = (m, ids) => (Array.isArray(m && m.falta) ? ids.filter((a) => m.falta.includes(a)) : []);   // quem deixou de ser destinatário sai
   (itens || []).forEach((it) => {
     bqAbertos(it.bloqueios).forEach((b) => {
       conta.abertos += 1;
@@ -390,21 +408,28 @@ export function bqEscalaCalcula({ itens, estado, hoje, cfg, usuarios, truncado }
       if (bqVencido(b, hoje)) conta.vencidos += 1;
       if (!b.prazo || b.prazo > hoje) return;
       const dados = { k: it.k, id: b.id, nivel: b.nivel, quem: quemTxt(b.quem), prazo: b.prazo, dias: Math.max(0, diasEntre(b.prazo, hoje)), p: it.p };
-      if ((est.lemb[chave] || {}).prazo !== b.prazo) {
+      const L = est.lemb[chave]; const novoL = (L || {}).prazo !== b.prazo;
+      if (novoL || L.falta) {
         const alvo = b.quem && b.quem.tipo === 'time' ? quemIds(b.quem) : [it.respId, b.abertoPorId];
-        const ids = [...new Set(alvo.filter(Boolean))];
-        if (ids.length) { ids.forEach((a) => poe(lemb, a, { ...dados, cliente: !(b.quem && b.quem.tipo === 'time') })); conta.lembrados += 1; }
-        est.lemb[chave] = { prazo: b.prazo, em: hoje };
+        const todos = [...new Set(alvo.filter(Boolean))];
+        const ids = novoL ? todos : pendentes(L, todos);
+        const c = chama(lemb, ids, { ...dados, cliente: !(b.quem && b.quem.tipo === 'time') });
+        if (c.n) conta.lembrados += 1;
+        est.lemb[chave] = marca(novoL ? { prazo: b.prazo, em: hoje } : L, c.falta);
       }
       if (b.nivel !== 'cien' && b.prazo < hoje) {
         const e = est.esc[chave];
         const mudouPrazo = !e || e.prazo !== b.prazo;
         const reesc = e && e.prazo === b.prazo && diasEntre(e.em, hoje) >= BQ_REESCALA_DIAS && (e.n || 1) < BQ_ESCALA_MAX;
+        const ger = idsGerentes(cfg, it.p, us);
         if (mudouPrazo || reesc) {
-          const ger = idsGerentes(cfg, it.p, us);
-          if (ger.length) ger.forEach((a) => poe(escs, a, dados));
+          const c = chama(escs, ger, dados);
           conta.escalados += 1;
-          est.esc[chave] = { prazo: b.prazo, em: hoje, n: mudouPrazo ? 1 : (e.n || 1) + 1 };
+          est.esc[chave] = marca({ prazo: b.prazo, em: hoje, n: mudouPrazo ? 1 : (e.n || 1) + 1 }, c.falta);
+        } else if (e.falta) {
+          const c = chama(escs, pendentes(e, ger), dados);
+          if (c.n) conta.escalados += 1;
+          est.esc[chave] = marca(e, c.falta);
         }
       }
     });
@@ -413,7 +438,12 @@ export function bqEscalaCalcula({ itens, estado, hoje, cfg, usuarios, truncado }
     Object.keys(est.esc).forEach((k) => { if (!vivas.has(k)) delete est.esc[k]; });
     Object.keys(est.lemb).forEach((k) => { if (!vivas.has(k)) delete est.lemb[k]; });
   }
-  return { lembretes: [...lemb.values()], escalas: [...escs.values()], novoEstado: { v: 1, esc: est.esc, lemb: est.lemb, em: agoraD().toISOString() }, conta };
+  return { lembretes: [...lemb.values()], escalas: [...escs.values()], novoEstado: { v: 1, esc: est.esc, lemb: est.lemb, ...(Object.keys(tent).length ? { tent } : {}), em: agoraD().toISOString() }, conta };
+}
+/** As tentativas de HOJE por pessoa (as de outro dia caducam). */
+function tentDeHoje(estado, hoje) {
+  const t = (estado && estado.tent && typeof estado.tent === 'object') ? estado.tent : {};
+  return Object.fromEntries(Object.entries(t).filter(([, x]) => x && x.d === hoje && Number(x.n) > 0).map(([a, x]) => [a, { d: hoje, n: Number(x.n) }]));
 }
 
 // ===========================================================================
@@ -837,54 +867,56 @@ export async function bqEscalaRoda({ cfg, hoje, dry = false, deps = {}, painel }
   // ticket com comentários ilegíveis vem sem bloqueios: não pode podar o dedupe dele nem contar a rodada como completa
   const r = bqEscalaCalcula({ itens: lista.itens, estado: (linha && linha.data) || {}, hoje: h, cfg: cfg || {}, usuarios, truncado: !!(lista.meta.truncado.itens || lista.meta.truncado.comentarios || erroComent) });
   const destinos = new Set([...r.lembretes, ...r.escalas].map((g) => g.para.accountId));
-  const out = { ok: true, feito: true, dry: !!dry, abertos: r.conta.abertos, vencidos: r.conta.vencidos, lembrados: r.conta.lembrados, escalados: r.conta.escalados, destinatarios: destinos.size, falhas: 0, semCanal: false, truncado: !!lista.meta.truncado.itens };
+  const out = { ok: true, feito: true, dry: !!dry, abertos: r.conta.abertos, vencidos: r.conta.vencidos, lembrados: r.conta.lembrados, escalados: r.conta.escalados, destinatarios: destinos.size, falhas: 0, semResposta: 0, semCanal: false, truncado: !!lista.meta.truncado.itens };
   if (dry) {
     out.detalhe = { lembretes: r.lembretes.map((g) => ({ para: g.para.nome, itens: g.itens.map((x) => x.k) })), escalas: r.escalas.map((g) => ({ para: g.para.nome, itens: g.itens.map((x) => x.k) })) };
     return out;
   }
-  const notifica = D.notifica || notificaPessoas;
-  // Por chave (ticket#bloqueio), quem efetivamente recebeu: só o que chegou a ALGUÉM fica marcado no dedupe —
-  // aviso que não saiu por nenhum canal volta a ser tentado (no próximo tique quando houver canal; senão, no próximo dia).
-  const entregue = { lemb: new Set(), esc: new Set() }; const tentado = { lemb: new Set(), esc: new Set() }; const faltou = { lemb: new Set(), esc: new Set() };
-  let algumCanal = false; let transitoria = false;
-  const envia = async (grupos, tipo) => {
-    if (!grupos.length) return;
-    // UMA chamada por destinatário: o resultado do push vem só somado (enviados), então é assim que se sabe QUEM recebeu
-    await Promise.all(grupos.map(async (g) => {
-      g.itens.forEach((x) => tentado[tipo].add(`${x.k}#${x.id}`));
-      let res = null;
-      try {
-        res = await notifica([g.para], () => msgEscala(g, tipo, base).teams(), { tipo: 'bloqueios', push: () => msgEscala(g, tipo, base).push() });
-      } catch (e) { out.falhas += 1; transitoria = true; g.itens.forEach((x) => faltou[tipo].add(`${x.k}#${x.id}`)); return; }
-      const t = res && res.teams; const ps = res && res.push;
-      if (t && Array.isArray(t.falhas)) out.falhas += t.falhas.length;
-      if (ps && ps.falhas) out.falhas += ps.falhas;
-      const tOk = !!(t && Number(t.enviados) > 0); const pOk = !!(ps && Number(ps.enviados) > 0);
-      if (tOk || pOk) { algumCanal = true; g.itens.forEach((x) => entregue[tipo].add(`${x.k}#${x.id}`)); return; }
-      g.itens.forEach((x) => faltou[tipo].add(`${x.k}#${x.id}`));
-      if (!t || t.erro || (Array.isArray(t.falhas) && t.falhas.length) || (ps && ps.falhas)) transitoria = true; else out.semCanal = true;
-    }));
-  };
-  await envia(r.lembretes, 'lemb'); await envia(r.escalas, 'esc');
-  const novo = r.novoEstado;
   const antes = (linha && linha.data) || {};
-  ['lemb', 'esc'].forEach((tipo) => {
-    tentado[tipo].forEach((ch) => {
-      if (entregue[tipo].has(ch) && !faltou[tipo].has(ch)) return;   // alguém sem aviso = a chave volta a valer (quem recebeu pode receber de novo — melhor que perder)
-      const velho = (antes[tipo] || {})[ch];
-      if (velho) novo[tipo][ch] = velho; else delete novo[tipo][ch];
-    });
-  });
-  void algumCanal;
-  const igual = JSON.stringify({ e: novo.esc, l: novo.lemb }) === JSON.stringify({ e: ((linha && linha.data) || {}).esc || {}, l: ((linha && linha.data) || {}).lemb || {} });
-  if (!igual || !(linha && linha.data)) {
+  const novo = r.novoEstado;
+  const parte = (x) => JSON.stringify([x.esc || {}, x.lemb || {}, x.tent || {}]);
+  // 1) MARCA antes de enviar. Quem não consegue marcar não envia; estado mudado por outra rodada (manual) desde a leitura = esta não faz nada.
+  if (parte(novo) !== parte(antes) || !(linha && linha.data)) {
+    let outra = false;
     try {
-      const g = await mutaLinha('bloq_estado', () => novo);
-      if (!g.ok) return { ...out, ok: false, feito: false, erro: `não gravou bloq_estado: ${String(g.erro || 'Supabase não configurado').slice(0, 120)}` };
-    } catch (e) { return { ...out, ok: false, feito: false, erro: `não gravou bloq_estado: ${String(e && e.message ? e.message : e).slice(0, 120)}` }; }
+      const g = await mutaLinha('bloq_estado', (d) => { if (parte(d || {}) !== parte(antes)) { outra = true; return null; } return novo; });
+      if (outra) return { ...out, ok: false, feito: false, erro: 'outra rodada de bloqueios gravou no meio — esta não enviou nada' };
+      if (!g.ok) return { ...out, ok: false, feito: false, erro: `não gravou bloq_estado (nada foi enviado): ${String(g.erro || 'Supabase não configurado').slice(0, 120)}` };
+    } catch (e) { return { ...out, ok: false, feito: false, erro: `não gravou bloq_estado (nada foi enviado): ${String(e && e.message ? e.message : e).slice(0, 120)}` }; }
   }
-  // comentário ilegível ou aviso que falhou de passagem: o dedupe do que saiu está gravado, mas a rodada não está completa —
-  // ok:false mantém o cursor do cron parado e o próximo tique tenta só o que faltou
-  if (erroComent || transitoria) return { ...out, ok: false, feito: false, erro: erroComent ? 'comentários de algum ticket não puderam ser lidos — tento de novo no próximo tique' : 'algum aviso não saiu — tento de novo no próximo tique' };
+  // 2) Envia: UMA chamada por destinatário (o resultado do push vem só somado, então é assim que se sabe QUEM recebeu).
+  const notifica = D.notifica || notificaPessoas;
+  const faltou = { lemb: {}, esc: {} };      // chave → [accountId] de quem com certeza não recebeu
+  const falharam = new Set();                // pessoas cujo aviso falhou (conta tentativa); sem canal ou sem e-mail não conta: não houve tentativa
+  const envia = (grupos, tipo) => Promise.all(grupos.map(async (g) => {
+    const a = g.para.accountId; let res;
+    try { res = await notifica([g.para], () => msgEscala(g, tipo, base).teams(), { tipo: 'bloqueios', push: () => msgEscala(g, tipo, base).push() }); }
+    catch (e) { out.falhas += 1; out.semResposta += 1; return; }   // não dá para saber se saiu: não repete
+    const t = res && res.teams; const ps = res && res.push;
+    if (t && Array.isArray(t.falhas)) out.falhas += t.falhas.length;
+    if (ps && ps.falhas) out.falhas += ps.falhas;
+    if ((t && Number(t.enviados) > 0) || (ps && Number(ps.enviados) > 0)) return;
+    if (t && Array.isArray(t.semRespostaIds) && t.semRespostaIds.includes(String(a))) { out.semResposta += 1; return; }   // pode ter chegado: não repete
+    g.itens.forEach((x) => { const ch = `${x.k}#${x.id}`; (faltou[tipo][ch] = faltou[tipo][ch] || []).push(a); });
+    if ((t && (t.erro || (Array.isArray(t.falhas) && t.falhas.length))) || (ps && ps.falhas)) falharam.add(a); else out.semCanal = true;
+  }));
+  await envia(r.lembretes, 'lemb'); await envia(r.escalas, 'esc');
+  // 3) Quem falhou volta para o `falta` das chaves dele. Se esta gravação não passar, a pessoa fica sem o aviso — nunca com dois.
+  const tent = { ...(novo.tent || {}) };
+  falharam.forEach((a) => { tent[a] = { d: h, n: ((tent[a] || {}).n || 0) + 1 }; });
+  if (Object.keys(faltou.lemb).length || Object.keys(faltou.esc).length) {
+    try {
+      const g = await mutaLinha('bloq_estado', (d) => {
+        const x = d || novo; const y = { ...x, esc: { ...(x.esc || {}) }, lemb: { ...(x.lemb || {}) }, tent: { ...(x.tent || {}), ...tent } };
+        ['lemb', 'esc'].forEach((tipo) => Object.entries(faltou[tipo]).forEach(([ch, ids]) => { const m = y[tipo][ch]; if (m) y[tipo][ch] = { ...m, falta: [...new Set([...(m.falta || []), ...ids])] }; }));
+        return y;
+      });
+      if (!g.ok) out.aviso = 'não consegui guardar quem ficou sem o aviso — não será tentado de novo';
+    } catch (e) { out.aviso = 'não consegui guardar quem ficou sem o aviso — não será tentado de novo'; }
+  }
+  // O cursor do cron só fica para trás enquanto há o que tentar HOJE: comentário que não foi lido, ou pessoa com tentativa sobrando.
+  const aindaHoje = !out.aviso && [...falharam].some((a) => tent[a].n < BQ_TENTATIVAS_DIA);
+  if (erroComent || aindaHoje) return { ...out, ok: false, feito: false, erro: erroComent ? 'comentários de algum ticket não puderam ser lidos — tento de novo no próximo tique' : 'algum aviso não saiu — tento de novo no próximo tique, só para quem ficou sem' };
+  if (falharam.size) out.aviso = out.aviso || `${falharam.size} pessoa(s) sem o aviso depois de ${BQ_TENTATIVAS_DIA} tentativas hoje — volto a tentar no próximo dia útil`;
   return out;
 }

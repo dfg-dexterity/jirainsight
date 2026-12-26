@@ -35,6 +35,7 @@ import { jiraBase, cacheClear, json, jiraUsuariosAtivos } from './_lib/util.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { identidade, sessaoDoPedido, credJira, respostaTokenInvalido } from './_lib/sessao.js';
 import { comMarca, medeResposta } from './_lib/marcas.js';
+import { semRespostaErro, semRespostaStatus } from './_lib/envio.js';
 
 const RE_ISSUE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -263,20 +264,21 @@ export async function avisaTeamsDM(pendentes, mensagemDe) {
   }
 
   const RE_EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-  let enviados = 0; const semEmail = []; const falhas = []; const falhasIds = [];
+  let enviados = 0; const semEmail = []; const falhas = []; const falhasIds = []; const semRespostaIds = [];
   const enviaUm = async (p) => {
     if (!p.email || !RE_EMAIL.test(p.email)) { semEmail.push(p.nome || p.accountId); return; }
     const corpo = { email: p.email, nome: p.nome || '', ...(mensagemDe(p) || {}) };
     try {
       const r = await fetch(webhook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(4500) });   // teto: o webhook lento não segura a resposta (o catch registra o abort)
       if (r.status >= 200 && r.status < 300) enviados += 1;
-      else { falhas.push(`${p.nome || p.email}: HTTP ${r.status}`); if (p.accountId) falhasIds.push(String(p.accountId)); }
-    } catch (e) { falhas.push(`${p.nome || p.email}: ${String(e && e.message ? e.message : e).slice(0, 80)}`); if (p.accountId) falhasIds.push(String(p.accountId)); }
+      else { falhas.push(`${p.nome || p.email}: HTTP ${r.status}`); if (p.accountId) { falhasIds.push(String(p.accountId)); if (semRespostaStatus(r.status)) semRespostaIds.push(String(p.accountId)); } }
+    } catch (e) { falhas.push(`${p.nome || p.email}: ${String(e && e.message ? e.message : e).slice(0, 80)}`); if (p.accountId) { falhasIds.push(String(p.accountId)); if (semRespostaErro(e)) semRespostaIds.push(String(p.accountId)); } }
   };
   // 5 avisos por vez (eram um a um em série: uma reunião grande segurava a resposta por vários segundos)
   for (let i = 0; i < pendentes.length; i += 5) await Promise.allSettled(pendentes.slice(i, i + 5).map(enviaUm));
-  // `falhasIds`: os accountIds que NÃO receberam (o relatório semanal reenvia só para eles no tique seguinte).
-  return { enviados, total: pendentes.length, semEmail, falhas: falhas.slice(0, 5), falhasIds };
+  // `falhasIds`: os accountIds sem confirmação de entrega. `semRespostaIds` ⊂ falhasIds: os que ficaram SEM RESPOSTA e podem ter recebido — quem repete envio
+  // (cron) repete só falhasIds − semRespostaIds (api/_lib/envio.js).
+  return { enviados, total: pendentes.length, semEmail, falhas: falhas.slice(0, 5), falhasIds, ...(semRespostaIds.length ? { semRespostaIds } : {}) };
 }
 // Convite de reunião no chat de cada convidado (o texto é o mesmo para todos, salvo o tempo, que é o de cada pessoa).
 async function avisaTeamsIndividual(req, { issue, resumo, segundos, inicio, pendentes, criadoPor }) {

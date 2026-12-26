@@ -20,7 +20,9 @@
 // ⏲ AGENDADOR (R004, 2026-12-26): os `crons` do vercel.json chamam ?cron=1 de 30 em 30 min (o workflow apontamento-teams.yml do GitHub ficou de reserva,
 // com &de=github). O pedido do cron é reconhecido também pelo CABEÇALHO da Vercel (x-vercel-cron-schedule / user-agent vercel-cron): se a query do `path`
 // não vier, ele nunca cai no envio manual do ranking. Só um tique por vez: a trava `cron_tique` (api/_lib/tique.js) — quem chega no meio responde
-// `pulado`. Cada fase escreve no log "[cron] <fase> começou/levou N ms" e a resposta traz ms:{total,fases} e origem; links das mensagens = APP_URL.
+// `pulado`. NENHUMA MENSAGEM SE REPETE (api/_lib/envio.js): o carimbo do cartão é gravado ANTES do envio e só volta atrás quando o Teams respondeu com erro
+// (no máximo CARTAO_TENTATIVAS por dia e tipo: teams_estado.cartoes = {[tipo]:{dia,n,status}}); sem resposta = pode ter saído, não se repete.
+// Cada fase escreve no log "[cron] <fase> começou/levou N ms" e a resposta traz ms:{total,fases} e origem; links das mensagens = APP_URL.
 // Parâmetros: ?dry=1 visualiza o cartão sem enviar · ?forcar=1 envia mesmo em fim
 // de semana/feriado · ?tipo=resumo aciona o resumo IA · ?cron=1 (agendador): decide
 // pelos horários configurados no painel (cfg.teamsHora, cfg.teamsResumo e cfg.relSemanal).
@@ -88,6 +90,7 @@ import { fotosKpi, kpisPendentes, leIdsKpi, KPI_HORA, KPI_MAX_TIQUE } from './_l
 import { bqEscalaRoda, BQ_ESCALA_HORA } from './_lib/bloqueios.js';
 import { lembCfg, lembPlanoRoda, lembFimRoda, lembResumoRoda, lembLeDia, LEMB_FIM_FOLGA_SEG, LEMB_ORCAMENTO_MS } from './_lib/lembretes.js';
 import { tiquePega, tiqueSolta } from './_lib/tique.js';
+import { semRespostaErro, semRespostaStatus } from './_lib/envio.js';
 import { ajudaSincroniza, fonteDeAjuda } from './_lib/ajuda.js';
 import { rjValidaCorpo, rjSincroniza, rjAvisa } from './_lib/roadmapJira.js';
 import { ghOidcDoBearer, ghOidcValida } from './_lib/githubOidc.js';
@@ -139,11 +142,12 @@ async function teamsEstado() {
 }
 // O que este tique tentou gravar e o banco recusou: vai junto na próxima gravação (por objeto de estado em memória).
 const NAO_GRAVADO = new WeakMap();
+// → true se o banco confirmou.
 async function gravaTeamsEstado(patch, atual) {
   const base = (process.env.SUPABASE_URL || '').replace(/\/+$/, '');
   const key = process.env.SUPABASE_ANON_KEY || '';
-  if (!base || !key) return;
-  if (atual === ESTADO_ILEGIVEL) return;   // não se sabe o que há lá: gravar "{} + patch" apagaria os outros envios
+  if (!base || !key) return false;
+  if (atual === ESTADO_ILEGIVEL) return false;   // não se sabe o que há lá: gravar "{} + patch" apagaria os outros envios
   const emMemoria = !!atual && typeof atual === 'object';
   const tudo = { ...((emMemoria && NAO_GRAVADO.get(atual)) || {}), ...patch };
   let gravou = false;
@@ -160,10 +164,25 @@ async function gravaTeamsEstado(patch, atual) {
     });
     gravou = !!r.ok;
   } catch (e) { /* pior caso: um envio duplicado amanhã — preferível a não enviar */ }
-  if (!emMemoria) return;
+  if (!emMemoria) return gravou;
   // O mesmo tique pode gravar mais de uma vez (ranking e depois a foto semanal): o objeto em memória acompanha o que já foi feito.
   if (gravou) NAO_GRAVADO.delete(atual); else NAO_GRAVADO.set(atual, tudo);
   Object.assign(atual, patch);
+  return gravou;
+}
+/** Última chance do que o banco recusou durante o tique (antes de soltar a trava): até 2 tentativas. */
+async function regravaPendente(estado) {
+  for (let t = 0; t < 2 && estado && NAO_GRAVADO.has(estado); t += 1) await gravaTeamsEstado({}, estado);
+}
+/**
+ * Grava o carimbo de um envio que VAI acontecer (2 tentativas). false = o banco recusou: quem chama NÃO envia, e a memória volta ao que era para o carimbo não ser
+ * gravado depois por engano.
+ */
+async function marcaEnvio(patch, estado) {
+  const antes = Object.fromEntries(Object.keys(patch).map((k) => [k, estado[k] === undefined ? null : estado[k]]));
+  if (await gravaTeamsEstado(patch, estado) || await gravaTeamsEstado({}, estado)) return true;
+  await gravaTeamsEstado(antes, estado);
+  return false;
 }
 
 // Supabase para quem grava a config compartilhada a partir do cron (💵 custos do Odoo): { base, headers } ou null.
@@ -716,6 +735,7 @@ async function montaPrioridades(cfg, hoje) {
 // ===========================================================================
 const APP_URL = 'https://jirainsight.vercel.app';
 const REL_SEMANAL_PADRAO = { ativo: false, dia: 5, hora: '16:00', parado: 5 };
+const SEMANAL_REENVIOS_DM = 2;      // reenvios da mensagem de sexta ao gerente, além do 1º envio — só para quem com certeza não recebeu
 const RENTAB_FOTO_HORA = '06:00';   // 📸 fotos da Rentabilidade: o dia anterior já fechou (apontamentos lançados na véspera)
 const hDe = (s) => fmtH(Math.max(0, Math.round(Number(s) || 0)));
 const pctDe = (v) => (v == null ? '—' : `${v}%`);
@@ -862,29 +882,37 @@ export function dmAlertaReunioes(pend, mensagemDe) {
   } }).then((r) => r.teams);
 }
 
+// O retorno do avisaTeamsDM traz nomes e accountIds: a resposta do cron (que vai para o log do GitHub, público) leva só as contagens.
+function soContagens(dm) {
+  if (!dm || typeof dm !== 'object') return dm;
+  return Object.fromEntries(Object.entries(dm).filter(([k]) => k !== 'falhasIds').map(([k, v]) => [k === 'semRespostaIds' ? 'semResposta' : k, Array.isArray(v) ? v.length : v]));
+}
+
 // Fase ENVIO: lê a foto (e a anterior), IA, cartão dos gestores, mensagem a cada gerente.
-// `marcar` diz ao chamador se pode carimbar `ultimoEnvioSemanal`: entregou em algum canal, ou
-// não há o que tentar de novo — sem canal dos gestores E (sem fluxo de DM OU sem nenhum gerente
-// cadastrado). `dmFalhas` são os accountIds cuja mensagem direta falhou: o cron guarda a lista e
-// reenvia SÓ para eles no tique seguinte (`soDM`), sem repetir o cartão nem a IA.
-async function semanalEnvio({ cfg, seg, dry, soDM }) {
+// `marcar` (chamada manual) diz se pode carimbar `ultimoEnvioSemanal`: entregou (ou pode ter entregado)
+// em algum canal, ou não há o que tentar de novo — sem canal dos gestores E (sem fluxo de DM OU sem nenhum
+// gerente cadastrado). `dmFalhas` = os accountIds cuja mensagem direta COM CERTEZA não chegou e `cartaoFalhou` =
+// o canal respondeu com erro: o cron guarda os dois e reenvia SÓ o que faltou (`so` = {cartao:bool, dm:[ids]}).
+// `antes` (cron) = grava o carimbo logo ANTES do primeiro envio; devolveu false = nada é enviado (`adiado`).
+async function semanalEnvio({ cfg, seg, dry, so, antes }) {
   const fotos = await leFotos({ ate: seg, n: 2 });
   const foto = fotos[0] && fotos[0].semana === seg ? fotos[0] : null;
   if (!foto) throw new Error(`Sem foto da semana ${seg} — a fase foto ainda não rodou (?tipo=semanal&fase=foto).`);
   const anterior = fotos[1] || null;
   const cmp = comparaFotos(foto, anterior);
-  const reenvioDM = Array.isArray(soDM);
+  const reenvio = !!so;
   // O texto da IA é gravado na foto: uma reexecução (tique repetido, falha de envio) não paga de novo.
   let ia = { texto: String(foto.ia || '').trim() };
-  if (!ia.texto && !reenvioDM) { try { ia = await iaSemanal(foto, anterior, cmp); } catch (e) { ia = { texto: '', erro: String(e && e.message ? e.message : e).slice(0, 200) }; } }
+  if (!ia.texto && !reenvio) { try { ia = await iaSemanal(foto, anterior, cmp); } catch (e) { ia = { texto: '', erro: String(e && e.message ? e.message : e).slice(0, 200) }; } }
   const cartao = cartaoSemanal(foto, anterior, cmp, ia.texto);
   const todas = mensagensGerentes(foto);
-  const dms = reenvioDM ? todas.filter((m) => soDM.map(String).includes(String(m.accountId))) : todas;
-  const base = { fase: 'envio', semana: seg, anterior: anterior ? anterior.semana : '', ia: !!ia.texto, ...(ia.motivo ? { iaMotivo: ia.motivo } : {}), ...(ia.erro ? { iaErro: ia.erro } : {}), ...(reenvioDM ? { reenvioDM: true } : {}) };
+  const dms = reenvio ? todas.filter((m) => (so.dm || []).map(String).includes(String(m.accountId))) : todas;
+  const base = { fase: 'envio', semana: seg, anterior: anterior ? anterior.semana : '', ia: !!ia.texto, ...(ia.motivo ? { iaMotivo: ia.motivo } : {}), ...(ia.erro ? { iaErro: ia.erro } : {}), ...(reenvio ? { reenvio: true } : {}) };
   if (dry) return { dry: true, ...base, iaTexto: ia.texto, cartao, gerentes: dms.map((m) => ({ ...m, cartao: cartaoDM(m) })) };
   if (ia.texto && ia.texto !== foto.ia) await anotaFoto(seg, { ia: ia.texto });
-  const wG = reenvioDM ? '' : (process.env.TEAMS_GESTORES_WEBHOOK_URL || '');
-  const canal = reenvioDM ? { ok: false, motivo: 'reenvio só das mensagens diretas que falharam — o cartão dos gestores já foi enviado.' }
+  const wG = reenvio && !so.cartao ? '' : (process.env.TEAMS_GESTORES_WEBHOOK_URL || '');
+  if (antes && !(await antes())) return { ...base, adiado: true, motivo: 'não consegui marcar o envio no banco — nada foi enviado; fica para o próximo tique' };
+  const canal = reenvio && !so.cartao ? { ok: false, motivo: 'reenvio só das mensagens diretas que falharam — o cartão dos gestores já foi enviado.' }
     : wG ? await enviaCartao(wG, cartao) : { ok: false, motivo: 'TEAMS_GESTORES_WEBHOOK_URL não configurada — o cartão dos gestores não foi enviado.' };
   // 🔔 Teams DM + Web Push (iPad) pelo ponto único. O push leva só a CONTAGEM de pendências (nada de nome, hora ou R$); a tag por semana
   // faz o reenvio (só dos que falharam no Teams) substituir a notificação em vez de empilhar outra.
@@ -904,13 +932,14 @@ async function semanalEnvio({ cfg, seg, dry, soDM }) {
   const entregue = !!(canal.ok || (dm && dm.enviados > 0));
   // Nada a tentar de novo: sem canal dos gestores e (sem fluxo de DM, ou fluxo com zero destinatários).
   const nadaATentar = !wG && (dm === null || dm.total === 0);
-  const dmFalhas = (dm && Array.isArray(dm.falhasIds)) ? dm.falhasIds.slice() : [];
+  const semResposta = (dm && Array.isArray(dm.semRespostaIds)) ? dm.semRespostaIds : [];   // podem ter recebido: não se repete
+  const dmFalhas = ((dm && Array.isArray(dm.falhasIds)) ? dm.falhasIds : []).filter((a) => !semResposta.includes(a));
   return {
-    ...base, entregue, marcar: entregue || nadaATentar, dmFalhas,
+    ...base, entregue, marcar: entregue || !!canal.semResposta || semResposta.length > 0 || nadaATentar, dmFalhas, cartaoFalhou: !!wG && !canal.ok && !canal.semResposta,
     ...(push ? { push: { enviados: push.enviados, pessoas: push.pessoas, semInscricao: push.semInscricao } } : {}),
-    canal: canal.ok ? { enviado: true, status: canal.status } : { enviado: false, ...(canal.motivo ? { motivo: canal.motivo } : { status: canal.status, erro: canal.erro }) },
+    canal: canal.ok || canal.semResposta ? { enviado: true, status: canal.status, ...(canal.semResposta ? { semConfirmacao: true, motivo: canal.erro } : {}) } : { enviado: false, ...(canal.motivo ? { motivo: canal.motivo } : { status: canal.status, erro: canal.erro }) },
     gerentes: dm === null ? { total: dms.length, enviados: 0, motivo: 'TEAMS_DM_WEBHOOK_URL não configurada — nenhum gerente recebeu a mensagem.' }
-      : (dm.total === 0 && !reenvioDM ? { ...dm, motivo: 'nenhum gerente de projeto cadastrado (cfg.projGerentes) — nada a enviar.' } : dm),
+      : (dm.total === 0 && !reenvio ? { ...dm, motivo: 'nenhum gerente de projeto cadastrado (cfg.projGerentes) — nada a enviar.' } : dm),
   };
 }
 
@@ -1416,12 +1445,41 @@ function botHmacOk(raw, cabecalho, segredo) {
   } catch (e) { return false; }
 }
 
+export const CARTAO_DEPS = { prazoMs: 20000 };   // trocável em teste
+export const CARTAO_TENTATIVAS = 3;             // por dia e tipo de cartão, só quando o Teams RESPONDE com erro
+/** → { ok, status, erro } · sem resposta (pode ter saído — api/_lib/envio.js) = { ok:false, semResposta:true, … }. Nunca lança. */
 async function enviaCartao(webhook, cartao) {
-  const r = await fetch(webhook, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cartao),
-  });
-  const ok = r.status >= 200 && r.status < 300;
-  return { ok, status: r.status, erro: ok ? '' : (await r.text()).slice(0, 300) };
+  try {
+    const r = await fetch(webhook, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cartao), signal: AbortSignal.timeout(CARTAO_DEPS.prazoMs),
+    });
+    if (r.status >= 200 && r.status < 300) return { ok: true, status: r.status, erro: '' };
+    if (semRespostaStatus(r.status)) return { ok: false, semResposta: true, status: r.status, erro: `o Teams não confirmou (HTTP ${r.status}) — o cartão pode ter saído; confira o canal antes de repetir` };
+    return { ok: false, status: r.status, erro: (await r.text().catch(() => '')).slice(0, 300) || `HTTP ${r.status}` };
+  } catch (e) {
+    return semRespostaErro(e) ? { ok: false, semResposta: true, status: 0, erro: 'o Teams não respondeu — o cartão pode ter saído; confira o canal antes de repetir' }
+      : { ok: false, status: 0, erro: 'não consegui conectar ao Teams' };
+  }
+}
+// O cartão do dia no canal, dentro do tique (ranking, resumo IA, prioridades). Carimba ANTES (`carimbo` = {cursor: hoje}); se o Teams responder com erro, desfaz o
+// carimbo e conta a tentativa em teams_estado.cartoes; sem resposta, o carimbo fica (não se repete na dúvida). `monta` → { cartao, … }: se lançar, nada foi marcado.
+const cartoesDe = (estado) => ((estado && estado.cartoes && typeof estado.cartoes === 'object') ? estado.cartoes : {});
+const esgotado = (c, hoje) => !!c && c.dia === hoje && (Number(c.n) || 0) >= CARTAO_TENTATIVAS;
+const motivoEsgotado = (c) => `o Teams recusou o cartão ${CARTAO_TENTATIVAS} vezes hoje (${c.status ? `HTTP ${c.status}` : 'sem conexão'}) — só tento de novo no próximo dia`;
+const semChave = (o, k) => { const { [k]: _fora, ...resto } = o; void _fora; return resto; };
+async function cartaoDoTique({ tipo, carimbo, hoje, estado, webhook, monta }) {
+  const c = cartoesDe(estado)[tipo];
+  if (esgotado(c, hoje)) return { enviado: false, motivo: motivoEsgotado(c) };
+  const m = await monta();
+  const antes = Object.fromEntries(Object.keys(carimbo).map((k) => [k, (estado || {})[k] || '']));
+  if (estado && !(await marcaEnvio({ ...carimbo, cartoes: semChave(cartoesDe(estado), tipo) }, estado))) return { enviado: false, motivo: 'não consegui marcar o envio no banco — nada foi enviado; fica para o próximo tique' };
+  const env = await enviaCartao(webhook, m.cartao);
+  const out = { status: env.status, ...(m.stats || {}) };
+  if (env.ok) return { enviado: true, ...out };
+  if (env.semResposta) { console.log(`[cron] ${tipo}: sem resposta do Teams — contado como enviado para não repetir`); return { enviado: true, semConfirmacao: true, motivo: env.erro, ...out }; }
+  const n = (c && c.dia === hoje ? Number(c.n) || 0 : 0) + 1;
+  await gravaTeamsEstado({ ...antes, cartoes: { ...cartoesDe(estado), [tipo]: { dia: hoje, n, status: env.status } } }, estado);
+  return { enviado: false, tentativa: n, ...out, erro: env.erro };
 }
 
 // Lê o corpo CRU (o body parser está desligado por causa do HMAC do Teams) e
@@ -1492,8 +1550,9 @@ function reconheceCron(req, q) {
   return /^[a-z0-9-]{1,20}$/i.test(String(q.de || '')) ? String(q.de) : 'externo';
 }
 /**
- * Roda `corpo(fase)` — o tique inteiro, que devolve o objeto da resposta — com a trava na mão e a solta em TODA saída (inclusive quando uma fase lança: aí o
- * erro segue para o 500 de sempre). `fase(nome, fn)` mede e registra no log só o nome da fase e os milissegundos. Sem Supabase não há trava (como antes).
+ * Roda `corpo(fase, tique)` — o tique inteiro, que devolve o objeto da resposta — com a trava na mão e a solta em TODA saída (inclusive quando uma fase lança: aí o
+ * erro segue para o 500 de sempre). `corpo` põe em `tique.estado` o teams_estado lido: o carimbo que o banco recusou é regravado antes de soltar a trava.
+ * `fase(nome, fn)` mede e registra no log só o nome da fase e os milissegundos. Sem Supabase não há trava (como antes).
  */
 async function rodaTique(res, { origem, noturno }, corpo) {
   const sb = sbTeams();
@@ -1505,15 +1564,16 @@ async function rodaTique(res, { origem, noturno }, corpo) {
     console.log(`[cron] pulado (${origem}): ${motivo}`);
     return json(res, 200, { pulado: true, motivo, origem });
   }
-  const t0 = Date.now(); const fases = {}; let ok = false; let out;
+  if (trava && trava.morto) console.log(`[cron] o tique das ${discHoraSP(trava.morto) || '—'} não terminou (ninguém soltou a trava)`);
+  const t0 = Date.now(); const fases = {}; const tique = {}; let ok = false; let out;
   const fase = async (nome, fn) => {
     const ini = Date.now();
     console.log(`[cron] ${nome} começou aos ${ini - t0} ms`);
     try { return await fn(); }
     finally { fases[nome] = Date.now() - ini; console.log(`[cron] ${nome} levou ${fases[nome]} ms`); }
   };
-  try { out = await corpo(fase); ok = true; }
-  finally { if (trava) await tiqueSolta(sb, trava.dono, { ms: Date.now() - t0, ok, fases }); }   // antes da resposta: depois dela a função pode ser congelada
+  try { out = await corpo(fase, tique); ok = true; }
+  finally { await regravaPendente(tique.estado); if (trava) await tiqueSolta(sb, trava.dono, { ms: Date.now() - t0, ok, fases }); }   // antes da resposta: depois dela a função pode ser congelada
   return json(res, 200, { ...out, ms: { total: Date.now() - t0, fases }, origem });
 }
 
@@ -1773,8 +1833,9 @@ export default async function handler(req, res) {
     const horaRes = /^\d{2}:\d{2}$/.test(String(rcfg.hora || '')) ? rcfg.hora : '17:00';
 
     // ---- Modo agendador (?cron=1): decide os DOIS envios pelos horários do painel ----
-    if (q.cron === '1' && !dry && q.forcar !== '1') return await rodaTique(res, { origem: origemTique, noturno: soDisciplina }, async (fase) => {
+    if (q.cron === '1' && !dry && q.forcar !== '1') return await rodaTique(res, { origem: origemTique, noturno: soDisciplina }, async (fase, tique) => {
       const estado = await teamsEstado();                       // null = sem Supabase · false = ilegível
+      tique.estado = estado;
       if (estado === ESTADO_ILEGIVEL) {
         // Sem saber o que já foi enviado, qualquer decisão repete envios e sobrescreve o estado:
         // o tique inteiro é pulado; o próximo (30 min) tenta de novo.
@@ -1783,7 +1844,7 @@ export default async function handler(req, res) {
       const semSupabase = (estado === null);
       const ult = (k) => (semSupabase ? undefined : String((estado || {})[k] || ''));
       const out = {};
-      const t0 = Date.now(); let pesado = false;                // orçamento do tique (os portões abaixo são de quando a função tinha 60 s; hoje são 300 s)
+      let t0 = Date.now(); let pesado = false;                  // orçamento do tique (os portões abaixo são de quando a função tinha 60 s; hoje são 300 s)
       const painel = APP_URL;                                    // o host do pedido do cron pode ser o endereço do deployment
       // 🧭 Disciplina do time (2026-11-16): ANTES do ranking (o cartão das 08:00 já acha a foto) e ANTES do teste de dia útil (o sábado/feriado
       // fotografa o último dia útil que terminou). No tique noturno (?so=disciplina) é só isto.
@@ -1797,15 +1858,12 @@ export default async function handler(req, res) {
 
       // ⏰ Lembretes individuais (R210): depois do teste de dia útil, antes do ranking.
       out.lembretes = await fase('lembretes', () => faseLembretes({ cfg, hoje, agora, semSupabase, t0, painel }));
+      t0 += out.lembretes.fim.esperouMs || 0;                    // esperar o Clockwork alcançar não é trabalho: não conta nos portões das fases seguintes
 
       const gr = gateHorario(horaRank, agora, hoje, ult('ultimoEnvio'));
       if (gr.pronto) {
-        await fase('ranking', async () => {
-          const m = await montaRanking(cfg, extras, removidos, hoje);
-          const env = await enviaCartao(webhook, m.cartao);
-          if (env.ok) await gravaTeamsEstado({ ultimoEnvio: hoje }, estado);
-          out.ranking = { enviado: env.ok, dia: m.dia, status: env.status, ...m.stats, ...(env.ok ? {} : { erro: env.erro }) };
-        });
+        out.ranking = await fase('ranking', () => cartaoDoTique({ tipo: 'ranking', carimbo: { ultimoEnvio: hoje }, hoje, estado, webhook,
+          monta: async () => { const m = await montaRanking(cfg, extras, removidos, hoje); return { cartao: m.cartao, stats: { dia: m.dia, ...m.stats } }; } }));
       } else out.ranking = { enviado: false, motivo: gr.motivo, hora: horaRank };
 
       const diaOk = rcfg.freq === 'diario' || diaSemana(hoje) === Number(rcfg.dia || 5);
@@ -1814,14 +1872,12 @@ export default async function handler(req, res) {
       else {
         const gs = gateHorario(horaRes, agora, hoje, ult('ultimoEnvioResumo'));
         if (gs.pronto) {
-          pesado = true;   // coletaAtividade + a chamada da IA já consumiram boa parte dos 60 s
           try {
-            await fase('resumo', async () => {
-              const m = await montaResumoIA(cfg, extras, removidos, hoje, rcfg.freq);
-              const env = await enviaCartao(webhook, m.cartao);
-              if (env.ok) await gravaTeamsEstado({ ultimoEnvioResumo: hoje }, estado);
-              out.resumo = { enviado: env.ok, de: m.de, ate: m.ate, status: env.status, ...m.stats, ...(env.ok ? {} : { erro: env.erro }) };
-            });
+            out.resumo = await fase('resumo', () => cartaoDoTique({ tipo: 'resumo', carimbo: { ultimoEnvioResumo: hoje }, hoje, estado, webhook,
+              monta: async () => {
+                pesado = true;   // coletaAtividade + a chamada da IA consomem boa parte do tique (só quando há mesmo um cartão a montar)
+                const m = await montaResumoIA(cfg, extras, removidos, hoje, rcfg.freq); return { cartao: m.cartao, stats: { de: m.de, ate: m.ate, ...m.stats } };
+              } }));
           } catch (e) { out.resumo = { enviado: false, erro: String(e.message || e) }; }
         } else out.resumo = { enviado: false, motivo: gs.motivo, hora: horaRes };
       }
@@ -1835,12 +1891,8 @@ export default async function handler(req, res) {
         const gp = gateHorario(horaPrio, agora, hoje, ult('ultimoEnvioPrioridades'));
         if (gp.pronto) {
           try {
-            await fase('prioridades', async () => {
-              const m = await montaPrioridades(cfg, hoje);
-              const env = await enviaCartao(webhook, m.cartao);
-              if (env.ok) await gravaTeamsEstado({ ultimoEnvioPrioridades: hoje }, estado);
-              out.prioridades = { enviado: env.ok, status: env.status, ...m.stats, ...(env.ok ? {} : { erro: env.erro }) };
-            });
+            out.prioridades = await fase('prioridades', () => cartaoDoTique({ tipo: 'prioridades', carimbo: { ultimoEnvioPrioridades: hoje }, hoje, estado, webhook,
+              monta: () => montaPrioridades(cfg, hoje) }));
           } catch (e) { out.prioridades = { enviado: false, erro: String(e.message || e) }; }
         } else out.prioridades = { enviado: false, motivo: gp.motivo, hora: horaPrio };
       }
@@ -1855,7 +1907,24 @@ export default async function handler(req, res) {
       const diaFoto = diaFotoSemana(segSem, scfg.dia, cfg);
       const diaMarcado = addDias(segSem, Math.min(5, Math.max(1, Number(scfg.dia) || 5)) - 1);
       const fotoDe = ult('ultimaFotoSemanal'); const envioDe = ult('ultimoEnvioSemanal');
-      const pendDm = (estado && estado.semanalDm && typeof estado.semanalDm === 'object') ? estado.semanalDm : null;
+      // O que ficou pendente do envio desta semana: teams_estado.semanalDm = {semana, ids, n} (n = envios já feitos a esses gerentes) e cartoes.semanal = {sem, dia, n, status}.
+      const pendDm = (estado && estado.semanalDm && typeof estado.semanalDm === 'object' && estado.semanalDm.semana === segSem) ? estado.semanalDm : null;
+      const cSem = (cartoesDe(estado).semanal || {}).sem === segSem ? cartoesDe(estado).semanal : null;
+      const pendSem = { cartao: !!cSem && !esgotado(cSem, hoje), dm: pendDm && Array.isArray(pendDm.ids) && (Number(pendDm.n) || 0) <= SEMANAL_REENVIOS_DM ? pendDm.ids : [] };
+      // Carimba (semana enviada, nada pendente) ANTES do envio e devolve à lista só o que o Teams recusou. A função que morre no meio perde o aviso, nunca o repete.
+      const enviaSemanal = async (so) => {
+        const semCartao = semChave(cartoesDe(estado), 'semanal');
+        const m = await fase('semanal', () => semanalEnvio({ cfg, seg: segSem, so,
+          antes: () => marcaEnvio({ ultimoEnvioSemanal: segSem, semanalDm: null, ...(so && !so.cartao ? {} : { cartoes: semCartao }) }, estado) }));
+        if (m.adiado) return { enviado: false, ...m };
+        const patch = {};
+        if (m.dmFalhas.length) patch.semanalDm = { semana: segSem, ids: m.dmFalhas, n: (so && pendDm ? Number(pendDm.n) || 0 : 0) + 1 };
+        if (m.cartaoFalhou) patch.cartoes = { ...semCartao, semanal: { sem: segSem, dia: hoje, n: (cSem && cSem.dia === hoje ? Number(cSem.n) || 0 : 0) + 1, status: m.canal.status } };
+        if (Object.keys(patch).length) await gravaTeamsEstado(patch, estado);
+        const { dmFalhas, cartaoFalhou, marcar, gerentes, ...resto } = m; void cartaoFalhou; void marcar;
+        const deNovo = [...(patch.cartoes && patch.cartoes.semanal.n < CARTAO_TENTATIVAS ? ['o cartão dos gestores'] : []), ...(dmFalhas.length && patch.semanalDm.n <= SEMANAL_REENVIOS_DM ? [`a mensagem direta de ${dmFalhas.length} gerente(s)`] : [])];
+        return { enviado: !!m.entregue, ...resto, gerentes: soContagens(gerentes), dmFalhas: dmFalhas.length, ...(deNovo.length ? { proximo: `reenvio só do que faltou: ${deNovo.join(' e ')}` } : {}) };
+      };
       const gastoMs = Date.now() - t0;
       if (!segredo) out.semanal = { enviado: false, motivo: 'CRON_SECRET não configurado (a foto tem dados por pessoa)' };
       else if (!scfg.ativo) out.semanal = { enviado: false, motivo: 'desativado no painel' };
@@ -1888,16 +1957,12 @@ export default async function handler(req, res) {
             const ge = hoje < diaFoto ? { pronto: false, motivo: `aguardando o dia da foto (${diaFoto}) às ${horaSem}` }
               : hoje === diaFoto ? gateHorario(horaSem, agora, hoje, '') : { pronto: true };
             if (ge.pronto) {
-              const m = await fase('semanal', () => semanalEnvio({ cfg, seg: segSem }));
-              if (m.marcar) await gravaTeamsEstado({ ultimoEnvioSemanal: segSem, semanalDm: m.dmFalhas.length ? { semana: segSem, ids: m.dmFalhas, n: 1 } : null }, estado);
-              out.semanal = { enviado: !!m.entregue, ...m, ...(m.dmFalhas.length ? { proximo: `reenvio da mensagem direta para ${m.dmFalhas.length} gerente(s) no próximo tique` } : {}) };
+              out.semanal = await enviaSemanal(null);
             } else out.semanal = { enviado: false, motivo: ge.motivo, hora: horaSem };
-          } else if (pendDm && pendDm.semana === segSem && Array.isArray(pendDm.ids) && pendDm.ids.length && (Number(pendDm.n) || 0) < 6) {
-            // Mensagens diretas que falharam no envio: só elas, sem repetir o cartão nem a IA (até 6 tentativas).
-            const m = await fase('semanal', () => semanalEnvio({ cfg, seg: segSem, soDM: pendDm.ids }));
-            await gravaTeamsEstado({ semanalDm: m.dmFalhas.length ? { semana: segSem, ids: m.dmFalhas, n: (Number(pendDm.n) || 0) + 1 } : null }, estado);
-            out.semanal = { enviado: !!m.entregue, ...m };
-          } else out.semanal = { enviado: false, motivo: `já enviado nesta semana (${segSem})` };
+          } else if (pendSem.cartao || pendSem.dm.length) {
+            // Só o que COM CERTEZA não chegou: o cartão (até CARTAO_TENTATIVAS por dia) e as mensagens diretas (até SEMANAL_REENVIOS_DM), sem repetir a IA.
+            out.semanal = await enviaSemanal(pendSem);
+          } else out.semanal = { enviado: false, motivo: esgotado(cSem, hoje) ? `relatório da semana ${segSem}: ${motivoEsgotado(cSem)}` : `já enviado nesta semana (${segSem})` };
         } catch (e) { out.semanal = { enviado: false, erro: String(e && e.message ? e.message : e) }; }
       }
       // ⏳ Resumo semanal do Meu tempo (R103): depois do relatório de sexta, antes do que for mais pesado.
@@ -1924,8 +1989,8 @@ export default async function handler(req, res) {
             // mesma janela (o Inbox não duplica e a mensagem do Teams só vai para quem ganhou alerta novo).
             const completo = !r.motivo && !r.erroGravar && !r.erroLeitura;
             if (completo) await gravaTeamsEstado({ ultimoAlertaAgenda: hoje, agendaAlertaAte: ate }, estado);
-            const { detalhe, ...conta } = r;
-            out.agendaAlerta = { enviado: completo, desde, ate, ...conta };
+            const { detalhe, dm: dmAl, erroLeitura, ...conta } = r;
+            out.agendaAlerta = { enviado: completo, desde, ate, ...conta, dm: soContagens(dmAl), ...(erroLeitura ? { erroLeitura: String(erroLeitura).replace(/ em \S+$/, '') } : {}) };
           } catch (e) { out.agendaAlerta = { enviado: false, erro: String(e && e.message ? e.message : e).slice(0, 200) }; }
         }
       }
@@ -1941,7 +2006,7 @@ export default async function handler(req, res) {
           try {
             const rb = await fase('bloqueios', () => bqEscalaRoda({ cfg, hoje, dry: false, painel }));
             if (rb.ok) await gravaTeamsEstado({ ultimaEscalaBloq: hoje }, estado);
-            out.bloqueios = { feito: !!rb.ok, abertos: rb.abertos, vencidos: rb.vencidos, lembrados: rb.lembrados, escalados: rb.escalados, destinatarios: rb.destinatarios, falhas: rb.falhas,
+            out.bloqueios = { feito: !!rb.ok, abertos: rb.abertos, vencidos: rb.vencidos, lembrados: rb.lembrados, escalados: rb.escalados, destinatarios: rb.destinatarios, falhas: rb.falhas, ...(rb.semResposta ? { semResposta: rb.semResposta } : {}), ...(rb.aviso ? { aviso: rb.aviso } : {}),
               ...(rb.semCanal ? { semCanal: true } : {}), ...(rb.ok ? {} : { erro: String(rb.erro || '').slice(0, 200) }) };
           } catch (e) { out.bloqueios = { feito: false, erro: String(e && e.message ? e.message : e).slice(0, 200) }; }
         }
