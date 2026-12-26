@@ -893,6 +893,44 @@
 }}
 /* ---- fim: bloqueios ---- */
 
+/* ---- 🍎 grupo: triagem (🧟 Fila de triagem — aba da 🚨 Alertas, 20i; em pé a linha já é cartão pelo mobile.css) ---- */
+@media (hover:none) and (pointer:coarse) and (min-width:761px){
+  #conteudo .trg-chk{min-width:44px;min-height:44px;padding:0;align-items:center;justify-content:center} #conteudo .trg-chk input{width:20px;height:20px}
+  #conteudo .trg-key{min-width:44px;min-height:44px;margin:-13px 0;display:inline-flex;align-items:center}
+  #conteudo .trg-acs .btn,#conteudo .trg-g-l .btn,#conteudo .trg-lote .btn,#conteudo .trg-kpi{min-height:44px}
+  #conteudo .trg-sug,#conteudo .trg-lnk{min-height:44px;font-size:13px} #conteudo .trg-chip,.trg-selo{font-size:12px}
+  #conteudo .trg-adm,#conteudo #trg-como summary{min-height:44px;display:flex;align-items:center} #conteudo .trg-adm input{width:20px;height:20px}
+  #modal-body .trg-m .btn,#modal-body .trg-m .chip,#modal-body .trg-ciente,#modal-body .trg-m-l summary{min-height:44px} #modal-body .trg-ciente{align-items:center}
+  #modal-body .trg-m-l summary{display:flex;align-items:center}
+  #modal-body .trg-m select,#modal-body .trg-m textarea,#modal-body .trg-m input[type=date]{min-height:44px;font-size:16px}
+  #modal-body .trg-m input[type=radio],#modal-body .trg-m input[type=checkbox]{width:20px;height:20px}
+}
+/* paisagem com a barra lateral: a tabela não cabe inteira (a coluna Decisão ficaria fora) — a linha vira o mesmo cartão do celular */
+@media (hover:none) and (pointer:coarse) and (min-width:1024px){
+  @container conteudo (max-width:1080px){
+    #conteudo .trg-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+    #conteudo .trg-tab,#conteudo .trg-tab tbody{display:block}
+    #conteudo .trg-tab thead tr{display:block;border-bottom:1px solid var(--linha)} #conteudo .trg-tab thead th{display:none} #conteudo .trg-tab thead th.trg-c-sel{display:block;border:0;padding:0}
+    #conteudo .trg-tab thead .trg-chk{gap:10px} #conteudo .trg-tab thead .trg-chk::after{content:'marcar os primeiros da lista (até 50)';font-weight:400;font-size:13px;text-transform:none;letter-spacing:0;white-space:nowrap}
+    #conteudo .trg-tab tbody tr{display:grid;grid-template-columns:44px minmax(0,1fr) 150px 170px 70px;gap:4px 10px;padding:10px 0;border-bottom:1px solid var(--linha);align-items:start}
+    #conteudo .trg-tab td{display:block;border:0;padding:12px 0 0;min-width:0;max-width:none} #conteudo .trg-tab td.trg-c-sel{padding:0} #conteudo .trg-tab .trg-c-h{padding-right:4px}
+    #conteudo .trg-tab td.trg-c-sin{grid-column:2/4;padding:4px 0 0} #conteudo .trg-tab td.trg-c-ac{grid-column:4/6;padding:0} #conteudo .trg-acs{justify-content:flex-end}
+  }
+}
+@media (pointer:coarse){
+@media (min-width:601px) and (max-width:760px){
+  #conteudo .trg-chk{min-width:44px;min-height:44px;padding:0;align-items:center;justify-content:center} #conteudo .trg-chk input{width:20px;height:20px}
+  #conteudo .trg-key{min-width:44px;min-height:44px;margin:-13px 0;display:inline-flex;align-items:center}
+  #conteudo .trg-acs .btn,#conteudo .trg-g-l .btn,#conteudo .trg-lote .btn,#conteudo .trg-kpi{min-height:44px}
+  #conteudo .trg-sug,#conteudo .trg-lnk{min-height:44px;font-size:13px} #conteudo .trg-chip,.trg-selo{font-size:12px}
+  #conteudo .trg-adm,#conteudo #trg-como summary{min-height:44px;display:flex;align-items:center} #conteudo .trg-adm input{width:20px;height:20px}
+  #modal-body .trg-m .btn,#modal-body .trg-m .chip,#modal-body .trg-ciente,#modal-body .trg-m-l summary{min-height:44px} #modal-body .trg-ciente{align-items:center}
+  #modal-body .trg-m-l summary{display:flex;align-items:center}
+  #modal-body .trg-m select,#modal-body .trg-m textarea,#modal-body .trg-m input[type=date]{min-height:44px;font-size:16px}
+  #modal-body .trg-m input[type=radio],#modal-body .trg-m input[type=checkbox]{width:20px;height:20px}
+}}
+/* ---- fim: triagem ---- */
+
 /* ---- 🍎 grupo: ajuda (❓ painel de Ajuda — 25c; fica à DIREITA, sobre o conteúdo, e nunca cobre a barra lateral) ---- */
 @media (hover:none) and (pointer:coarse) and (min-width:761px){
   .ajd{width:min(440px,calc(100vw - 32px));padding-right:env(safe-area-inset-right,0px);padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
