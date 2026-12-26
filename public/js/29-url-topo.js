@@ -40,6 +40,9 @@ function leURL(){
   if(p.get('mtbot')==='1'){   // 🤖 botão "Conferir e confirmar" do relato do bot do Teams: o 🧾 carrega a lista guardada (14b: mtCarregaDoBot); o parâmetro sai da URL
     estado.meus.bot=true;
     try{ const u=new URL(location.href); u.searchParams.delete('mtbot'); history.replaceState(null,'',u.pathname+u.search+u.hash); }catch(e){} }
+  if(p.get('rdg')==='1'&&typeof rdgAbre==='function'){   // 📰 "Abrir no Hub" do resumo do dia (20h): abre o modal por cima da tela; os parâmetros saem da URL
+    const pr={ projetos:(p.get('rdgp')||'').split(','), dia:p.get('rdgd')==='ant'?'ant':'hoje' }; setTimeout(()=>rdgAbre(pr),0);
+    try{ const u=new URL(location.href); ['rdg','rdgp','rdgd'].forEach(k=>u.searchParams.delete(k)); history.replaceState(null,'',u.pathname+u.search+u.hash); }catch(e){} }
   ap.semVenc = p.get('sv')==='1' || ap.fil==='semvenc';
   ap.vis = ['lista','tabela','quadro'].includes(p.get('av')) ? p.get('av') : 'lista';
   ap.cat = p.get('acat')||'';

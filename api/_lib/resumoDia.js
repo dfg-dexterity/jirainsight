@@ -476,7 +476,8 @@ export async function rdgCalcula({ cfg, dia, hoje, projetos, ctl }) {
     pHoras, pTickets, tenta('tickets abertos', leAbertos(projetos, hoje, ctl)),
     tenta('bloqueios', chama(() => dentroDoOrcamento(RDG_DEPS.bloqueios(), orcamento(Math.min(15000, ctl.orc.resta()))))
       .then((b) => ({ itens: b.itens, truncado: !!(b.meta && b.meta.truncado && (b.meta.truncado.itens || b.meta.truncado.comentarios)) }))),
-    tenta('pessoas', chama(() => dentroDoOrcamento(RDG_DEPS.usuarios(), ctl.orc))),
+    // Lista vazia é leitura ruim, não "ninguém é cobrado".
+    tenta('pessoas', chama(() => dentroDoOrcamento(RDG_DEPS.usuarios(), ctl.orc)).then((p) => { if (!p || !Object.keys(p).length) throw new Error('o Jira não devolveu ninguém'); return p; })),
   ]);
   if (!horas && !abertos && !bloqueios) throw new Error('nenhuma leitura funcionou');
   return rdgMonta({ cfg, dia, hoje, projetos, pessoas, horas, abertos, tickets, bloqueios });
@@ -553,7 +554,7 @@ async function poda(sb, hoje) {
 
 // ================================================================================================ envio e rota
 const certaPeloHttp = (s) => s >= 400 && s < 500 && s !== 408;   // 5xx e 408 podem ter publicado
-/** → { ok:true } | { ok:false, certo:true, erro, codigo? } (não saiu) | { ok:false, certo:false } (não dá para saber) */
+/** → { ok:true } | { ok:false, certo:true, http?, codigo? } (não saiu) | { ok:false, certo:false } (não dá para saber) */
 async function enviaCanal(url, cartao) {
   try {
     const r = await RDG_DEPS.fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cartao), signal: AbortSignal.timeout(6000) });

@@ -99,6 +99,7 @@ test('S4 cada leitura que falha sozinha vira a frase de falha; o resumo parcial 
     Object.assign(rd.RDG_DEPS, { worklogs, bloqueios, usuarios, [dep]: falha });
     const c = await previa(); assert.deepEqual([c.resumo.falhas, c.parcial], [falhas, true], dep);
   }
+  Object.assign(rd.RDG_DEPS, { worklogs, bloqueios, usuarios: async () => ({}) }); assert.deepEqual((await previa()).resumo.falhas, ['horas'], 'elenco vazio');
   Object.assign(rd.RDG_DEPS, { worklogs, bloqueios, usuarios });
   jira = (j) => (j.startsWith('key in') ? buscaOk(j) : { status: 500, corpo: {} }); assert.deepEqual((await previa()).resumo.falhas, ['tickets']);
   jira = (j) => (j.startsWith('key in') ? { status: 500, corpo: {} } : buscaOk(j)); assert.deepEqual((await previa()).resumo.falhas, ['semgestao']);

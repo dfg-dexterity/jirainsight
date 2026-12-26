@@ -63,7 +63,7 @@ async function rdgCarrega(forca, aviso){
     const pode=(id)=>(j.destinos||[]).some(d=>d.id===id&&d.pode);
     if(!pode(R.destino)) R.destino=pode('eu')?'eu':((j.destinos||[]).find(d=>d.pode)||{}).id||'';
   } else R.erro=x.offline?'sem conexão — tente quando a internet voltar.':(j&&j.erro)||'o servidor não respondeu a tempo.';
-  if(rdgAberto()) rdgPinta();
+  if(rdgAberto()){ rdgPintaRecorte(); rdgPinta(); }   // o recorte de novo: a config e o catálogo podem ter chegado no meio
 }
 
 // ---- pintar (só os pedaços: o foco e a rolagem ficam) ----
@@ -149,7 +149,8 @@ async function rdgPublica(){
     :j.ok===false&&(j.codigo||(x.status>=400&&x.status<500))?{ t:'err', m:String(j.erro||'Não foi publicado.') }
     :{ t:'warn', m:'Não recebi a resposta do servidor. Tentar de novo é seguro: se o resumo já tiver saído, nada é enviado outra vez.' };
   if(saiu&&!j.ja&&rdgEu()===R.a) logAcao({ acao:'resumo-dia', para:d0, motivo:rec },false);
-  if(_rdg!==R||!rdgAberto()){ if(rdgEu()===R.a&&j.codigo!=='repetido') toast(`📰 ${msg.m}`,msg.t); return; }   // o modal fechou no meio: o resultado não se perde
+  if(_rdg!==R||!rdgAberto()){   // o modal fechou no meio: o resultado não se perde (o rid, sim — por isso a dúvida manda conferir)
+    if(rdgEu()===R.a) toast(`📰 Resumo do dia: ${msg.t==='warn'?`não tive a confirmação do envio. Confira ${d0==='eu'?'as suas mensagens':'o canal'} antes de publicar de novo.`:msg.m}`,msg.t); return; }
   if(rdgEu()!==R.a){ rdgZera(); return; }
   if(j.codigo==='vencido'||j.codigo==='assinatura'){ rdgCarrega(true,'A prévia vale 20 minutos e foi lida de novo. Confira o texto e publique outra vez.'); return; }
   if(j.codigo==='repetido'){ R.rep=j.repetido||{}; R.rid=''; R.passo=''; rdgConfirma(); return; }
