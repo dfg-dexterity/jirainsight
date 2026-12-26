@@ -36,6 +36,7 @@ function idTrocou(ant, nova){   // só em evento (o 31b carrega depois): guard t
   apagaCopiaOffline();
   try{ if(typeof hjZera==='function'&&(!nova||String(ant.email||'').trim().toLowerCase()!==String(nova.email||'').trim().toLowerCase())) hjZera(); }catch(e){}   // 📆 Hoje: sair/outra pessoa zera o dia em memória (só trocar o token da mesma pessoa não perde a edição pendente)
   try{ if(typeof inboxZeraPd==='function') inboxZeraPd(); }catch(e){}   // 📋 decisões do plano e "vistos" são da pessoa anterior
+  try{ if(typeof aghZera==='function') aghZera(); }catch(e){}   // ⏱ (R363) o modal das horas lançadas é da pessoa anterior
   try{ if(typeof aphConvZera==='function') aphConvZera(); }catch(e){}   // 🧩 conversão em sub-tarefa (#276) de outra pessoa: para de consultar e descarta
   try{ if(typeof ajdZeraCache==='function'){ ajdZeraCache(); if(typeof ajdRender==='function') ajdRender(); } }catch(e){}   // ❓ a documentação em memória é da identidade anterior
   const mesmaPessoa=!!nova&&String(ant.email||'').trim().toLowerCase()===String(nova.email||'').trim().toLowerCase();   // só trocou o token: o push segue
@@ -137,6 +138,31 @@ function apExtrasRemoveTicket(k){
   ap.extraLogs=(ap.extraLogs||[]).filter(x=>x.k!==k);
   const por={}; ap.extraLogs.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por;
 }
+// ⏱ (R363) Um worklog MEU foi estornado (03c-agenda-horas): sai UM lançamento igual do que está na tela — primeiro o otimista desta sessão,
+// senão o da janela (ou o do período do topo, no dia que ela não cobre) e o do card do time. O Clockwork demora a refletir o DELETE: a lápide
+// `ap.estornos` impede que a releitura traga a hora de volta. `n0` = quantos iguais havia antes; sem lápide nada muda na leitura.
+const AP_ESTORNO_MS=10*60*1000;
+function apEstornaLocal(dia, seg, k){
+  const ap=estado.apontar, id=idApontar(); if(!dia||!seg||!k||!(id&&id.accountId)) return;
+  const eq=(w)=>w.d===dia&&w.k===k&&Number(w.s)===seg; const tira=(l,f)=>{ const i=Array.isArray(l)?l.findIndex(f):-1; if(i>=0) l.splice(i,1); return i>=0; };
+  const janela=apMeusLogsCobre(dia)?apMeusLogs().logs:null; const doPeriodo=(w)=>w.a===id.accountId&&String(w.d||'').slice(0,10)===dia&&w.k===k&&Number(w.s)===seg;
+  const base=janela||((estado.tempo&&estado.tempo.worklogs)||[]); const eqB=janela?eq:doPeriodo;
+  ap.extraLogs=ap.extraLogs||[]; const n0=base.filter(eqB).length+ap.extraLogs.filter(eq).length;
+  if(tira(ap.extraLogs, eq)){ const por={}; ap.extraLogs.forEach(x=>{ por[x.d]=(por[x.d]||0)+x.s; }); ap.extraPorDia=por; } else tira(base, eqB);
+  tira(estado.acoes&&estado.acoes.sem, doPeriodo);
+  if(n0) (ap.estornos=ap.estornos||[]).push({ a:id.accountId, d:dia, k, s:seg, n0, ate:Date.now()+AP_ESTORNO_MS });
+  ap.meusLogsEscreveu=true; ap.recentes=null; try{ tkEscreveuHoras(); }catch(e){}
+}
+// Na leitura da janela: enquanto ela ainda traz `n0` iguais ou mais, um deles é o estornado e sai; trouxe menos, a lápide acabou.
+function apEstornosAplica(logs, a, de, ate){
+  const ap=estado.apontar; if(!(ap.estornos&&ap.estornos.length)) return;
+  ap.estornos=ap.estornos.filter(e=>{
+    if(e.a!==a||e.ate<=Date.now()) return false;
+    if(e.d<de||e.d>ate) return true;   // esta leitura não cobre o dia
+    const iguais=logs.filter(w=>w.d===e.d&&w.k===e.k&&w.s===e.s); if(iguais.length<e.n0) return false;
+    logs.splice(logs.indexOf(iguais[iguais.length-1]),1); return true;
+  });
+}
 function apMeusLogsCobre(d){ const m=apMeusLogs(); return !!(m&&d&&d>=m.de&&d<=m.ate); }
 // Quanto EU já apontei num ticket num dia, em segundos (janela ou período + o que acabei de lançar). `null` = não sei
 // (nem a janela nem o período cobrem o dia). É a régua dos convites (2026-11-24): a caixa "as minhas horas" nasce
@@ -196,6 +222,7 @@ function apGaranteMeusLogs(dia){
     const nomes=j.resumos||{};
     const logs=j.worklogs.filter(w=>w.a===id.accountId).map(w=>({ d:(w.d||'').slice(0,10), s:Number(w.s)||0, k:w.k||'',
       p:w.p||(w.k?String(w.k).split('-')[0]:''), dt:w.d||'', resumo:nomes[w.k]||'' })).filter(w=>w.d>=deSrv&&w.d<=ateSrv);
+    apEstornosAplica(logs, id.accountId, deSrv, ateSrv);   // ⏱ (R363) o que acabei de estornar não volta enquanto o Clockwork não reflete
     // O que esta sessão apontou e JÁ voltou na leitura sai do acumulador otimista; o que ainda não voltou (Clockwork
     // atrasado, cache) continua contando. Só o que é NOVO em relação à base anterior pode casar com um extra — um worklog
     // igual que já existia antes do apontamento (1h + 1h no mesmo ticket) não engole o lançamento de agora.

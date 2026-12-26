@@ -619,6 +619,22 @@
   .agc-modal .agc-lin{margin-top:10px;line-height:1.5}
   .agc-modal label.check.agc-lin{display:flex;align-items:center;gap:8px;font-size:13.5px}
   .agc-modal .agc-res .agc-lin:first-child{margin-top:12px}
+  /* ⏱ horas lançadas numa reunião não realizada (R363, 03c): lista por pessoa, confirmação e resultado do estorno */
+  .agh-modal{max-width:620px}
+  .agh-modal .agh-sub{margin-top:4px;line-height:1.5}
+  .agh-modal .agh-lin{margin-top:10px;line-height:1.5}
+  .agh-modal .agh-bloco{margin-top:16px}
+  .agh-modal .agh-bloco h3{margin:0 0 4px;font-size:14px}
+  .agh-modal .agh-l{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--linha);font-size:13.5px;min-width:0}
+  .agh-modal label.agh-l{cursor:pointer}
+  .agh-modal .agh-h{font-variant-numeric:tabular-nums;color:var(--muted)}
+  .agh-modal .agh-com{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+  .agh-modal .agh-conf{margin-top:14px;outline:none;line-height:1.55}
+  .agh-modal .agh-conf ul{margin:8px 0;padding-left:20px}
+  .agh-modal .agh-conf li{overflow-wrap:anywhere}
+  .agh-modal .agh-apaga{background:#B3261E;border-color:#B3261E;color:#fff}
+  .agh-modal .agh-ok{color:var(--musgo);font-weight:600}
+  .agh-modal .agh-rl-erro{color:var(--err);font-size:12.5px;overflow-wrap:anywhere}
   .hj-lt-ev.canc{opacity:.6;border-left-color:var(--muted2);background:var(--cartao2)} .hj-lt-ev.canc .hj-lt-ev-t{text-decoration:line-through}
 
   /* Planejado × Realizado por épico (barras pareadas) */

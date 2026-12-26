@@ -8,8 +8,9 @@
 //       marcada, o ticket da reunião vai para Cancelado no Jira (com o token da PESSOA, como agConcluiReuniao — com a transição de
 //       categoria `done` que casa /cancel/, nunca a de "Participar"); Jira que falha NÃO desfaz a marca;
 //   (2) a marca só aparece na tela com o `ok` do servidor (sem otimista);
-//   (3) os convites de apontamento PENDENTES do ticket naquele dia são cancelados pelo servidor; horas já lançadas nunca são
-//       apagadas — a tela só avisa; desfazer NÃO reabre o ticket;
+//   (3) os convites de apontamento PENDENTES do ticket naquele dia são cancelados pelo servidor; registrar e desfazer nunca apagam horas
+//       já lançadas — depois de registrar, quem tem horas é avisado e cada pessoa pode estornar as PRÓPRIAS (03c-agenda-horas.js, o único
+//       caminho que apaga); desfazer NÃO reabre o ticket nem relança o que foi estornado;
 //   (4) qualquer participante identificado registra e desfaz; uma `salvaCfg()` por ação; texto de fora sempre por esc/escA.
 // Tela nova que mostre a marca chama `agcSeloHTML`, nunca monta o selo. Leitores (`agCancDe`/`agCancelada`) ficam no 03.
 // ===========================================================================
@@ -22,7 +23,7 @@ function agcQuandoTxt(c){ const t=Date.parse((c&&c.em)||''); if(!isFinite(t)) re
 function agcQuem(c){ return String((c&&c.nome)||'').trim().split(/\s+/)[0]||'Alguém'; }
 function agcBotaoHTML(ev){
   if(!agcPode(ev)) return '';
-  if(agCancelada(ev)) return `<button class="btn agc-btn" data-agc-desfaz="${escA(ev.id)}" data-tip="Desfaz o registro desta ocorrência (o ticket, se foi cancelado no Jira, continua Cancelado — reabra lá; convites já cancelados não voltam)">↩ desfazer</button>`;
+  if(agCancelada(ev)) return `${typeof aghBotaoHTML==='function'?aghBotaoHTML(ev):''}<button class="btn agc-btn" data-agc-desfaz="${escA(ev.id)}" data-tip="Desfaz o registro desta ocorrência (o ticket, se foi cancelado no Jira, continua Cancelado — reabra lá; convites já cancelados não voltam)">↩ desfazer</button>`;
   return `<button class="btn agc-btn" data-agc-abre="${escA(ev.id)}" data-tip="Registra para o time que ESTA ocorrência não aconteceu — as próximas da série continuam valendo; se já tem ticket, ele pode ir para Cancelado no Jira">🚫 não aconteceu</button>`;
 }
 // A ÚNICA fonte do selo "🚫 não aconteceu" (Agenda, Início, 📆 Hoje…): quem registrou, quando e o motivo vão no tooltip.
@@ -101,18 +102,18 @@ function agcDesenha(){
         ${r.jira?`<div class="agc-lin" data-agc-res-jira>${agcMsgJira(r.jira, r.key)}</div>`:(r.key?`<div class="agc-lin muted small">O ticket <b>${esc(r.key)}</b> não foi mexido no Jira (a caixa estava desmarcada).</div>`:'')}
         ${r.convites&&r.convites.cancelados>0?`<div class="agc-lin" data-agc-res-conv>✓ ${r.convites.cancelados} convite(s) de apontamento pendente(s) deste dia foram cancelados.</div>`:''}
         ${r.convites&&r.convites.erro?`<div class="agc-lin">⚠ Não consegui cancelar os convites de apontamento pendentes (${esc(r.convites.erro)}) — quem recebeu ainda os vê no Inbox.</div>`:''}
-        ${r.horas?`<div class="aviso agc-lin" data-agc-horas>⏱ ${r.horas}</div>`:''}
+        ${agcHorasHTML(m, r)}
       </div>
       <div class="alx-modal-acoes">${r.jira&&!r.jira.feito&&r.jira.motivo==='erro'?'<button class="btn" data-agc-jira-retry="1">↻ tentar cancelar o ticket de novo</button>':''}<button class="btn primario" id="gx-fechar">Fechar</button></div>`;
   } else if(c){   // já registrada (o 📝 de uma ocorrência cancelada abre aqui)
     corpo=`<div class="aviso agc-ja" data-agc-ja>🚫 <b>${esc(agcQuem(c))}</b> registrou${agcQuandoTxt(c)?` em ${esc(agcQuandoTxt(c))}`:''} que esta ocorrência não aconteceu${c.motivo?` — <i>${esc(c.motivo)}</i>`:''}. Ela não pede ticket nem horas.</div>
       ${key?`<div class="muted small" style="margin-top:8px">Ticket ligado: <a href="${jiraBase()}/browse/${encodeURIComponent(key)}" target="_blank" rel="noopener">${esc(key)} ↗</a> — desfazer não reabre o ticket no Jira.</div>`:''}
-      <div class="alx-modal-acoes"><button class="btn" data-agc-desfaz="${escA(ev.id)}">↩ desfazer</button><button class="btn primario" id="gx-fechar">Fechar</button></div>`;
+      <div class="alx-modal-acoes">${typeof aghBotaoHTML==='function'?aghBotaoHTML(ev):''}<button class="btn" data-agc-desfaz="${escA(ev.id)}">↩ desfazer</button><button class="btn primario" id="gx-fechar">Fechar</button></div>`;
   } else {
     const futura=dia>hojeSP();
     const minhas=(key&&typeof apMeuNoTicket==='function')?apMeuNoTicket(key, dia):null;
     const horasLinha=(tv.horas&&tv.horas.acc)||minhas>0
-      ?`<div class="aviso agc-lin" data-agc-horas>⏱ ${[(tv.horas&&tv.horas.acc)?`As horas e os convites desta reunião já foram enviados por <b>${esc(String(tv.horas.nome||'alguém').split(/\s+/)[0])}</b>${tv.horas.em?` em ${esc(agcQuandoTxt(tv.horas))}`:''}.`:'',minhas>0?`Você tem <b>${esc(fmtH(minhas))}</b> neste ticket neste dia.`:''].filter(Boolean).join(' ')} Nada é apagado — acerte no Jira se preciso.</div>`:'';
+      ?`<div class="aviso agc-lin" data-agc-horas>⏱ ${[(tv.horas&&tv.horas.acc)?`As horas e os convites desta reunião já foram enviados por <b>${esc(String(tv.horas.nome||'alguém').split(/\s+/)[0])}</b>${tv.horas.em?` em ${esc(agcQuandoTxt(tv.horas))}`:''}.`:'',minhas>0?`Você tem <b>${esc(fmtH(minhas))}</b> neste ticket neste dia.`:''].filter(Boolean).join(' ')} Nada é apagado ao registrar — depois, cada pessoa pode estornar as próprias horas.${key&&typeof aghAbre==='function'?` <button class="lnk-btn" data-agh-abre="${escA(ev.uid)}">ver as horas lançadas</button>`:''}</div>`:'';
     corpo=`<div class="muted small agc-lin">Só <b>esta ocorrência</b> — a série e as próximas continuam valendo. Sai das pendências de todo o time e a automação 🔁 não cria ticket nem lança horas dela.</div>
       ${futura?'<div class="muted small agc-lin" data-agc-futura>📆 A reunião ainda vai acontecer: registrar agora evita o ticket automático e o alerta de fim do dia.</div>':''}
       ${key?`<label class="check agc-lin"><input type="checkbox" id="agc-jira" ${agcJiraMarcado(m,ev,key)?'checked':''}> Cancelar também o ticket <b>${esc(key)}</b> no Jira</label>
@@ -137,6 +138,24 @@ function agcAvisoJira(m, ev, key){
   if(outra) return `<div class="muted small" data-agc-st-aviso>ℹ Não vem marcada: o ticket ${esc(key)} também está ligado a «${esc(outra)}».</div>`;
   if(m.st&&!AG_RE_AGENDADA.test(String(m.st.nome||''))) return `<div class="muted small" data-agc-st-aviso>ℹ Não vem marcada: o ticket está em «${esc(m.st.nome)}», que não é de reunião agendada — o Hub só cancela ticket de reunião ainda agendada.</div>`;
   return '';
+}
+// ⏱ (R363) Quem já tinha apontado no ticket desta reunião. Sai junto com o resultado, sem atrasá-lo: a linha muda quando a leitura chega.
+// `avisar` só no registro novo (reunião já registrada antes: o botão "📣 Avisar quem tem horas" fica no modal das horas).
+function agcLeHoras(m, ev, avisar){
+  if(typeof aghPost!=='function'||(ev.inicio||'').slice(0,10)>hojeSP()) return;
+  m.lanc={ lendo:true };
+  aghPost(ev.uid, avisar?{ avisar:1 }:null).then(j=>{ m.lanc=j; if(_agc===m&&m.res&&agcAberto()) agcDesenha(); if(j.ok&&aghEu(j)&&typeof inboxAghRele==='function') inboxAghRele(ev.uid); });
+}
+function agcHorasHTML(m, r){
+  const l=m.lanc; const ja=r.horas?`<div class="aviso agc-lin" data-agc-horas>⏱ ${r.horas}</div>`:'';
+  if(!r.key||!l) return ja;
+  if(l.lendo) return '<div class="muted small agc-lin" data-agc-lendo role="status">⏱ Conferindo no Jira quem já tinha lançado horas…</div>';
+  if(!l.ok) return `${ja}<div class="aviso agc-lin" data-agc-horas>⚠ Não consegui conferir as horas lançadas — abra "⏱ horas lançadas" depois.</div>`;
+  const t=l.total||{}; const eu=aghEu(l); const a=l.aviso; const cortada=l.truncado?' ⚠ O ticket tem apontamentos demais: a conta pode estar incompleta.':'';
+  if(!t.pessoas) return `<div class="agc-lin" data-agc-horas>⏱ Ninguém tinha horas lançadas neste ticket neste dia.${cortada}</div>`;
+  const aviso=!a||t.pessoas===(eu?1:0)?'':a.falhas>0?` ⚠ Não consegui avisar ${a.falhas} pessoa(s) — fale direto com elas.`:' Quem tem horas foi avisado.';
+  return `<div class="aviso agc-lin" data-agc-horas>⏱ Horas já lançadas: <b>${t.pessoas} pessoa${t.pessoas>1?'s':''}, ${esc(fmtH(t.seg))}</b>.${aviso}${cortada}
+    <button class="lnk-btn" data-agh-abre="${escA(m.uid)}">${eu?'ver e estornar as minhas':'ver quem tem horas'}</button></div>`;
 }
 function agcFb(txt, erro){ const fb=document.getElementById('agc-fb'); if(!fb) return; fb.hidden=false; fb.className=erro?'ap-fb err':'ap-fb'; fb.textContent=txt; }
 // Cancela o ticket da reunião no Jira com o token da pessoa (espelho de agConcluiReuniao com o filtro INVERTIDO: a transição de
@@ -208,10 +227,11 @@ async function agcConfirma(){
   agGuardaTrava(ev, j.trava||Object.assign({}, tvAntes, { canc:{ acc:id.accountId||'', nome:id.nome||'', em:new Date().toISOString(), motivo } }));
   agTiraAlerta(ev.uid);
   agcTiraAvisos(ev.id);   // os avisos "reunião sem ticket" do 📥 Inbox desta reunião saem (na MESMA salvaCfg abaixo)
-  const horas=(tvAntes.horas&&tvAntes.horas.acc)?`Já havia horas/convites enviados por <b>${esc(String(tvAntes.horas.nome||'alguém').split(/\s+/)[0])}</b> — nada foi apagado; acerte no Jira se preciso.`:'';
+  const horas=(tvAntes.horas&&tvAntes.horas.acc)?`Já havia horas/convites enviados por <b>${esc(String(tvAntes.horas.nome||'alguém').split(/\s+/)[0])}</b> — nada foi apagado.`:'';
   // o ticket é o que o SERVIDOR confirmou (a tela pode estar velha): sem `trava` na resposta vale o da tela
   const keyS=j.trava?((j.trava.estado==='ok'&&j.trava.k)||''):key;
   const res={ ja:!!j.ja, key:keyS, convites:j.convites||null, jira:null, horas };
+  if(keyS) agcLeHoras(m, ev, !j.ja);
   if(quer&&keyS){ res.jira=await agcCancelaTicket(keyS, id, motivo, ev); }
   if(!j.ja) logAcao({ acao:'agenda-nao-aconteceu', t:keyS||String(ev.titulo||''), para:keyS?String(ev.titulo||'').slice(0,100):'', motivo:motivo||undefined, ok:true }, false);
   salvaCfg();   // UMA gravação por ação (só sobe se a config mudou)
@@ -234,7 +254,7 @@ async function agcDesfaz(evId){
   const ev=agEvento(evId); if(!ev||!ev.uid||_agcDesfazendo[ev.uid]) return;
   if(!idApontar()){ abreIdentidade('desfazer o registro de reunião que não aconteceu',{ depois:()=>agcDesfaz(evId) }); return; }
   const key=((agTicketDe(ev.id)||{}).t)||'';
-  if(!confirm(key?`Desfazer o registro de "${ev.titulo}"? O ticket ${key}, se foi cancelado, continua Cancelado no Jira — reabra lá — e os convites de apontamento já cancelados não voltam (peça de novo se precisar).`
+  if(!confirm(key?`Desfazer o registro de "${ev.titulo}"? O ticket ${key}, se foi cancelado, continua Cancelado no Jira — reabra lá — e os convites de apontamento já cancelados não voltam (peça de novo se precisar). Horas que alguém estornou não voltam sozinhas — cada pessoa recebe o aviso para relançar.`
       :`Desfazer o registro de "${ev.titulo}"? A reunião volta às pendências.`)) return;
   _agcDesfazendo[ev.uid]=true;
   let j=null;
