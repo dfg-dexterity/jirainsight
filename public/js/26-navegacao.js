@@ -92,6 +92,7 @@ function abreModal(html){
 function fechaModal(){ document.getElementById('modal').hidden=true; if(typeof srAoFecharModal==='function') srAoFecharModal();   // 📝 status report: zera o estado do modal
   if(typeof bqAoFecharModal==='function') bqAoFecharModal();   // 🚧 bloqueios: idem
   if(typeof ipjAoFecharModal==='function') ipjAoFecharModal();   // ＋ Incluir projeto: idem
+  if(typeof rdgAoFecharModal==='function') rdgAoFecharModal();   // 📰 resumo do dia: idem
   if(estado.vista==='gestao'){ try{ renderGestao(); }catch(e){} } }
 
 // Troca de aba programática (mantém os botões e a URL em sincronia). Usada pelo
