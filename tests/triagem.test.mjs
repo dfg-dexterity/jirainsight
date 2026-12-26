@@ -272,14 +272,21 @@ test('leitura: busca que falha = erro, nada no cache e a leitura seguinte tenta 
   assert.equal((await le()).status, 502);
 });
 
+test('leitura: descrição só com os títulos do modelo entra na fila mesmo com responsável e status recente; quem está em dia não entra', async () => {
+  const ontem = ['2026-12-24T10:00:00.000-0300'];
+  T('AAA-1', { mudou: ontem, descr: { type: 'doc', version: 1, content: ['Contexto:', 'Critério de aceite:'].map((x) => ({ type: 'paragraph', content: [{ type: 'text', text: x }] })) } }); T('AAA-2', { mudou: ontem });
+  const { itens, meta, projetos } = (await le()).corpo;
+  assert.deepEqual(itens.map((t) => [t.k, t.sinais]), [['AAA-1', ['sem-desc']]]); assert.equal(meta.fila.n, 1); assert.deepEqual(Object.keys(projetos), ['AAA']);
+});
+
 test('leitura: paginação e teto — corta os de menos horas, avisa e não deixa candidato sem sinal', async () => {
-  for (let i = 1; i <= 640; i += 1) T(`AAA-${i}`, { seg: i * 60 });
+  for (let i = 1; i <= 1040; i += 1) T(`AAA-${i}`, { seg: i * 60 });
   const { itens, meta } = (await le()).corpo;
-  assert.equal(itens.length, 600); assert.deepEqual([itens[0].k, itens[599].k], ['AAA-640', 'AAA-41']);
-  assert.deepEqual(meta.truncado, { cand: true, class: false, faixas: true }); assert.equal(meta.fila.n, 600);
+  assert.equal(itens.length, 1000); assert.deepEqual([itens[0].k, itens[999].k], ['AAA-1040', 'AAA-41']);
+  assert.deepEqual(meta.truncado, { cand: true, class: false, faixas: false }); assert.equal(meta.fila.n, 1000);
   assert.deepEqual(meta.fora, { cand: 40, class: 0 });                                     // quantos ficaram de fora
   cacheClear(''); jira.estado.intercepta = (m, c) => (c.endsWith('/approximate-count') ? [500, {}] : null);
-  const r = await le(); assert.equal(r.status, 200); assert.deepEqual([r.corpo.itens.length, r.corpo.meta.fora], [600, { cand: null, class: 0 }]);   // não deu para contar ≠ zero
+  const r = await le(); assert.equal(r.status, 200); assert.deepEqual([r.corpo.itens.length, r.corpo.meta.fora], [1000, { cand: null, class: 0 }]);   // não deu para contar ≠ zero
 });
 
 test('leitura: os já decididos não ocupam o lugar de quem falta triar (600 classificados com mais horas)', async () => {

@@ -23,8 +23,8 @@
 // ---------------------------------------------------------------------------------------
 // LEITURA — GET /api/vencimentos?triagem=1[&dias=30|90|180][&projetos=A,B][&nocache=1]   (`trgLe`)
 // ---------------------------------------------------------------------------------------
-//   Candidatos (abertos com horas, ao menos um sinal e SEM rótulo de motivo, os de mais horas primeiro, teto TRG_MAX) ∪ classificados (os 4 rótulos,
-//   vencidos ou não), e uma busca por faixa (30/90/180) para dizer há quanto tempo o status não muda. Cortou no teto → `meta.fora` diz quantos ficaram
+//   Abertos com horas e SEM rótulo de motivo (os de mais horas primeiro, teto TRG_MAX) ∪ classificados (os 4 rótulos, vencidos ou não). Quem não tem sinal sai AQUI, não
+//   na JQL: "descrição só com os títulos do modelo" não se pergunta ao Jira. Mais uma busca por faixa (30/90/180) para dizer há quanto tempo o status não muda. Cortou no teto → `meta.fora` diz quantos ficaram
 //   de fora (contagem aproximada do Jira; null = não deu para contar). "Sem mudar de status" é JQL em lote (`trgJqlSemMudanca`): nenhum histórico é lido ticket a
 //   ticket. TRG_IGNORA_PADRAO = dias em que uma migração de fluxo mudou o status de muitos tickets de uma vez (21/12/2026: ~1.500) — a mudança
 //   daquele dia não conta. Migração nova = acrescentar o dia aqui ou em TRIAGEM_IGNORA_DIAS (lista de datas, SOMA ao padrão).
@@ -71,7 +71,7 @@ export const TRG_REV_MAX = 180;
 export const TRG_DIAS_PADRAO = 30;
 export const TRG_FAIXAS = [30, 90, 180];
 export const TRG_DESC_MIN = 40;
-export const TRG_MAX = 600;
+export const TRG_MAX = 1000;
 export const TRG_TXT_MIN = 5;
 export const TRG_TXT_MAX = 500;
 export const TRG_IGNORA_PADRAO = ['2026-12-21'];
@@ -335,29 +335,27 @@ export async function trgLe({ dias = TRG_DIAS_PADRAO, projJql = '', ctl, vale } 
   const motivos = `(${TRG_MOTIVOS.map((m) => m.label).join(', ')})`;
   // Quem já tem motivo vem pela 2ª busca: na 1ª, os de mais horas já decididos ocupariam o teto e esconderiam os que faltam triar.
   // (no Jira, `labels not in` deixa de fora quem não tem rótulo nenhum — daí o `is EMPTY`)
-  const jqlCand = `${aberto} AND timespent > 0 AND (labels is EMPTY OR labels not in ${motivos}) AND (description is EMPTY OR assignee is EMPTY OR (${sem(dias)}))`;
+  const jqlCand = `${aberto} AND timespent > 0 AND (labels is EMPTY OR labels not in ${motivos})`;
+  const jqlSinal = `${jqlCand} AND (description is EMPTY OR assignee is EMPTY OR (${sem(dias)}))`;   // só para CONTAR quantos ficaram fora de uma lista cortada
   const jqlClass = `${aberto} AND labels in ${motivos}`;
   let ps;
-  const le1 = (jql, fields) => parte(busca, { jql: `${jql} ORDER BY timespent DESC`, fields, pageSize: PAG, maxPages: TRG_MAX / PAG, ctl: c }, vale);
+  const le1 = (jql, fields, max = TRG_MAX) => parte(busca, { jql: `${jql} ORDER BY timespent DESC`, fields, pageSize: PAG, maxPages: max / PAG, ctl: c }, vale);
   try {
-    ps = await Promise.all([le1(jqlCand, CAMPOS), le1(jqlClass, CAMPOS), ...faixas.map((f) => le1(`${aberto} AND timespent > 0 AND (${sem(f)})`, ['status']))]);
+    ps = await Promise.all([le1(jqlCand, CAMPOS), le1(jqlClass, CAMPOS), ...faixas.map((f) => le1(`${aberto} AND timespent > 0 AND (${sem(f)})`, ['status'], TRG_MAX * 2))]);   // as faixas incluem os classificados: teto maior que o da lista
   } catch (e) { parou = true; throw e; }
   partes.forEach((x, k) => { if (ps.includes(x)) partes.delete(k); });
   const lidoEm = Math.min(...ps.map((x) => x.em)); const [rc, rk, ...rf] = ps.map((x) => x.r);
-  const sobra = async (r, jql) => { if (!r.truncado) return 0; const n = await conta(jql, ctl); return n == null ? null : Math.max(1, n - r.issues.length); };
-  const [foraCand, foraClass] = await Promise.all([sobra(rc, jqlCand), sobra(rk, jqlClass)]);
+  const sobra = async (r, jql, lidos) => { if (!r.truncado) return 0; const n = await conta(jql, ctl); return n == null ? null : Math.max(1, n - lidos); };
 
   const cortouFaixas = rf.some((r) => r.truncado);
   const faixaDe = new Map();
   rf.forEach((r, i) => r.issues.forEach((it) => faixaDe.set(it.key, faixas[i])));   // em ordem crescente: fica a maior
-  const candidatos = new Set(rc.issues.map((it) => it.key));
-  const projetos = {}; const vistos = new Set(); const itens = [];
+  const projetos = {}; const vistos = new Set(); const itens = []; let comSinal = 0;
   for (const it of [...rc.issues, ...rk.issues]) {
     if (vistos.has(it.key)) continue;
     vistos.add(it.key);
     const f = it.fields || {}; const proj = f.project || {};
     const p = proj.key || String(it.key).split('-')[0];
-    if (!projetos[p]) projetos[p] = { nome: proj.name || p, categoria: (proj.projectCategory && proj.projectCategory.name) || 'Sem categoria' };
     const st = f.status || {}; const ass = f.assignee || {};
     const t = {
       k: it.key, resumo: f.summary || '', p, t: (f.issuetype && f.issuetype.name) || '', sub: !!(f.issuetype && f.issuetype.subtask),
@@ -366,15 +364,17 @@ export async function trgLe({ dias = TRG_DIAS_PADRAO, projJql = '', ctl, vale } 
       seg: Number(f.timespent || 0), up: f.updated || '', criado: diaSP(f.created), venc: f.duedate || '', pai: (f.parent && f.parent.key) || '',
       catDesde: diaSP(f.statuscategorychangedate), stFaixa: faixaDe.get(it.key) || 0, descLen: trgDescLen(f.description), tg: trgDaLista(f.labels, hoje),
     };
-    // A busca da faixa foi cortada: o candidato que tem responsável e descrição só pode ter entrado pelo status parado — não o deixa sem sinal.
-    if (cortouFaixas && !t.stFaixa && candidatos.has(t.k) && t.respId && f.description) t.stFaixa = dias;
     t.sinais = trgSinais(t);
+    if (!t.sinais.length && !t.tg) continue;   // em dia: não é candidato
+    if (!t.tg && (!t.respId || !f.description || t.stFaixa)) comSinal += 1;
+    if (!projetos[p]) projetos[p] = { nome: proj.name || p, categoria: (proj.projectCategory && proj.projectCategory.name) || 'Sem categoria' };
     t.sug = t.tg ? '' : trgSugere(t);
     t.naFila = trgNaFila(t);
     t.admin = trgAdmin({ t: t.t, labels: f.labels }, projetos[p].categoria, projetos[p].nome);
     itens.push(t);
   }
   itens.sort(trgOrdena);
+  const [foraCand, foraClass] = await Promise.all([sobra(rc, jqlSinal, comSinal), sobra(rk, jqlClass, rk.issues.length)]);
 
   const soma = (l) => ({ n: l.length, seg: l.reduce((s, t) => s + t.seg, 0) });
   const val = itens.filter((t) => !t.admin); const fila = val.filter((t) => t.naFila);
