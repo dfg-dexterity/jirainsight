@@ -20,7 +20,7 @@ const AJUDA_MAPA={
   chamadas:['TI-14-023',null],
   planejar:['TI-14-008','criacao em lote'], ondecrio:['TI-14-008','onde crio'], meustickets:['TI-14-008','preciso criar meus tickets'],
   meutempo:['TI-14-012','como estou gastando'],
-  alertas:['TI-14-009','central de alertas'], gestao:['TI-14-009','em massa'], tickets:['TI-14-009','filtros salvos'],
+  alertas:['TI-14-009','central de alertas'], triagem:['TI-14-009','fila de triagem'], gestao:['TI-14-009','em massa'], tickets:['TI-14-009','filtros salvos'],
   qualidade:['TI-14-012','qual tela usar'], audit:['TI-14-012','qual tela usar'],
   projetos:['TI-14-012','qual tela usar'], portfolio:['TI-14-012','qual tela usar'], cronograma:['TI-14-012','marcos e cronograma'], timesheet:['TI-14-012','qual tela usar'], ranking:['TI-14-012','qual tela usar'],
   cockpit:['TI-14-026',null], statusrep:['TI-14-026','como usar'], gp:['TI-14-021',null], semanal:['TI-14-021',null], portal:['TI-14-022',null],

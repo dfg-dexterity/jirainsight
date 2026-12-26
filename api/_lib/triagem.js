@@ -32,8 +32,8 @@
 // ---------------------------------------------------------------------------------------
 // ESCRITA — POST /api/transicao {triagem:{acao, …}, issue, email, token}   (`trgEscreve`)
 // ---------------------------------------------------------------------------------------
-//   classificar {motivo, revisar?, texto?, base?}         lê → confere `base` → rótulos → comentário
-//   limpar      {base?}                                   lê → confere `base` → tira os `triagem-*`
+//   classificar {motivo, revisar?, texto?, base?}         lê → já está assim? → confere `base` → rótulos → comentário
+//   limpar      {base?}                                   lê → já está sem? → confere `base` → tira os `triagem-*`
 //   encerrar    {destino:'concluir'|'cancelar', texto, transitionId?, lote?}
 //                                                         lê → transições → transição → RELÊ o status → comentário → tira os `triagem-*`
 //   conferir    {}                                        só lê (status + rótulos); nunca escreve
@@ -427,10 +427,11 @@ async function comenta(adf, C, proj) {
 async function classifica(d, C) {
   const T = await leTicket(C); if (!T.ok) return T;
   if (T.status.categoria === 'done') return falha('concluido', `${C.issue} já está encerrado (${T.status.nome}) — não entra na triagem.`, { status: T.status });
-  if (d.base !== undefined && !igualTg(d.base, T.tg)) return falha('mudou', 'Outra pessoa classificou este ticket enquanto você decidia.', { http: 409, atual: tgCurto(T.tg) });
   const alvo = { m: d.motivo, rev: d.revisar };
   const dif = trgLabelsDesejadas(T.labels, alvo);
+  // ANTES de conferir a `base`: o navegador reenvia sozinho um POST cuja conexão caiu, e a 2ª chegada encontra o que a 1ª gravou — não é "outra pessoa"
   if (!dif.add.length && !dif.remove.length) return { ok: true, tg: alvo, ja: true, comentario: null, avisos: d.texto ? ['ja-sem-comentario'] : [] };
+  if (d.base !== undefined && !igualTg(d.base, T.tg)) return falha('mudou', 'Outra pessoa classificou este ticket enquanto você decidia.', { http: 409, atual: tgCurto(T.tg) });
   const g = await gravaRotulos(dif, alvo, C); if (!g.ok) return g;
   const avisos = []; let comentario = null; let interno;
   if (d.texto) { const c = await comenta(trgMontaADF({ acao: 'classificar', motivo: d.motivo, revisar: d.revisar, texto: d.texto }), C, T.proj); comentario = c.comentario; interno = c.interno; if (c.aviso) avisos.push(c.aviso); }
@@ -438,9 +439,9 @@ async function classifica(d, C) {
 }
 async function limpa(d, C) {
   const T = await leTicket(C); if (!T.ok) return T;
-  if (d.base !== undefined && !igualTg(d.base, T.tg)) return falha('mudou', 'Outra pessoa mudou a classificação deste ticket enquanto você decidia.', { http: 409, atual: tgCurto(T.tg) });
   const dif = trgLabelsDesejadas(T.labels, null);
-  if (!dif.remove.length) return { ok: true, tg: null, ja: true, comentario: null, avisos: [] };
+  if (!dif.remove.length) return { ok: true, tg: null, ja: true, comentario: null, avisos: [] };   // antes da `base`, como no classificar
+  if (d.base !== undefined && !igualTg(d.base, T.tg)) return falha('mudou', 'Outra pessoa mudou a classificação deste ticket enquanto você decidia.', { http: 409, atual: tgCurto(T.tg) });
   const g = await gravaRotulos(dif, null, C); if (!g.ok) return g;
   return { ok: true, tg: null, comentario: null, avisos: [] };
 }

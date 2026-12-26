@@ -460,6 +460,7 @@ function tkPoda(k){
   try{ poda(estado.acoes&&estado.acoes.venc,'tickets'); }catch(e){}
   try{ const g=estado.gestao; if(g){ poda(g.dados,'tickets'); if(g.sel) delete g.sel[k]; } }catch(e){}
   try{ poda(estado.alertas&&estado.alertas.dados,'tickets'); }catch(e){}
+  try{ poda(estado.triagem&&estado.triagem.dados,'itens'); }catch(e){}   // 🧟 Fila de triagem (20i)
   try{ poda(estado.analytics&&estado.analytics.dados,'abertos'); }catch(e){}
   try{ const gp=estado.gp; if(gp){ poda(gp.dados,'abertos'); Object.keys(gp.cache||{}).forEach(c=>poda(gp.cache[c]&&gp.cache[c].dados,'abertos')); } }catch(e){}
   try{ const sr=estado.sr; if(sr){ poda(sr.dados,'itens'); Object.keys(sr.cache||{}).forEach(c=>poda(sr.cache[c]&&sr.cache[c].dados,'itens')); } }catch(e){}
@@ -488,6 +489,7 @@ function tkCampoDaLista(u){
   if(q.has('detalhe')||q.has('chaves')||q.has('mencoes')||q.has('semHoras')||q.has('reuniao')||q.has('bloqueios')) return '';
   if(q.has('statusrep')) return 'itens';
   if(q.has('analytics')) return 'abertos';
+  if(q.has('triagem')) return 'itens';
   return 'tickets';
 }
 // Tira da resposta o ticket com lápide. Sem lápide, sem lista ou sem ticket marcado nela → a MESMA resposta.
@@ -1100,7 +1102,7 @@ const VCHROME={
   visao:{per:1,exp:1}, acoes:{}, resumo:{per:1,fil:1,exp:1}, timesheet:{per:1,fil:1,exp:1},
   ranking:{per:1,fil:1,exp:1}, tickets:{per:1,fil:1,exp:1}, qualidade:{}, receita:{per:1,exp:1}, controladoria:{},
   ams:{exp:1}, amspainel:{}, apontar:{}, rateio:{}, planejar:{}, ondecrio:{}, meustickets:{}, reclassificar:{},
-  reuvinc:{}, gestao:{}, alertas:{}, admin:{}, clficha:{}, parcerias:{}, parctime:{}, config:{}, audit:{}, meudia:{}, analytics:{}, relatorios:{}, metricas:{exp:1}, rentab:{}, meutempo:{}, cronograma:{exp:1}, mencoes:{}, inbox:{}, projetos:{}, portfolio:{}, agenda:{}, chamadas:{}, minhasemana:{}, prioridades:{}, roadmap:{}, planrel:{}, uso:{}, gp:{}, statusrep:{}, cockpit:{}, bloqueios:{}, portal:{}, hoje:{}, hojetime:{}, dash:{}, dashfin:{}, dashhoras:{}, dashsaude:{}, dashtime:{}, dashdisc:{} };
+  reuvinc:{}, gestao:{}, alertas:{}, triagem:{}, admin:{}, clficha:{}, parcerias:{}, parctime:{}, config:{}, audit:{}, meudia:{}, analytics:{}, relatorios:{}, metricas:{exp:1}, rentab:{}, meutempo:{}, cronograma:{exp:1}, mencoes:{}, inbox:{}, projetos:{}, portfolio:{}, agenda:{}, chamadas:{}, minhasemana:{}, prioridades:{}, roadmap:{}, planrel:{}, uso:{}, gp:{}, statusrep:{}, cockpit:{}, bloqueios:{}, portal:{}, hoje:{}, hojetime:{}, dash:{}, dashfin:{}, dashhoras:{}, dashsaude:{}, dashtime:{}, dashdisc:{} };
 function aplicaChrome(){
   const c=VCHROME[estado.vista]||{per:1,fil:1,exp:1};
   const mostra=(sel,on)=>{ const e=document.querySelector(sel); if(e) e.style.display=on?'':'none'; };

@@ -2,6 +2,8 @@
 // falso por HTTP (tests/triagem-falso.mjs) e o Supabase falso (tests/sb-falso.mjs). Relógio fixo (sexta, 25/12/2026, 15h em São Paulo), sem rede externa.
 import { test, before, after, beforeEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
 import { criaJiraTriagem, transicoesDe, doc, paragrafo, DESCR, interpretaJql } from './triagem-falso.mjs';
 import { criaSbFalso } from './sb-falso.mjs';
 
@@ -161,6 +163,25 @@ test('comentário: marcador, data e texto; não é evento de bloqueio nem de sta
   assert.equal(bqParseComentario({ id: '1', body: trg.trgMontaADF({ acao: 'encerrar', texto: 'desbloqueado' }) }), null);
 });
 
+test('tela = servidor: motivos, sinais, sugestão, fila e fora da cobrança (bloco <trg-puras> do 20i-triagem.js)', () => {
+  const src = fs.readFileSync(new URL('../public/js/20i-triagem.js', import.meta.url), 'utf8');
+  const bloco = /\/\/ <trg-puras>[^\n]*\n([\s\S]*?)\/\/ <\/trg-puras>/.exec(src)[1];
+  const tela = vm.runInNewContext(`${bloco}\n({ TRG_MOT, trgForaCobrancaEm, trgRecalcula, trgMais })`);
+  assert.deepEqual(JSON.parse(JSON.stringify(tela.TRG_MOT.map(({ m, ic, rot, rev }) => [m, ic, rot, rev]))), trg.TRG_MOTIVOS.map((x) => [x.m, x.ic, x.rot, x.revPadrao]));
+  assert.equal(tela.trgMais('2026-12-25', 180), trg.trgMais('2026-12-25', 180));
+  let n = 0;
+  for (const m of [null, ...trg.TRG_MOTIVOS.map((x) => x.m)]) for (const rev of ['', '2026-12-01', HOJE, '2026-12-26', '2027-03-01']) {
+    const tg = m ? { m, rev, vencida: !!rev && rev <= HOJE } : null;
+    assert.equal(tela.trgForaCobrancaEm(tg, HOJE), trg.trgForaDaCobranca(tg, HOJE), `${m} ${rev}`);
+    for (const respId of ['', 'a']) for (const descLen of [0, 39, 40]) for (const stFaixa of [0, 90]) for (const statCat of ['new', 'indeterminate']) {
+      const t = { respId, descLen, stFaixa, statCat, tg }; const s = { ...t, sinais: trg.trgSinais(t) };
+      const r = JSON.parse(JSON.stringify(tela.trgRecalcula({ ...t }))); n += 1;
+      assert.deepEqual([r.sinais, r.naFila, r.sug], [s.sinais, trg.trgNaFila(s), tg ? '' : trg.trgSugere(s)], JSON.stringify(t));
+    }
+  }
+  assert.equal(n, 600);
+});
+
 // ================================================================================================================ leitura
 const MIGRACAO = '2026-12-21T01:31:07.000-0300';
 function semeiaFila() {
@@ -261,6 +282,8 @@ test('classificar com texto comenta uma vez; repetir = `ja`, zero escrita e zero
   jira.estado.registro.length = 0;
   const r = await envia('AAA-1', d);
   assert.deepEqual([r.corpo.ok, r.corpo.ja, r.corpo.avisos], [true, true, ['ja-sem-comentario']]); assert.equal(escritas().length, 0); assert.equal(t.comentarios.length, 1);
+  // o navegador reenvia sozinho o POST cuja conexão caiu: a 2ª chegada traz a `base` de antes e NÃO é "outra pessoa"
+  assert.equal((await envia('AAA-1', { ...d, base: null })).corpo.ja, true); assert.equal(escritas().length, 0);
 });
 
 test('classificar: pedido inválido = 400 sem ir ao Jira; ticket encerrado não entra', async () => {
@@ -322,7 +345,7 @@ test('limpar: tira só os rótulos da triagem, sem comentário; sem nenhum = `ja
   const t = T('AAA-1', { labels: ['cliente', 'triagem-backlog', 'triagem-revisar-2027-03-01'] });
   const r = await envia('AAA-1', { acao: 'limpar', base: { m: 'backlog', rev: '2027-03-01' } });
   assert.deepEqual([r.corpo.ok, r.corpo.tg, t.labels, t.comentarios.length], [true, null, ['cliente'], 0]);
-  assert.equal((await envia('AAA-1', { acao: 'limpar' })).corpo.ja, true);
+  assert.equal((await envia('AAA-1', { acao: 'limpar', base: { m: 'backlog', rev: '2027-03-01' } })).corpo.ja, true);
 });
 
 const FIM = { acao: 'encerrar', destino: 'concluir', texto: 'Entregue em outro ticket.' };

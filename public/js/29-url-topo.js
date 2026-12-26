@@ -1,7 +1,7 @@
 // Jira Insights · 29 · 🔗 ESTADO NA URL (links compartilháveis), PERIODOS/VISTAS, recarrega(), gaveta e menus do topo.
 // ---- Estado na URL (links compartilháveis) ----
 const PERIODOS=['hoje','ontem','estaSemana','semanaPassada','7d','esteMes','mesPassado','30d','esteAno','anoPassado'];
-const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','portfolio','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','ams','receita','amspainel','controladoria','admin','parcerias','clficha','parctime','config','uso','semanal','gp','statusrep','cockpit','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
+const VISTAS=['visao','acoes','hoje','hojetime','inbox','projetos','portfolio','agenda','agcontrole','chamadas','minhasemana','planrel','prioridades','roadmap','resumo','timesheet','ranking','tickets','qualidade','audit','analytics','relatorios','metricas','rentab','meutempo','cronograma','apontar','rateio','meudia','mencoes','planejar','ondecrio','meustickets','reclassificar','reuvinc','gestao','alertas','triagem','ams','receita','amspainel','controladoria','admin','parcerias','clficha','parctime','config','uso','semanal','gp','statusrep','cockpit','bloqueios','portal','dash','dashfin','dashhoras','dashsaude','dashtime','dashdisc'];
 // 🔗 Links antigos nunca quebram: slug aposentado → tela que o substitui (+ aviso na tela). Vale para ?v=,
 // favoritos salvos e links do Teams/Notion. Cada fusão futura entra aqui ANTES de a tela antiga sumir.
 const VISTA_ALIAS={
@@ -83,6 +83,12 @@ function leURL(){
     if(['crit','imp','cien'].includes(p.get('bqn'))) bq.fil.nivel=p.get('bqn');
     if(p.get('bqv')==='1') bq.fil.venc=true;
     if(/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(p.get('bqk')||'')) bq.foco=p.get('bqk').toUpperCase(); }
+  if(vURL==='triagem'&&estado.triagem){ const tg=estado.triagem;   // 🧟 Fila de triagem: tga aba · tgp projeto · tgr responsável · tgs sinal · tgm motivo · tgd dias
+    if(p.get('tga')==='class') tg.aba='class';
+    if(/^[A-Z][A-Z0-9_]*$/.test((p.get('tgp')||'').toUpperCase())) tg.proj=p.get('tgp').toUpperCase();
+    if(p.get('tgr')==='__none__'||/^[\w:-]{5,128}$/.test(p.get('tgr')||'')) tg.resp=p.get('tgr');
+    if(TRG_SINAIS.includes(p.get('tgs'))) tg.sinal=p.get('tgs'); if(trgMotDe(p.get('tgm'))) tg.motivo=p.get('tgm');
+    if(TRG_DIAS.includes(+p.get('tgd'))) tg.dias=+p.get('tgd'); }
   if(estado.dash){ const dh=estado.dash;   // 📊 Dashboard de KPIs: nomes próprios (kgran/kmeses/kcat/kproj) para não disputar o cat/proj globais
     if(['sem','mes'].includes(p.get('kgran'))) dh.gran=p.get('kgran');
     if([3,6,12].includes(+p.get('kmeses'))) dh.meses=+p.get('kmeses');
@@ -156,6 +162,9 @@ function estadoParaURL(){
     if(ck.escopo==='todos') p.set('cke','t'); if(ck.cat) p.set('ckc',ck.cat); if(ck.ger&&ck.escopo==='todos') p.set('ckg',ck.ger); if(ck.ord&&ck.ord!=='urg') p.set('cko',ck.ord); }
   if(estado.vista==='bloqueios' && estado.bq){ const bq=estado.bq;   // 🚧 Bloqueios: só o que foge do padrão (bqk é lido e consumido, não regravado)
     if(bq.escopo==='time') p.set('bqe','time'); if(bq.fil.proj) p.set('bqp',bq.fil.proj); if(bq.fil.nivel) p.set('bqn',bq.fil.nivel); if(bq.fil.venc) p.set('bqv','1'); }
+  if(estado.vista==='triagem' && estado.triagem){ const tg=estado.triagem;   // 🧟 só o que foge do padrão
+    if(tg.aba==='class') p.set('tga','class'); if(tg.proj) p.set('tgp',tg.proj); if(tg.resp) p.set('tgr',tg.resp);
+    if(tg.aba!=='class'&&tg.sinal) p.set('tgs',tg.sinal); if(tg.aba==='class'&&tg.motivo) p.set('tgm',tg.motivo); if(tg.dias!==30) p.set('tgd',String(tg.dias)); }
   if(/^dash/.test(estado.vista) && estado.dash){ const dh=estado.dash;   // 📊 Dashboard de KPIs: só o que foge do padrão vai para o link
     if(dh.gran!=='sem') p.set('kgran',dh.gran); if(dh.meses!==12) p.set('kmeses',String(dh.meses));
     if(dh.cat) p.set('kcat',dh.cat); if(dh.proj) p.set('kproj',dh.proj);
@@ -319,6 +328,7 @@ document.addEventListener('keydown', (e)=>{ if(e.key==='Escape'){ fechaMenusNav(
 document.getElementById('f-periodo').addEventListener('change', (ev)=>{ estado.periodo=ev.target.value; recarrega(); });
 document.getElementById('btn-refresh').addEventListener('click', ()=>{ delete estado.cache[estado.periodo]; if(estado.ranking) estado.ranking.tempoPer={}; estado.alertas.dados=null; estado.alertas.semHoras=null; estado.ams.dados=null; estado.ams.range='';
   if(estado.planejar){ estado.planejar.epicosPorProj={}; estado.planejar.forcaEpicos=true; }   // 📝 Planejar: épicos/histórias voltam direto do Jira (nocache)
+  if(estado.triagem) Object.assign(estado.triagem,{ lidoEm:0, sujo:true, erro:'' });   // 🧟 a fila de triagem relê, sem cache, no próximo desenho
   // ↻ = "leia de novo AGORA": vai sem o cache de 20 min do servidor (2026-11-24 — antes só o "⟳ Forçar atualização"
   // do Timesheet furava o cache, e horas lançadas direto no Jira/Clockwork não apareciam no ↻).
   recarrega(true); });
