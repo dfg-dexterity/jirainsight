@@ -81,9 +81,11 @@ function gpCalc(){
   const up=(t)=>{ const n=gpDiasDesde(hoje,t.up); return n==null?999:n; };
   const agrup=(t)=>ANL_RE_AGRUP.test(t.t||'');
   const ate7=somaDias(hoje,7);
+  const deLado=(t)=>typeof trgForaCobranca==='function'&&trgForaCobranca(t,hoje);   // 🧟 ⏸/📦 com a revisão no futuro (R319): fora da conta e da cobrança dos parados, como na foto do servidor
   const b={
     vencidos:A.filter(t=>t.venc&&t.venc<hoje).sort((x,y)=>x.venc<y.venc?-1:1),
-    parados:A.filter(t=>t.statCat==='indeterminate'&&up(t)>=N).sort((x,y)=>up(y)-up(x)),
+    parados:A.filter(t=>t.statCat==='indeterminate'&&up(t)>=N&&!deLado(t)).sort((x,y)=>up(y)-up(x)),
+    deLado:A.filter(deLado).sort((x,y)=>x.tg.rev<y.tg.rev?-1:1),
     vencem:A.filter(t=>t.venc&&t.venc>=hoje&&t.venc<=ate7&&up(t)>=N).sort((x,y)=>x.venc<y.venc?-1:1),
     semVenc:gp.semVenc?A.filter(t=>!t.venc&&!agrup(t)):[],
     semResp:A.filter(t=>!t.respId),
@@ -108,7 +110,9 @@ function gpCalc(){
       // não são comparáveis — o Δ de parados só existe quando o N é o mesmo (a tela avisa no lugar do Δ).
       if(N!==nFoto) ant.parados=null; }
   }
-  return { hoje, N, nFoto, keys, ks, A, Aall, C, b, cad, projs, rotProj, ant, up, foto:F };
+  // O que se COBRA de cada pessoa: os blocos menos os postos de lado — senão o parado que saiu da cobrança voltaria nela como "sem data". Vencido segue cobrado.
+  const q={ vencidos:b.vencidos, parados:b.parados, vencem:b.vencem.filter(t=>!deLado(t)), semVenc:b.semVenc.filter(t=>!deLado(t)) };
+  return { hoje, N, nFoto, keys, ks, A, Aall, C, b, q, cad, projs, rotProj, ant, up, foto:F };
 }
 // Agrupa por responsável, pior caso primeiro (o pior item de cada pessoa, depois a quantidade).
 function gpPorPessoa(lista, peso){
@@ -125,7 +129,7 @@ function gpEmailDe(a){ const p=pessoasUnidas()[a]; return (p&&p.email)||''; }
 function gpPendPessoa(c,a){
   const de=(l)=>l.filter(t=>gpRespKey(t)===a); const visto=new Set();
   const pega=(l)=>de(l).filter(t=>{ if(visto.has(t.k)) return false; visto.add(t.k); return true; });
-  const vencidos=pega(c.b.vencidos), parados=pega(c.b.parados), vencem=pega(c.b.vencem), semData=pega(c.b.semVenc);
+  const vencidos=pega(c.q.vencidos), parados=pega(c.q.parados), vencem=pega(c.q.vencem), semData=pega(c.q.semVenc);
   const keys=[...visto]; const n=keys.length;
   const det=[vencidos.length?`${vencidos.length} vencido(s)`:'', parados.length?`${parados.length} parado(s)`:'', vencem.length?`${vencem.length} vencendo`:'', semData.length?`${semData.length} sem data`:''].filter(Boolean).join(' · ');
   return { a, nome:gpNomeDe(c,a), vencidos, parados, vencem, semData, keys, n, det };
@@ -151,6 +155,7 @@ function gpResumoTexto(c){
   const L=[`🧭 Pendências — ${c.rotProj} — ${dataBR(c.hoje)}`,
     `⏰ Vencidos: ${c.b.vencidos.length}${porP(c.b.vencidos)}`,
     `🧊 Parados há ≥ ${c.N} dias: ${c.b.parados.length}${porP(c.b.parados)}`,
+    ...(c.b.deLado.length?[`⏸ Postos de lado (fora da cobrança até a revisão): ${c.b.deLado.length}`]:[]),
     `⏳ Vencem em 7 dias sem movimento: ${c.b.vencem.length}${porP(c.b.vencem)}`,
     `📝 Cadastro incompleto: ${c.cad.size} (sem data ${c.b.semVenc.length} · sem responsável ${c.b.semResp.length} · sem estimativa ${c.b.estZero.length} · descrição curta ${c.b.semDesc.length})`,
     `⏱ Sem apontamento: ${c.b.mexidos.length} mexido(s) sem horas · ${c.b.conclSem.length} concluído(s) sem horas`,
@@ -234,7 +239,7 @@ function gpAvisaInbox(lista){
   renderGp();
 }
 // Pessoas com pendência (para "avisar todos") — sem responsável fica de fora.
-function gpPessoasPend(c){ return [...new Set([...c.b.vencidos,...c.b.parados,...c.b.vencem,...c.b.semVenc].map(gpRespKey))].filter(a=>a!=='__sem__'); }
+function gpPessoasPend(c){ return [...new Set([...c.q.vencidos,...c.q.parados,...c.q.vencem,...c.q.semVenc].map(gpRespKey))].filter(a=>a!=='__sem__'); }
 // 🛠 Os mesmos tickets na Gestão (soKeys + origem, todos selecionados — o caminho do 📁 drill dos Projetos).
 function gpAbreGestao(c){
   const keys=[...new Set([...c.b.vencidos,...c.b.parados,...c.b.vencem,...c.b.semVenc,...c.b.semResp,...c.b.estZero,...c.b.semDesc,...c.b.reunioes].map(t=>t.k))];
@@ -312,7 +317,7 @@ function renderGp(){
     ${(F&&F.truncado&&(F.truncado.abertos||F.truncado.atividade))?'<span class="muted small">⚠ foto de sexta truncada (tetos do Jira)</span>':''}
     ${gp.dados.meta&&gp.dados.meta.truncado&&gp.dados.meta.truncado.abertos?'<span class="muted small">⚠ base de abertos truncada — os números podem estar subestimados</span>':''}</div>`;
   // 👥 Por pessoa — a cobrança em 1 clique. Pior caso primeiro: quem tem o maior atraso; sem vencido, quem está parado há mais tempo.
-  const todosP=gpPorPessoa([...c.b.vencidos,...c.b.parados,...c.b.vencem,...c.b.semVenc],(t)=>(t.venc&&t.venc<c.hoje?1000+(gpDiasDesde(c.hoje,t.venc)||0):c.up(t)));
+  const todosP=gpPorPessoa([...c.q.vencidos,...c.q.parados,...c.q.vencem,...c.q.semVenc],(t)=>(t.venc&&t.venc<c.hoje?1000+(gpDiasDesde(c.hoje,t.venc)||0):c.up(t)));
   const pessoasHTML=todosP.map(g=>{ const pp=gpPendPessoa(c,g.a); const email=g.a!=='__sem__'?gpEmailDe(g.a):'';
     const chips=[pp.vencidos.length?`<span class="badge venc-passado">⏰ ${pp.vencidos.length}</span>`:'',pp.parados.length?`<span class="badge">🧊 ${pp.parados.length}</span>`:'',pp.vencem.length?`<span class="badge">⏳ ${pp.vencem.length}</span>`:'',pp.semData.length?`<span class="badge">📝 ${pp.semData.length} sem data</span>`:''].filter(Boolean).join(' ');
     const acoesP=g.a==='__sem__'?`<span class="muted small">sem dono — atribua na 🛠 Gestão</span>`
@@ -324,19 +329,23 @@ function renderGp(){
   const pessoas=`<div class="card full gp-pessoas"><h2>👥 Por pessoa <span>pior caso primeiro · ${todosP.length} pessoa(s) com pendência</span></h2>${pessoasHTML||'<div class="gp-vazio">✓ Ninguém com pendência no escopo.</div>'}</div>`;
   // Blocos 1–7: cada um agrupado por pessoa.
   const multi=!c.keys||c.keys.length>1;
-  const linha=(t,met,cls)=>`<div class="gp-row"><div class="gp-c-k"><a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener">${esc(t.k)} ↗</a>${typeof bqSeloHTML==='function'?' '+bqSeloHTML(t.k):''}</div>
+  const linha=(t,met,cls,acoes)=>`<div class="gp-row"><div class="gp-c-k"><a href="${jiraBase()}/browse/${encodeURIComponent(t.k)}" target="_blank" rel="noopener">${esc(t.k)} ↗</a>${typeof bqSeloHTML==='function'?' '+bqSeloHTML(t.k):''}</div>
     <div class="gp-c-res" title="${escA(t.resumo||'')}">${esc(t.resumo||'—')}</div>
-    <div class="gp-c-st"><span class="badge">${esc(t.status||t.resol||'—')}</span>${multi?` <span class="badge" data-tip="${escA(t.p)}">${esc(projNome(t.p))}</span>`:''}</div>
+    <div class="gp-c-st"><span class="badge">${esc(t.status||t.resol||'—')}</span>${typeof trgSeloHTML==='function'?trgSeloHTML(t):''}${multi?` <span class="badge" data-tip="${escA(t.p)}">${esc(projNome(t.p))}</span>`:''}</div>
     <div class="gp-c-m ${cls||''}">${met}</div>
-    <div class="gp-c-acao"><button class="gp-mini" data-gx-det="${escA(t.k)}" data-tip="Ficha completa do ticket (descrição, comentários, horas) sem abrir o Jira">🔍</button></div></div>`;
+    <div class="gp-c-acao"><button class="gp-mini" data-gx-det="${escA(t.k)}" data-tip="Ficha completa do ticket (descrição, comentários, horas) sem abrir o Jira">🔍</button>${acoes||''}</div></div>`;
   const grupo=(g,col,fn)=>`<div class="gp-pessoa"><div class="gp-pessoa-h">👤 ${esc(g.nome)} <span class="badge">${g.itens.length}</span>${g.a!=='__sem__'?` <button class="lnk-ficha" data-gp-msg="${escA(g.a)}" data-tip="Copiar a mensagem de cobrança desta pessoa">📋 mensagem</button>`:''}</div>
     <div class="gp-tab"><div class="gp-tab-h"><div>Ticket</div><div>Resumo</div><div>Status</div><div>${esc(col)}</div><div></div></div>${g.itens.map(fn).join('')}</div></div>`;
   const bloco=(id2,tit,sub2,n,delta,corpo)=>`<div class="card full gp-bloco" id="gp-${id2}"><h2>${tit} <span class="gp-n">${n}</span>${delta}<span>${sub2}</span></h2>${corpo||'<div class="gp-vazio">✓ nada aqui.</div>'}</div>`;
   const porPessoa=(lista,peso,col,fn)=>gpPorPessoa(lista,peso).map(g=>grupo(g,col,fn)).join('');
   const b1=bloco('b1','⏰ Vencidos por pessoa','vencimento no passado, ainda aberto',c.b.vencidos.length,gpDelta(c.b.vencidos.length,ant.vencidos),
     porPessoa(c.b.vencidos,(t)=>gpDiasDesde(c.hoje,t.venc)||0,'Atraso',(t)=>linha(t,`${gpDiasDesde(c.hoje,t.venc)}d · venceu ${esc(alxDataBR(t.venc))}`,'gp-sev')));
-  const b2=bloco('b2',`🧊 Parados há ≥ ${c.N} dias`,'em andamento/aguardando sem nenhuma movimentação no Jira',c.b.parados.length,gpDeltaParados(c,c.b.parados.length),
-    porPessoa(c.b.parados,(t)=>c.up(t),'Parado há',(t)=>linha(t,`${c.up(t)>=999?'?':c.up(t)+'d'} sem atualização`,'')));
+  const triar=c.b.parados.length&&typeof trgVai==='function'?`<span class="gp-triar"> · <button type="button" class="lnk-ficha" data-trg-ir="${escA(c.keys&&c.keys.length===1?c.keys[0]:'')}" title="A fila mostra quem está sem responsável, sem descrição ou com o STATUS parado há 30 dias ou mais: um ticket desta lista pode não estar lá. Para decidir sobre um destes, use o 🧟 triar da linha.">abrir a 🧟 Fila de triagem</button></span>`:'';
+  const triarUm=(t)=>typeof trgAbre==='function'?` <button type="button" class="gp-mini gp-triar" data-trg-abre="${escA(t.k)}" title="Diga aqui mesmo por que ${escA(t.k)} está parado e quando revisar">🧟 triar</button>`:'';
+  const b2=bloco('b2',`🧊 Parados há ≥ ${c.N} dias`,`em andamento/aguardando sem nenhuma movimentação no Jira${triar}`,c.b.parados.length,gpDeltaParados(c,c.b.parados.length),
+    porPessoa(c.b.parados,(t)=>c.up(t),'Parado há',(t)=>linha(t,`${c.up(t)>=999?'?':c.up(t)+'d'} sem atualização`,'',triarUm(t))));
+  const b2l=c.b.deLado.length?`<details class="card full gp-bloco" id="gp-delado"><summary><b>⏸ Postos de lado</b> <span class="badge">${c.b.deLado.length}</span> <span class="muted small">fora da contagem e da cobrança dos parados até a data de revisão</span></summary>
+    <div class="gp-tab"><div class="gp-tab-h"><div>Ticket</div><div>Resumo</div><div>Status</div><div>Revisar em</div><div></div></div>${c.b.deLado.map(t=>linha(t,`${esc(dataBR(t.tg.rev))} · ${esc(t.resp||'sem responsável')}`,'')).join('')}</div></details>`:'';
   const b3=bloco('b3','⏳ Vencem em até 7 dias sem movimento',`vencimento até ${esc(dataBR(somaDias(c.hoje,7)))} e ≥ ${c.N} dias sem atualização`,c.b.vencem.length,'',
     porPessoa(c.b.vencem,(t)=>7-(gpDiasDesde(t.venc,c.hoje)||0),'Vence',(t)=>linha(t,`${esc(alxDataBR(t.venc))} · parado há ${c.up(t)}d`,'')));
   const sub4=(rot,l,antV,col,fn)=>l.length?`<h3 class="gp-h3">${rot} <span class="badge">${l.length}</span>${gpDelta(l.length,antV)}</h3>${porPessoa(l,()=>0,col,fn)}`:'';
@@ -367,7 +376,7 @@ function renderGp(){
         <div class="gp-c-acao">${plano?`<button class="lnk-ficha" data-gp-rentab="${escA(plano.id)}" data-tip="Abre o plano deste projeto na 💹 Rentabilidade">💹 plano</button>`:'<span class="muted small" data-tip="Sem plano de rentabilidade para este projeto">💹 —</span>'}</div></div>`; }).join('');
     b7=bloco('b7','📊 Planejado × orçado × realizado',`semana ${esc(dataBR(F.semana))}–${esc(dataBR(F.ate))} (foto de sexta) · horas`,fk.length,'',rows?`<div class="gp-tab"><div class="gp-tab-h"><div>Projeto</div><div>Nome</div><div>Plan · Orç · Real</div><div>Consumo</div><div></div></div>${rows}</div>`:''); }
   else b7=bloco('b7','📊 Planejado × orçado × realizado','vem da foto de sexta do 📊 Relatório semanal',0,'',`<div class="gp-vazio">${gp.fotoB?'buscando a foto de sexta…':(id?'Sem foto de sexta ainda — o comparativo aparece depois do primeiro relatório semanal.':'Identifique-se (⏱ Apontar) para ver a semana da foto.')}</div>`);
-  cont.replaceChildren(el(`<div>${cab(sub)}${kpis}${acoes}</div>${pessoas}${b1}${b2}${b3}${b4}${b5}${b6}${b7}</div>`));
+  cont.replaceChildren(el(`<div>${cab(sub)}${kpis}${acoes}</div>${pessoas}${b1}${b2}${b2l}${b3}${b4}${b5}${b6}${b7}</div>`));
   estadoParaURL();
 }
 // ---- Listeners delegados desta tela (#conteudo / #modal-body / document) ----

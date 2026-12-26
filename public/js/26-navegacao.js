@@ -66,6 +66,7 @@ function renderVista(){
   if(estado.vista==='statusrep') return renderSr();
   if(estado.vista==='bloqueios') return renderBloqueios();   // 🚧 pendências e bloqueios (20d, aba do 📥 Inbox)
   if(estado.vista==='alertas') return renderAlertas();
+  if(estado.vista==='triagem') return renderTriagem();   // 🧟 fila de triagem dos tickets parados (20i, aba da 🚨 Alertas)
   if(estado.vista==='amspainel'&&typeof renderAmsPainel==='function') return renderAmsPainel();   // 🛡 Painel do AMS (16n, aba do 🛡 AMS)
   if(estado.vista==='ams') return renderAMS();
   if(estado.vista==='receita') return renderReceita();
@@ -93,6 +94,7 @@ function fechaModal(){ document.getElementById('modal').hidden=true; if(typeof s
   if(typeof bqAoFecharModal==='function') bqAoFecharModal();   // 🚧 bloqueios: idem
   if(typeof ipjAoFecharModal==='function') ipjAoFecharModal();   // ＋ Incluir projeto: idem
   if(typeof rdgAoFecharModal==='function') rdgAoFecharModal();   // 📰 resumo do dia: idem
+  if(typeof trgAoFecharModal==='function') trgAoFecharModal();   // 🧟 triagem: idem (nunca durante a gravação)
   if(estado.vista==='gestao'){ try{ renderGestao(); }catch(e){} } }
 
 // Troca de aba programática (mantém os botões e a URL em sincronia). Usada pelo
@@ -121,6 +123,7 @@ const ABAS=[
   { id:'minhasemana',  rot:'📋 Meu Planejamento',       abas:[ {v:'minhasemana',rot:'📋 Minha semana'}, {v:'planrel',aud:'minha',rot:'📈 Planejado × realizado'} ] },
   { id:'planejar',     rot:'📝 Criar ticket',           abas:[ {v:'ondecrio',rot:'🌳 Passo 0 · Onde crio?'}, {v:'planejar',rot:'📝 Criar (lote, IA, voz)'}, {v:'meustickets',rot:'🧾 Preciso criar meus tickets'} ] },
   { id:'gestao',       rot:'🛠 Tickets do time',        abas:[ {v:'gestao',rot:'🛠 Ações em massa'}, {v:'tickets',rot:'📋 Lista do período'}, {v:'qualidade',rot:'🔎 Qualidade (IA)'}, {v:'audit',rot:'✅ Regras TI-04-014'} ] },
+  { id:'alertas',      rot:'🚨 Alertas',                abas:[ {v:'alertas',rot:'🚨 Alertas'}, {v:'triagem',rot:'🧟 Fila de triagem'} ] },   // R319
   { id:'reclassificar',rot:'🗂 Reuniões',               abas:[ {v:'reclassificar',rot:'↔ Reclassificar'}, {v:'reuvinc',rot:'🔗 Vincular a tickets'} ] },
   // 2026-11-05: o 🧭 Pendências do projeto (R29) mudou do 🛠 Tickets do time para o 📁 Projetos — é a visão do gerente DO PROJETO, ao lado do 📋 Status report.
   // 2026-12-11 (📁 projeto em foco): dois grupos — 🗂 Carteira (VÁRIOS projetos) e 📁 Projeto (UM por vez, o projeto em foco da barra #pf-barra, 02c).
@@ -160,6 +163,7 @@ const ABAS_N={
   mencoes: { n:()=>(typeof mencoesPend==='function')?mencoesPend():null, tip:'menção(ões) sem resposta' },
   bloqueios: { n:()=>(typeof bqParaMimN==='function')?bqParaMimN():null, tip:'bloqueio(s) esperando você destravar' },
   gestao:  { n:()=>(typeof gestaoVencidos==='function')?gestaoVencidos():null, tip:'ticket(s) vencido(s) entre os abertos' },
+  triagem: { n:()=>(typeof trgFilaN==='function')?trgFilaN():null, tip:'ticket(s) com horas esperando triagem' },
   gp:      { n:()=>(typeof gpPendN==='function')?gpPendN():null, tip:'ticket(s) vencido(s) ou parado(s) nos projetos em foco' },
   cockpit: { n:()=>(typeof ckpPendN==='function')?ckpPendN():null, tip:'projeto(s) crítico(s) no cockpit (bloqueio vencido, semáforo vermelho, vários vencidos…)' },
   statusrep: { n:()=>(typeof srPendN==='function')?srPendN():null, tip:'item(ns) vencido(s) no status report do projeto em foco' },
@@ -318,6 +322,7 @@ const NAVCAT=[
   ['meustickets','📝 Criar ticket › 🧾 Preciso criar meus tickets','hub','preciso criar meus tickets criar tickets do que eu ja fiz o que fiz hoje relato texto livre por projeto achar ticket criar apontar horas status assistente dia fechar o dia timesheet novo'],
   // Dexterity Entrega — gestores de entrega e PMs
   ['alertas','🚨 Alertas','entrega','central atrasados vencidos reprogramar gestao'],
+  ['triagem','🚨 Alertas › 🧟 Fila de triagem','entrega','triagem parados fantasma esquecido despriorizado backlog estagnados sem responsavel encerrar zumbi'],
   ['gestao','🛠 Tickets do time › 🛠 Ações em massa (Gestão)','entrega','massa atribuir status transferir epico duplicados excluir gestao de tickets'],
   ['tickets','🛠 Tickets do time › 📋 Lista do período','entrega','issues lista periodo analise tickets'],
   ['qualidade','🛠 Tickets do time › 🔎 Qualidade (IA)','entrega','auditoria ia tickets qualidade analise'],
