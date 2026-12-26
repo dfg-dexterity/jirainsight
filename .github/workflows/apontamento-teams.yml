@@ -2,7 +2,8 @@ name: Relatório de apontamento no Teams
 
 # Dispara o endpoint /api/teams, que monta o ranking de apontamento do último dia
 # útil e o envia ao canal do Teams (precisa de TEAMS_WEBHOOK_URL configurada na Vercel).
-# O cron da Vercel exige plano Pro; o GitHub Actions é gratuito e cobre o agendamento.
+# Desde 2026-12 o agendador é a VERCEL (`crons` do vercel.json, os MESMOS horários daqui): o GitHub atrasa e pula disparos. Este workflow ficou como
+# RESERVA e para o disparo manual. Os dois podem cair no mesmo minuto: a trava do tique (api/_lib/tique.js) deixa só um trabalhar por vez.
 #
 # O HORÁRIO do envio é configurável NO PAINEL (Configurações → 🎯 Metas & ausências →
 # "Ranking diário no Teams"): este cron roda de 30 em 30 min e o endpoint (?cron=1)
@@ -52,8 +53,8 @@ jobs:
           URL="${URL:-https://jirainsight.vercel.app/api/teams}"
           # Agendado: o endpoint aplica o horário configurado no painel (gate ?cron=1).
           # Madrugada (segundo agendamento): só a fase da foto de disciplina. Demais agendamentos: o gate de sempre.
-          if [ "${EVENTO:-}" = "schedule" ] && [ "${AGENDA:-}" = "5,35 3-8 * * 2-6" ]; then URL="${URL}?cron=1&so=disciplina";
-          elif [ "${EVENTO:-}" = "schedule" ]; then URL="${URL}?cron=1"; fi
+          if [ "${EVENTO:-}" = "schedule" ] && [ "${AGENDA:-}" = "5,35 3-8 * * 2-6" ]; then URL="${URL}?cron=1&so=disciplina&de=github";
+          elif [ "${EVENTO:-}" = "schedule" ]; then URL="${URL}?cron=1&de=github"; fi
           if [ "${DRY:-0}" = "1" ]; then URL="${URL}?dry=1"; fi
           AUTH=()
           if [ -n "${CRON_SECRET:-}" ]; then AUTH=(-H "Authorization: Bearer ${CRON_SECRET}"); fi

@@ -767,7 +767,7 @@ function renderGestao(){
         <td>${linkK(t)}${tratado(t)}</td>
         <td class="rc-resumo" title="${escA(t.resumo)}">${esc(t.resumo||'—')}${aphLinhaHTML(t, null, {semAcao:!idAp})}</td>
         <td><span class="badge" data-tip="${escA(t.p)}">${esc(projNome(t.p))}</span></td>
-        <td><span class="badge">${esc(t.status)}</span></td>
+        <td><span class="badge">${esc(t.status)}</span>${typeof trgSeloHTML==='function'?trgSeloHTML(t):''}</td>
         <td>${esc(t.resp||'—')}</td>
         <td class="gx-venc ${atras?'atrasado':''}">${t.venc?esc(alxDataBR(t.venc)):'—'}</td>
         <td class="num ${atras?'gx-venc atrasado':''}">${atras?atras+'d':'—'}</td>
@@ -807,7 +807,7 @@ function renderGestao(){
           <div class="ap-l2">
             <span class="badge" data-tip="${escA(t.p)}">${esc(projNome(t.p))}</span>
             <span class="badge">${t.tIcon?`<img class="ji-ic" src="${escA(t.tIcon)}" alt="" loading="lazy" onerror="this.remove()">`:''}${esc(t.t||'—')}</span>
-            ${idAp?`<button class="badge st-btn" data-ap-st="${escA(t.k)}" data-tip="Status atual — clique para mover o ticket">${esc(t.status)} ▾</button>`:`<span class="badge">${esc(t.status)}</span>`}
+            ${idAp?`<button class="badge st-btn" data-ap-st="${escA(t.k)}" data-tip="Status atual — clique para mover o ticket">${esc(t.status)} ▾</button>`:`<span class="badge">${esc(t.status)}</span>`}${typeof trgSeloHTML==='function'?trgSeloHTML(t):''}
             ${t.prio?`<span class="badge">${t.prioIcon?`<img class="ji-ic" src="${escA(t.prioIcon)}" alt="" loading="lazy" onerror="this.remove()">`:''}${esc(t.prio)}</span>`:''}
             ${idAp?aphBotaoHTML(t):''}
             ${gxVencBtn(t,atras)}
@@ -846,7 +846,7 @@ function renderGestao(){
           <div class="kb-res">${esc(t.resumo||'')}</div>
           ${aphLinhaHTML(t, null, {semAcao:true})}
           <div class="kb-meta">
-            ${riscoBadge(t)}
+            ${riscoBadge(t)}${typeof trgSeloHTML==='function'?trgSeloHTML(t):''}
             ${t.venc?`<span class="badge ${atras?'venc-passado':(t.venc===hoje?'venc-hoje':'')}">${atras?'⚠ ':''}${esc(alxDataBR(t.venc))}</span>`:''}
             ${t.resp?`<span class="badge">${esc(t.resp)}</span>`:'<span class="badge">sem responsável</span>'}
             <button class="kb-stbtn" data-gx-st="${escA(t.k)}" title="Alterar o status deste ticket no Jira">🔁 status</button>

@@ -30,11 +30,21 @@
 //           a coluna `hora` de jirainsight_convites é opcional — sem ela tudo segue às 09:00 e a resposta diz horaGuardada:false)
 //   POST { confirmarConvite:id, email, token }            -> confirma um convite (cria o worklog)
 //   POST { recusarConvite:id, email, token }              -> recusa um convite
+//   POST { estornar:{uid, itens:[{id, seg, hora[, dia]}]}, email, token } -> ⏱ APAGA os MEUS worklogs de uma reunião registrada como não
+//          realizada (R363). `seg` e `hora` = o que a pessoa VIU na lista: diferente do que está no Jira = `mudou`, não apaga.
+//          -> {ok:true, k, dia, feitos:[{id,dia,seg,ini,hora,com}], ja:[id], falhas:[{id,codigo,erro}], guardado[, desfeito]} | {ok:false, codigo, erro}
+//          (o ÚNICO caminho do Hub que apaga worklog; a regra está no cabeçalho de api/_lib/agenda.js)
+//   POST { relancar:{uid, id[, mesmo][, semVis]}, email, token } -> recria um estornado, da cópia guardada por 30 dias (api/_lib/agendaHoras.js)
+//          -> {ok:true, worklogId, k, dia, hora, segundos} | {ok:false, codigo, erro[, igual]}   (`mesmo` = apesar de já haver um igual;
+//          `semVis` = sem a restrição de quem vê, quando o Jira não a aceita de volta)
 import { randomUUID } from 'node:crypto';
 import { jiraBase, cacheClear, json, jiraUsuariosAtivos } from './_lib/util.js';
 import { notificaPessoas } from './_lib/notifica.js';
 import { identidade, sessaoDoPedido, credJira, respostaTokenInvalido } from './_lib/sessao.js';
 import { comMarca, medeResposta } from './_lib/marcas.js';
+import { semRespostaErro, semRespostaStatus } from './_lib/envio.js';
+import { travaCrua, travaAvisados, travaDisponivel, uidOk } from './_lib/agenda.js';
+import { aghWorklog, aghDias, aghGuardaCopia, aghRegistraEstorno, aghDesfeita, aghRelanca } from './_lib/agendaHoras.js';   // ⏱ horas de reunião não realizada (R363)
 
 const RE_ISSUE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
@@ -109,7 +119,7 @@ async function sbUpdate(s, id, patch) {
 }
 
 // ---------------- Jira: worklog (a identidade mora em api/_lib/sessao.js) ----------------
-async function criaWorklog(base, headers, { issue, segundos, inicio, comentario, hora }) {
+async function criaWorklog(base, headers, { issue, segundos, inicio, comentario, hora, visibilidade }) {
   const corpo = {
     timeSpentSeconds: segundos,
     // 09:00 no fuso de São Paulo — o dia é o que importa para o timesheet. Quem sabe a hora
@@ -123,6 +133,7 @@ async function criaWorklog(base, headers, { issue, segundos, inicio, comentario,
       content: [{ type: 'paragraph', content: [{ type: 'text', text: comentario }] }],
     };
   }
+  if (visibilidade) corpo.visibility = visibilidade;   // só o ↩ relançar manda: a restrição de quem vê que o apontamento tinha
   // 🏷 a marca de `horas`+`listas` sai EM PARALELO com a escrita (api/_lib/marcas.js): a latência é a do Jira, não a soma.
   const r = await comMarca(['horas', 'listas'], fetch(`${base}/rest/api/3/issue/${encodeURIComponent(issue)}/worklog`, {
     method: 'POST', headers, body: JSON.stringify(corpo),
@@ -263,20 +274,21 @@ export async function avisaTeamsDM(pendentes, mensagemDe) {
   }
 
   const RE_EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-  let enviados = 0; const semEmail = []; const falhas = []; const falhasIds = [];
+  let enviados = 0; const semEmail = []; const falhas = []; const falhasIds = []; const semRespostaIds = [];
   const enviaUm = async (p) => {
     if (!p.email || !RE_EMAIL.test(p.email)) { semEmail.push(p.nome || p.accountId); return; }
     const corpo = { email: p.email, nome: p.nome || '', ...(mensagemDe(p) || {}) };
     try {
       const r = await fetch(webhook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corpo), signal: AbortSignal.timeout(4500) });   // teto: o webhook lento não segura a resposta (o catch registra o abort)
       if (r.status >= 200 && r.status < 300) enviados += 1;
-      else { falhas.push(`${p.nome || p.email}: HTTP ${r.status}`); if (p.accountId) falhasIds.push(String(p.accountId)); }
-    } catch (e) { falhas.push(`${p.nome || p.email}: ${String(e && e.message ? e.message : e).slice(0, 80)}`); if (p.accountId) falhasIds.push(String(p.accountId)); }
+      else { falhas.push(`${p.nome || p.email}: HTTP ${r.status}`); if (p.accountId) { falhasIds.push(String(p.accountId)); if (semRespostaStatus(r.status)) semRespostaIds.push(String(p.accountId)); } }
+    } catch (e) { falhas.push(`${p.nome || p.email}: ${String(e && e.message ? e.message : e).slice(0, 80)}`); if (p.accountId) { falhasIds.push(String(p.accountId)); if (semRespostaErro(e)) semRespostaIds.push(String(p.accountId)); } }
   };
   // 5 avisos por vez (eram um a um em série: uma reunião grande segurava a resposta por vários segundos)
   for (let i = 0; i < pendentes.length; i += 5) await Promise.allSettled(pendentes.slice(i, i + 5).map(enviaUm));
-  // `falhasIds`: os accountIds que NÃO receberam (o relatório semanal reenvia só para eles no tique seguinte).
-  return { enviados, total: pendentes.length, semEmail, falhas: falhas.slice(0, 5), falhasIds };
+  // `falhasIds`: os accountIds sem confirmação de entrega. `semRespostaIds` ⊂ falhasIds: os que ficaram SEM RESPOSTA e podem ter recebido — quem repete envio
+  // (cron) repete só falhasIds − semRespostaIds (api/_lib/envio.js).
+  return { enviados, total: pendentes.length, semEmail, falhas: falhas.slice(0, 5), falhasIds, ...(semRespostaIds.length ? { semRespostaIds } : {}) };
 }
 // Convite de reunião no chat de cada convidado (o texto é o mesmo para todos, salvo o tempo, que é o de cada pessoa).
 async function avisaTeamsIndividual(req, { issue, resumo, segundos, inicio, pendentes, criadoPor }) {
@@ -579,6 +591,116 @@ async function respondeConvite(req, res, b, base, headers, me) {
   return json(res, 200, { ok: true, status: 'confirmado', issue: cv.issue, segundos: cv.segundos, inicio: cv.inicio });
 }
 
+// ---------------- POST { estornar | relancar }: ⏱ horas de reunião não realizada (R363) ----------------
+const ESTORNO_MAX = 20;             // worklogs por pedido
+const ESTORNO_ORC_MS = 20 * 1000;   // depois disto não começa outro (a função tem 60 s)
+const ESTORNO_PRAZO_MS = 10 * 1000; // cada chamada ao Jira
+// Uma chamada ao Jira que nunca lança: status 0 = sem resposta (rede ou prazo).
+async function jiraPede(url, headers, metodo = 'GET') {
+  try {
+    const r = await fetch(url, { method: metodo, headers, signal: AbortSignal.timeout(ESTORNO_PRAZO_MS) });
+    const texto = await r.text();
+    let corpo = null; try { corpo = JSON.parse(texto); } catch (e) { /* 204, 401 e páginas de erro não são JSON */ }
+    return { status: r.status, corpo, texto };
+  } catch (e) { return { status: 0, corpo: null, texto: '' }; }
+}
+// Por que o Jira recusou apagar: falta de permissão ou uma regra do ticket (ex.: status em que o fluxo não deixa editar).
+function recusaDoJira(r) {
+  const c = r.corpo || {}; const msg = [...(Array.isArray(c.errorMessages) ? c.errorMessages : []), ...Object.values(c.errors && typeof c.errors === 'object' ? c.errors : {})].map(String).join(' ') || String(r.texto || '');
+  const fluxo = /edit[aá]vel|editable|workflow/i.test(msg);
+  return { codigo: !fluxo && (r.status === 403 || /permiss/i.test(msg)) ? 'permissao' : 'recusa', erro: `Jira ${r.status}: ${msg.slice(0, 300)}` };
+}
+// O worklog é mesmo do ticket? (o `issueId` dele é o id do ticket da trava; sem esse campo, o endereço `self` diz)
+const doTicket = (w, issueId) => !!(w && issueId) && (w.issueId != null ? String(w.issueId) === issueId : new RegExp(`/issue/${issueId}/worklog/`).test(String(w.self || '')));
+
+async function estornaHoras(res, { uid, itens }, base, headers, me) {
+  const t0 = Date.now();
+  const nao = (codigo, erro, extra) => json(res, 200, { ok: false, codigo, erro, ...extra });
+  const NAO_VALE = 'O registro de que esta reunião não aconteceu foi desfeito — nada mais foi apagado.';
+  const leTrava = async () => { try { return ((await travaCrua(uid)) || {}).data || {}; } catch (e) { return { falhou: true }; } };
+  const trava = await leTrava();
+  if (trava.falhou) return nao('banco', 'Não consegui conferir o registro desta reunião — nada foi apagado. Tente de novo.');
+  if (!trava.canc) return nao('nao-cancelada', 'Só dá para estornar por aqui enquanto a reunião está registrada como não realizada.');
+  if (trava.estado !== 'ok' || !trava.k || !RE_DATA.test(trava.dia || '')) return nao('sem-ticket', 'Esta reunião não tem ticket ligado.');
+  const { k } = trava; const dias = aghDias(trava); const doIssue = `${base}/rest/api/3/issue/${encodeURIComponent(k)}`;
+  const ti = await jiraPede(`${doIssue}?fields=summary`, headers);
+  if (ti.status === 401) return respostaTokenInvalido(res);
+  const issueId = String((ti.corpo && ti.corpo.id) || '');
+  if (ti.status !== 200 || !issueId) return nao('jira', ti.status === 404 ? `Ticket ${k} não encontrado (ou sem permissão de visualizar).` : `Não consegui abrir o ticket ${k} no Jira — nada foi apagado. Tente de novo.`);
+
+  const feitos = []; const ja = []; const falhas = []; const recusados = [];
+  let parou = false; let avisada = [trava.est, trava.canc.av && trava.canc.av.accs].every((l) => Array.isArray(l) && l.includes(me.accountId));
+  const falhou = (id, codigo, erro, para) => { falhas.push({ id, codigo, erro }); if (para) parou = true; };
+  for (const visto of itens) {   // em série: cada um é conferido imediatamente antes de ser apagado
+    const { id } = visto;
+    if (parou || Date.now() - t0 > ESTORNO_ORC_MS) { falhou(id, 'nao-tentado', 'Não chegou a ser tentado — atualize a lista e estorne o que faltou.'); continue; }
+    const urlWl = `${doIssue}/worklog/${id}`;
+    const g = await jiraPede(urlWl, headers);
+    if (g.status === 401) {
+      if (!feitos.length) return respostaTokenInvalido(res);   // nada foi apagado neste pedido: o painel pede o token e repete
+      falhou(id, 'token', 'O Jira deixou de aceitar o seu token no meio.', true); continue;
+    }
+    if (g.status === 404) { ja.push(id); continue; }
+    if (g.status === 403) { falhou(id, 'permissao', recusaDoJira(g).erro); continue; }
+    if (g.status !== 200) { falhou(id, 'jira', 'O Jira não respondeu ao conferir este apontamento — ele não foi apagado.', true); continue; }
+    const w = aghWorklog(g.corpo);
+    if (w.id !== id || !doTicket(g.corpo, issueId)) { falhou(id, 'outro-ticket', `Este apontamento não é do ticket ${k}.`); continue; }
+    if (!w.acc || w.acc !== me.accountId) { falhou(id, 'nao-e-seu', 'Este apontamento é de outra pessoa.'); continue; }
+    if (!dias.includes(w.dia)) { falhou(id, 'outro-dia', 'Este apontamento não é do dia da reunião.'); continue; }
+    if (w.seg !== visto.seg || w.hora !== visto.hora || (visto.dia && w.dia !== visto.dia)) { falhou(id, 'mudou', `Este apontamento mudou no Jira depois da lista: agora é ${w.hora}, ${fmtSeg(w.seg)}. Não foi apagado.`); continue; }
+    // A cópia vem ANTES do DELETE: sem ela guardada, não apaga.
+    try { await aghGuardaCopia(me.accountId, uid, trava, w); } catch (e) { falhou(id, 'banco', 'Não consegui guardar a cópia para relançar — este não foi apagado.', true); continue; }
+    if (!avisada) { avisada = true; try { await travaAvisados(uid, [me.accountId], { estornou: true }); } catch (e) { /* só serve para avisar esta pessoa se o registro for desfeito */ } }
+    // O registro é relido por ÚLTIMO, colado no DELETE: desfeito nesse meio-tempo = não apaga.
+    const agora = await leTrava(); const vale = !agora.falhou && agora.canc && agora.estado === 'ok' && agora.k === k && aghDias(agora).includes(w.dia);
+    if (!vale) { recusados.push(id); falhou(id, agora.falhou ? 'banco' : 'nao-cancelada', agora.falhou ? 'Não consegui conferir o registro da reunião — este não foi apagado.' : NAO_VALE, true); continue; }
+    const d = await comMarca(['horas', 'listas'], jiraPede(`${urlWl}?adjustEstimate=leave&notifyUsers=false`, headers, 'DELETE'));
+    const copia = { id, dia: w.dia, seg: w.seg, ini: w.ini, hora: w.hora, com: w.com };
+    if (d.status >= 200 && d.status < 300) feitos.push(copia);
+    else if (d.status === 404) ja.push(id);   // outro aparelho apagou entre a conferência e o DELETE
+    else if (d.status === 0 || d.status >= 500) {
+      if ((await jiraPede(urlWl, headers)).status === 404) { feitos.push(copia); parou = true; }   // apagou, só não respondeu
+      else falhou(id, 'incerto', 'O Jira não respondeu — não sei se este foi apagado.', true);
+    } else {
+      recusados.push(id);
+      if (d.status === 401) {
+        if (!feitos.length) { await aghRegistraEstorno(me.accountId, uid, { recusados }).catch(() => {}); return respostaTokenInvalido(res); }
+        falhou(id, 'token', 'O Jira deixou de aceitar o seu token no meio.', true);
+      } else if (d.status === 429) falhou(id, 'jira', 'O Jira pediu para esperar — este não foi apagado; tente de novo em instantes.', true);
+      else { const m = recusaDoJira(d); falhou(id, m.codigo, m.erro); }
+    }
+  }
+  if (feitos.length || falhas.some((f) => f.codigo === 'incerto')) { cacheClear('tempo:'); cacheClear('venc:'); }
+  const [reg] = await Promise.allSettled([
+    aghRegistraEstorno(me.accountId, uid, { feitos: feitos.map((f) => f.id), ja, recusados }),
+    convitesEstornados(k, me.accountId, feitos.map((f) => f.id)),
+  ]);
+  // Desfeito enquanto eu apagava: quem desfez passou pela minha linha antes de a cópia estar confirmada. A reunião voltou a valer para mim também.
+  let desfeito = false;
+  if (feitos.length) { const fim = await leTrava(); desfeito = !fim.falhou && !fim.canc; if (desfeito) await aghDesfeita(me.accountId, uid).catch(() => {}); }
+  const saida = { k, dia: trava.canc.dia || trava.dia, feitos, ja, falhas, guardado: reg.status === 'fulfilled', ...(desfeito ? { desfeito: true } : {}) };
+  const semTentar = ['banco', 'nao-cancelada', 'jira', 'nao-tentado'];
+  if (!feitos.length && !ja.length && falhas.every((f) => semTentar.includes(f.codigo))) return nao(falhas[0].codigo, falhas[0].erro, saida);
+  return json(res, 200, { ok: true, ...saida });
+}
+// O convite cujo worklog foi estornado deixa de contar como confirmado ('recusado' já existe na tabela; o motivo vai no `erro`).
+async function convitesEstornados(issue, accountId, ids) {
+  const s = sb();
+  if (!s || !ids.length) return;
+  const r = await fetch(`${s.base}/rest/v1/${TABELA}?issue=eq.${encodeURIComponent(issue)}&account_id=eq.${encodeURIComponent(accountId)}&worklog_id=in.(${ids.join(',')})&status=in.(confirmado,direto)`, {
+    method: 'PATCH', headers: { ...s.headers, Prefer: 'return=minimal' },
+    body: JSON.stringify({ status: 'recusado', erro: 'horas estornadas (reunião não realizada)', updated_at: new Date().toISOString() }),
+  });
+  if (!r.ok) throw new Error(`Supabase ${r.status}`);
+}
+async function relancaHoras(res, { uid, id, mesmo, semVis }, base, headers, me) {
+  const r = await aghRelanca({ acc: me.accountId, uid, id, mesmo, semVis,
+    cria: async (x) => { const wl = await criaWorklog(base, headers, x); return !wl.ok && /^Jira 5\d\d/.test(wl.erro) ? { ...wl, incerto: true } : wl; } });
+  if (r.tokenInvalido) return respostaTokenInvalido(res, r.erro);   // o Jira recusou antes de criar e a reivindicação foi solta: pode repetir
+  if (r.ok) { cacheClear('tempo:'); cacheClear('venc:'); }
+  return json(res, 200, r);
+}
+
 export default async function handler(req, res) {
   medeResposta(res);   // Server-Timing: total
   try {
@@ -603,6 +725,23 @@ export default async function handler(req, res) {
       const me = await identidade(req, b);
       if (!me.ok || me.via !== 'jira') return json(res, 200, { ok: false, erro: (me.ok ? 'Credenciais inválidas — confira o e-mail e o token.' : me.erro) });
       return json(res, 200, { ok: true, accountId: me.accountId, nome: me.nome || me.email, email: me.email });
+    }
+
+    // ---- ⏱ Horas de reunião não realizada: estornar as próprias / relançar (R363) ----
+    if (b.estornar || b.relancar) {
+      const alvo = b.estornar || b.relancar;
+      // o que apagar vem com o que a pessoa viu (tempo e hora): pedido sem isso não apaga nada
+      const itens = (b.estornar ? (Array.isArray(alvo.itens) ? alvo.itens : []) : [alvo]).map((x) => ({ id: String((x && x.id) || ''), seg: x && x.seg, hora: String((x && x.hora) || ''), dia: String((x && x.dia) || '') }));
+      const formato = itens.length > 0 && itens.length <= ESTORNO_MAX && new Set(itens.map((x) => x.id)).size === itens.length && itens.every((x) => /^\d{1,20}$/.test(x.id))
+        && (!b.estornar || itens.every((x) => Number.isInteger(x.seg) && x.seg >= 0 && RE_HORA.test(x.hora) && (!x.dia || RE_DATA.test(x.dia))));
+      if (!uidOk(alvo.uid) || !formato) return json(res, 400, { erro: 'Pedido inválido.' });
+      if (!travaDisponivel()) return json(res, 200, { ok: false, codigo: 'banco', erro: 'Isto exige a configuração compartilhada (Supabase) — fale com quem administra o painel.' });
+      const id = await identidade(req, b, { exigeToken: true });   // com /myself: o accountId é o que prova de quem é o worklog
+      if (!id.ok && !id.precisaToken && !id.semCredencial && id.status === 401) return respostaTokenInvalido(res, id.erro);
+      if (!id.ok || !id.accountId) return id.precisaToken || id.semCredencial ? falha(id) : json(res, 200, { ok: false, codigo: 'jira', erro: id.erro || 'Não consegui confirmar a sua conta no Jira.' });
+      const headers = { Authorization: id.auth, Accept: 'application/json', 'Content-Type': 'application/json' };
+      if (b.estornar) return await estornaHoras(res, { uid: alvo.uid, itens }, base, headers, id);
+      return await relancaHoras(res, { uid: alvo.uid, id: itens[0].id, mesmo: !!alvo.mesmo, semVis: !!alvo.semVis }, base, headers, id);
     }
 
     // ---- Convites de reunião (criar / confirmar / recusar) ----

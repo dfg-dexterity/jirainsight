@@ -619,6 +619,23 @@
   .agc-modal .agc-lin{margin-top:10px;line-height:1.5}
   .agc-modal label.check.agc-lin{display:flex;align-items:center;gap:8px;font-size:13.5px}
   .agc-modal .agc-res .agc-lin:first-child{margin-top:12px}
+  /* ⏱ horas lançadas numa reunião não realizada (R363, 03c): lista por pessoa, confirmação e resultado do estorno */
+  .agh-modal{max-width:620px;outline:none}
+  .agh-modal .agh-rep{flex-wrap:wrap;border-bottom:0}
+  .agh-modal .agh-sub{margin-top:4px;line-height:1.5}
+  .agh-modal .agh-lin{margin-top:10px;line-height:1.5}
+  .agh-modal .agh-bloco{margin-top:16px}
+  .agh-modal .agh-bloco h3{margin:0 0 4px;font-size:14px}
+  .agh-modal .agh-l{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--linha);font-size:13.5px;min-width:0}
+  .agh-modal label.agh-l{cursor:pointer}
+  .agh-modal .agh-h{font-variant-numeric:tabular-nums;color:var(--muted)}
+  .agh-modal .agh-com{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted)}
+  .agh-modal .agh-conf{margin-top:14px;outline:none;line-height:1.55}
+  .agh-modal .agh-conf ul{margin:8px 0;padding-left:20px}
+  .agh-modal .agh-conf li{overflow-wrap:anywhere}
+  .agh-modal .agh-apaga{background:#B3261E;border-color:#B3261E;color:#fff}
+  .agh-modal .agh-ok{color:var(--musgo);font-weight:600}
+  .agh-modal .agh-rl-erro{color:var(--err);font-size:12.5px;overflow-wrap:anywhere}
   .hj-lt-ev.canc{opacity:.6;border-left-color:var(--muted2);background:var(--cartao2)} .hj-lt-ev.canc .hj-lt-ev-t{text-decoration:line-through}
 
   /* Planejado × Realizado por épico (barras pareadas) */
@@ -3141,6 +3158,9 @@
   .cv-lista{display:flex;flex-direction:column;gap:8px;margin-top:10px}
   /* 📋 R074: decisão do gestor sobre o meu plano (Inbox) */
   #ib-pd .cv-lista{max-height:none;overflow:visible;border:0;padding:0}   /* a regra .cv-lista do modal de convite (190 px com rolagem) cortava a 2ª decisão */
+  /* 🚫 horas de reunião não realizada (R363): a cópia de cada estorno em linha própria, com o ↩ Relançar */
+  #ib-agh .cv-lista{max-height:none;overflow:visible;border:0;padding:0}
+  .ib-agh-copia{flex:1 1 100%;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}
   .ib-pd-q{flex:1 1 100%;margin-top:4px;padding:6px 10px;border-left:3px solid var(--linha);color:var(--muted,#6b7280);font-size:13px;line-height:1.45;overflow-wrap:anywhere;white-space:pre-wrap}
   .ib-pd-st.dev{background:color-mix(in srgb,var(--err) 14%,transparent);color:var(--err);border-color:var(--err)}
   .ib-pd-st.apr{background:color-mix(in srgb,var(--musgo) 14%,transparent);color:var(--musgo);border-color:var(--musgo)}
@@ -4479,6 +4499,26 @@ span.ckp-num{cursor:default}
 .srr-dif ul{margin:2px 0;padding-left:0;list-style:none}
 .srr-novo{color:var(--err)} .srr-fim{color:var(--musgo);text-decoration:line-through;text-decoration-thickness:1px} .srr-mant{color:var(--grafite)}
 .srr-d{white-space:nowrap;font-weight:600} .srr-up{color:var(--err)} .srr-down{color:var(--musgo)}
+/* 📰 Resumo do dia (20h, R317): o texto assinado pelo servidor, copiar e publicar no Teams em dois passos */
+.rdg-filtros{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:12px 0}
+.rdg-dias{display:inline-flex;flex-wrap:wrap;gap:6px}
+.rdg-filtros select{flex:0 1 260px;min-width:0;max-width:100%}
+.rdg-texto{white-space:pre-wrap;overflow-wrap:anywhere;max-height:46vh;overflow:auto;font-size:13.5px;line-height:1.55;color:var(--grafite);
+  background:var(--cartao2);border:1px solid var(--linha);border-radius:10px;padding:12px 14px}
+#rdg-parcial{margin:8px 0 0}
+.rdg-acoes{margin:10px 0 14px}
+.rdg-pub{border:1px solid var(--linha);border-radius:10px;padding:6px 14px 12px;margin:0;min-width:0}
+.rdg-pub legend{font-weight:700;font-size:13px;padding:0 6px;color:var(--grafite)}
+.rdg-dest{display:flex;gap:8px;align-items:baseline;padding:5px 0;font-size:13.5px;cursor:pointer}
+.rdg-dest.off{cursor:default;color:var(--muted)}
+#rdg-ja:not(:empty){margin:4px 0}
+#rdg-passo{margin-top:8px}
+.rdg-conf{border:1px solid var(--amarelo);border-radius:10px;padding:10px 12px}
+.rdg-conf p{margin:0 0 10px;font-size:13.5px;line-height:1.5}
+.rdg-conf-acoes{display:flex;flex-wrap:wrap;gap:8px}
+.rdg .btn[aria-disabled="true"]{opacity:.55;cursor:default}
+.rdg-msg{margin-top:8px;font-size:13px;font-weight:600;line-height:1.45}
+.rdg-msg.ok{color:var(--musgo)} .rdg-msg.err{color:var(--err)} .rdg-msg.warn{color:var(--grafite);border-left:3px solid var(--amarelo);padding-left:8px}
 @media print{
   body.srr-print *{visibility:hidden !important}
   body.srr-print #srr-ver,body.srr-print #srr-ver *{visibility:visible !important}
@@ -4486,3 +4526,50 @@ span.ckp-num{cursor:default}
   body.srr-print #srr-ver .srr-ver-acoes,body.srr-print #srr-ver [data-srr-fechar],body.srr-print #srr-ver .srr-dif button{display:none !important}
   body.srr-print .toasts{display:none !important}
 }
+/* 🧟 Fila de triagem dos tickets parados (R319, 20i-triagem.js) */
+#trg{display:grid;grid-template-columns:minmax(0,1fr);gap:14px} #trg .card.full,#trg .aviso{margin:0}
+.trg-tit{display:flex;gap:6px 12px;align-items:baseline;flex-wrap:wrap}
+.trg-tit h2{margin:0} .trg-tit #trg-lido{margin-right:auto}
+.trg-tit .btn{border-color:var(--linha)}
+#trg-como{margin-top:8px;font-size:13px} #trg-como summary{cursor:pointer;color:var(--cerceta);font-weight:600} #trg-como p{margin:8px 0 0;max-width:92ch;line-height:1.5}
+.trg-kpis{display:grid;grid-template-columns:1.2fr 1.6fr repeat(4,1fr);gap:10px}
+.trg-kpi{font:inherit;text-align:left;color:inherit;cursor:pointer;background:var(--cartao);border:1px solid var(--linha);border-radius:10px;padding:10px 12px;display:grid;grid-template-columns:auto 1fr;gap:2px 8px;align-items:baseline;min-width:0}
+.trg-kpi .l{grid-column:1/-1;font-size:12px;color:var(--texto2)} .trg-kpi .v{font-family:var(--titulo);font-size:24px;font-weight:700;line-height:1.1} .trg-kpi .s{font-size:12.5px;color:var(--muted)}
+.trg-kpi:hover{border-color:var(--cerceta)} .trg-kpi[aria-pressed="true"]{border-color:var(--cerceta);box-shadow:0 0 0 2px color-mix(in srgb,var(--cerceta) 30%,transparent)}
+.trg-kpi.grave .v,.trg-kpi.grave .l{color:var(--err)}
+.trg-grave{border-left:5px solid var(--err)} .trg-grave h3{margin:0 0 6px;font-size:15px;color:var(--err)}
+.trg-g-l{display:flex;gap:6px 12px;align-items:center;padding:5px 0;border-top:1px solid var(--linha);font-size:13px} .trg-g-l .trg-res{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trg-abas{display:flex;gap:8px;margin-bottom:12px} .trg-abas .chip{cursor:pointer;font-weight:600}
+.trg-fil{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;margin:0 0 10px;font-size:12.5px} .trg-fil .chip{cursor:pointer;font-size:12.5px}
+.trg-fil select,.trg-fil input[type=search]{font-size:12.5px;padding:6px 8px;border:1px solid var(--linha);border-radius:8px;background:var(--cartao2);color:var(--grafite);max-width:260px}
+.trg-dias{display:inline-flex;gap:5px;align-items:center;color:var(--texto2)} .trg-adm{display:inline-flex;gap:5px;align-items:center;cursor:pointer;color:var(--texto2)}
+.trg-tab{width:100%;border-collapse:collapse;font-size:13px}
+.trg-tab th{text-align:left;font-size:11.5px;font-weight:600;color:var(--muted);padding:4px 10px 6px 0;border-bottom:1px solid var(--linha);white-space:nowrap}
+.trg-tab td{padding:9px 10px 9px 0;border-bottom:1px solid var(--linha);vertical-align:top} .trg-tab tr.sel td{background:var(--hoverbg)}
+.trg-tab .trg-c-h{text-align:right;white-space:nowrap;padding-right:18px} .trg-tab .trg-c-tk{min-width:240px;max-width:460px;overflow-wrap:anywhere} .trg-tab td.trg-c-st,.trg-tab td.trg-c-resp{min-width:100px;max-width:150px}
+.trg-chk{display:inline-flex;padding:2px 8px 2px 2px;cursor:pointer} .trg-chk input{width:16px;height:16px;margin:0;cursor:pointer}
+.trg-key{font:inherit;font-weight:700;border:0;background:none;padding:0;color:var(--cerceta);cursor:pointer;white-space:nowrap} .trg-key:hover{text-decoration:underline}
+.trg-meta{font-size:12px;color:var(--muted);margin-top:2px}
+.trg-chips{display:flex;flex-wrap:wrap;gap:4px 5px;align-items:center}
+.trg-chip,.trg-selo{display:inline-block;font-size:11.5px;font-weight:600;line-height:1.5;border:1px solid var(--linha);border-radius:999px;padding:0 8px;white-space:nowrap;color:var(--texto2);background:var(--cartao2)}
+.trg-chip.err{color:var(--err);border-color:currentColor} .trg-chip.warn,.trg-selo.venc{color:var(--amarelo);border-color:currentColor}
+.trg-sug,.trg-lnk{font:inherit;font-size:12px;border:0;background:none;padding:0 2px;color:var(--muted);cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:3px} .trg-sug:hover,.trg-lnk:hover{color:var(--cerceta)}
+.trg-lnk{margin-top:6px;font-size:13px} .trg-so{margin:0 0 8px;font-size:13px;color:var(--texto2)} .trg-so .trg-lnk,.trg-lote .trg-lnk{margin:0}
+#trg-dst p{margin:10px 0 0} #trg-dst .alx-campo{margin-top:12px} .trg-it .btn{padding:4px 10px;font-size:12.5px;border-color:var(--linha)}
+.trg-acs{display:flex;flex-wrap:wrap;gap:5px} .trg-acs .btn,.trg-g-l .btn{padding:4px 10px;font-size:12.5px;border-color:var(--linha);white-space:nowrap} .trg-acs .btn.trg-arma{border-color:var(--err);color:var(--err);font-weight:700}
+#gp-delado>summary{cursor:pointer;margin-bottom:6px} .badge+.trg-selo,.alx-pill+.trg-selo{margin:2px 0 2px 4px} #gp-delado .trg-selo,.gp-c-st .trg-selo,.gx-lrow .trg-selo,.kb-meta .trg-selo{white-space:normal}
+#trg-mais{margin-top:12px;border-color:var(--linha)}
+.trg-lote{position:sticky;bottom:66px;z-index:6;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 14px;border-radius:10px;background:var(--cartao);border:1px solid var(--cerceta);box-shadow:0 6px 24px rgba(0,0,0,.18)} .trg-lote .btn:not(.primario){border-color:var(--linha)}
+.trg-m .trg-m-s,.trg-m-l{margin:4px 0 12px;font-size:13px;overflow-wrap:anywhere} .trg-m-l summary{cursor:pointer;font-weight:600} .trg-m-l ul{margin:8px 0 0;padding-left:18px;max-height:180px;overflow:auto}
+.trg-mots{border:0;padding:0;margin:0;display:grid;grid-template-columns:1fr 1fr;gap:8px} .trg-mots legend{font-weight:700;font-size:12.5px;padding:0;margin-bottom:6px}
+.trg-mot{display:flex;gap:9px;align-items:flex-start;border:1px solid var(--linha);border-radius:10px;padding:10px 12px;cursor:pointer} .trg-mot input{margin:3px 0 0;flex:none} .trg-mot small{display:block;color:var(--texto2);font-size:12px;line-height:1.4;margin-top:2px}
+.trg-mot:hover{border-color:var(--cerceta)} .trg-mot.on{border-color:var(--cerceta);box-shadow:0 0 0 1px var(--cerceta)} .trg-mot:has(input:focus-visible){outline:2px solid var(--cerceta);outline-offset:1px}
+.trg-rev{display:flex;flex-wrap:wrap;gap:6px;align-items:center} .trg-rev input{width:auto!important} .trg-rev .chip{cursor:pointer;font-size:12.5px}
+.trg-ciente{display:flex;gap:9px;align-items:flex-start;margin-top:14px;padding:10px 12px;border:1px solid var(--amarelo);border-radius:10px;font-size:13px;cursor:pointer} .trg-ciente input{width:16px;height:16px;margin:1px 0 0;flex:none}
+.trg-tr{display:inline-flex;flex-wrap:wrap;gap:6px;margin-top:6px} .trg-tr select{font-size:12.5px;padding:5px 8px;border:1px solid var(--linha);border-radius:8px;background:var(--cartao);color:var(--grafite);max-width:100%} .trg-tr .btn{padding:4px 10px;font-size:12.5px;border-color:var(--linha)}
+.trg-mots+.alx-campo,.alx-campo+.trg-mots,.alx-campo+p{margin-top:14px}
+.trg-m-fb{min-height:1.4em;margin-top:10px;font-size:12.5px;color:var(--amarelo)}
+.trg-its{max-height:46vh;overflow:auto;border-top:1px solid var(--linha)} .trg-it{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;padding:7px 0;border-bottom:1px solid var(--linha);font-size:13px;overflow-wrap:anywhere}
+.trg-it.s-ok span{color:var(--musgo)} .trg-it.s-erro span{color:var(--err)} .trg-it.s-duvida span,.trg-it .trg-av{color:var(--amarelo)}
+.trg-m .alx-modal-acoes .btn:not(.primario){border-color:var(--linha)}
+@media (max-width:1100px){ .trg-kpis{grid-template-columns:repeat(3,1fr)} }

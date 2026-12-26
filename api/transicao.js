@@ -25,9 +25,13 @@
 //     {ok, feito[, ja], issue, pai, tipo, status} | {ok, pendente, taskId} | {ok:false, codigo, erro[, bloqueios]}
 //   { subtarefa:{acao:'andamento', pai, taskId}, issue, email, token } -> uma consulta à fila do "Mover" + releitura; as mesmas três formas
 //     (contrato e regras no cabeçalho de api/_lib/subtarefa.js)
-import { jiraBase, cacheClear, cacheGet, cacheSetTTL, json } from './_lib/util.js';
+//   { triagem:{acao:'classificar'|'limpar'|'encerrar'|'conferir', …}, issue, email, token } -> 🧟 (R319) motivo do ticket parado (rótulo + comentário marcado)
+//     ou encerramento pela fila de triagem; contrato, códigos e regras no cabeçalho de api/_lib/triagem.js. `encerrar` com lote:true exige gestor, admin
+//     ou gerente do projeto (403 codigo:'papel'); classificação mudada por outra pessoa = 409 codigo:'mudou'
+import { jiraBase, cacheClear, cacheGet, cacheSetTTL, configCompartilhada, json } from './_lib/util.js';
 import { bqEscreve } from './_lib/bloqueios.js';
 import { stRota, stSemPai } from './_lib/subtarefa.js';
+import { trgEscreve } from './_lib/triagem.js';
 import { identidade, sessaoDoPedido, credJira, respostaTokenInvalido } from './_lib/sessao.js';
 import { comMarca, marcaToca, medeResposta } from './_lib/marcas.js';
 
@@ -49,21 +53,43 @@ function adf(texto) {
   };
 }
 
-// Projeto AMS (Dexterity - AMS / Parceria - AMS)? Resolve (e cacheia) a categoria pela chave do ticket; só guarda em sucesso: uma falha do Jira
-// não pode virar "sem categoria" por 10 h (o comentário sairia público no portal). Usada pelo `comentar` e pelo 🚧 bloqueio.
-async function ehNotaInterna(issue, headers, base) {
-  const projKey = issue.split('-')[0];
+// Nome da categoria do projeto ('' = sem categoria), com cache; **null = o Jira não deixou ler** (falha de rede lança). Só guarda em sucesso: uma falha
+// não pode virar "sem categoria" por 10 h (o comentário sairia público no portal).
+async function categoriaDoProjeto(projKey, headers, base, signal) {
   const ckCat = `catproj:${projKey}`;
-  let cat = cacheGet(ckCat);
-  if (cat == null) {
-    const rp = await fetch(`${base}/rest/api/3/project/${encodeURIComponent(projKey)}`, { headers });
-    if (rp.ok) {
-      const jp = await rp.json().catch(() => ({}));
-      cat = (jp.projectCategory && jp.projectCategory.name) || '';
-      cacheSetTTL(ckCat, cat, 600);
-    } else cat = '';
+  const guardada = cacheGet(ckCat);
+  if (guardada != null) return guardada;
+  const rp = await fetch(`${base}/rest/api/3/project/${encodeURIComponent(projKey)}`, { headers, ...(signal ? { signal } : {}) });
+  if (!rp.ok) return null;
+  const jp = await rp.json().catch(() => null);
+  if (!jp || typeof jp !== 'object') return null;
+  return cacheSetTTL(ckCat, (jp.projectCategory && jp.projectCategory.name) || '', 600);
+}
+// Projeto AMS (Dexterity - AMS / Parceria - AMS)? Usada pelo `comentar` e pelo 🚧 bloqueio; categoria que não deu para ler = false, como sempre foi.
+async function ehNotaInterna(issue, headers, base) {
+  return RE_CAT_NOTA_INTERNA.test((await categoriaDoProjeto(issue.split('-')[0], headers, base)) || '');
+}
+// 🧟 Triagem: true = nota interna · false = pública · null = não deu para saber (aí a triagem NÃO comenta).
+async function internoDaTriagem(projKey, headers, base) {
+  try { const c = await categoriaDoProjeto(projKey, headers, base, AbortSignal.timeout(8000)); return c == null ? null : RE_CAT_NOTA_INTERNA.test(c); } catch (e) { return null; }
+}
+// 🧟 Encerrar em LOTE: só gestor, admin ou gerente DO projeto (cfg.papeis/gestores/projGerentes — chaves que só gestor/admin mudam). null = pode.
+// Config ou identidade que não deu para ler = NÃO pode agora (nunca libera na dúvida).
+async function autorizaLote(req, b, projKey) {
+  const id = await identidade(req, b, { exigeToken: true });
+  if (!id.ok) return { ok: false, codigo: id.status === 401 ? 'token' : 'jira-fora', http: id.status || 401, erro: id.erro, ...(id.status === 401 ? { tokenInvalido: true } : {}) };
+  let cfg = cacheGet('triagem:papeis');
+  if (!cfg) {
+    const c = await configCompartilhada();
+    if (!Object.keys(c).length && process.env.SUPABASE_URL && process.env.SUPABASE_ANON_KEY) {
+      return { ok: false, codigo: 'jira-fora', http: 502, erro: 'Não consegui conferir se você pode encerrar em lote. Nada foi gravado — tente de novo em instantes.' };
+    }
+    cfg = cacheSetTTL('triagem:papeis', { papeis: c.papeis, gestores: c.gestores, projGerentes: c.projGerentes }, 1);
   }
-  return RE_CAT_NOTA_INTERNA.test(cat);
+  const { papeisDe, meusProjetos } = await import('./_lib/semanal.js');   // sob demanda: a mudança de status comum não carrega o relatório semanal
+  const papeis = papeisDe(cfg, id);
+  if (papeis.includes('gestor') || papeis.includes('admin') || meusProjetos(cfg, id.accountId, id.email).includes(projKey)) return null;
+  return { ok: false, codigo: 'papel', http: 403, erro: `Encerrar em lote é só para gestor, admin ou gerente do projeto ${projKey}. Nada foi gravado — você ainda pode encerrar um ticket por vez.` };
 }
 
 function lerBody(req) {
@@ -301,6 +327,17 @@ export default async function handler(req, res) {
         painel: `https://${(req.headers && req.headers.host) || 'jirainsight.vercel.app'}` }));
       cacheClear('venc:');
       cacheClear('atividade:');
+      const { http, tokenInvalido, ...corpo } = r;
+      if (tokenInvalido) return respostaTokenInvalido(res, corpo.erro);
+      return json(res, http || 200, corpo);
+    }
+
+    // ---- Modo triagem (🧟 R319): motivo do ticket parado ou encerramento pela fila. Tudo mora em api/_lib/triagem.js ----
+    if (b.triagem && typeof b.triagem === 'object' && !Array.isArray(b.triagem)) {
+      const { acao, ...dados } = b.triagem;
+      const p = trgEscreve({ issue, acao, dados, headers, base, interno: (proj) => internoDaTriagem(proj, headers, base), autoriza: (proj) => autorizaLote(req, b, proj) });
+      const r = acao === 'conferir' ? await p : await comMarca(L, p);   // conferir só lê: não invalida o cache de ninguém
+      if (acao !== 'conferir') { cacheClear('venc:'); cacheClear('atividade:'); }
       const { http, tokenInvalido, ...corpo } = r;
       if (tokenInvalido) return respostaTokenInvalido(res, corpo.erro);
       return json(res, http || 200, corpo);

@@ -318,6 +318,11 @@
   /* 📋 decisão do plano (R074): citação em linha inteira, botões com alvo de toque */
   .ib-tela .ib-pd-row>.btn{min-height:44px;box-sizing:border-box}
   .ib-tela .ib-pd-q{flex:1 1 100%;font-size:13px}
+  /* 🚫 horas de reunião não realizada (R363) */
+  .ib-tela .ib-agh-row .btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  .ib-tela .ib-agh-row>.badge{font-size:12px}
+  .ib-tela .ib-agh-row>a{display:inline-flex;align-items:center;min-height:44px;padding:0}
+  .ib-tela .ib-agh-copia{justify-content:space-between;flex-wrap:nowrap}
   /* 🕓 histórico do plano e 💬 resposta (R307) */
   .ib-tela .ib-pd-hist,.ib-tela .ib-pd-row>[data-mph-abre]{min-height:44px;min-width:44px}
   .ms-tela .mp-acoes>[data-mph-abre]{min-height:44px;padding:0 8px}
@@ -651,6 +656,13 @@
   .agc-modal .check{flex-wrap:wrap;row-gap:0;min-height:36px}
   .agc-modal .check input{width:18px;height:18px;margin:0}
   .agc-modal .badge,.tela-agenda .agc-selo{font-size:12px}
+  /* ⏱ horas lançadas (03c): o comentário vai para a linha de baixo, a caixa e os botões têm altura de dedo */
+  .agh-modal .agh-l{flex-wrap:wrap;gap:4px 10px;min-height:44px;box-sizing:border-box}
+  .agh-modal .agh-l input{width:20px;height:20px;margin:0}
+  .agh-modal .agh-com{flex:1 1 100%;order:9;white-space:normal;overflow-wrap:anywhere}
+  .agh-modal .badge,.agh-modal .muted.small{font-size:12px}
+  .agh-modal .btn,.agh-modal .lnk-btn,.agh-modal .agh-sub a,.agc-modal .lnk-btn{min-height:44px;min-width:44px;box-sizing:border-box}
+  .agh-modal .lnk-btn,.agh-modal .agh-sub a,.agc-modal .lnk-btn{display:inline-flex;align-items:center}
 }
 @media (pointer:coarse) and (max-width:760px){
   /* chips de filtro/atalho/visualização com altura de dedo nas telas deste grupo */
@@ -2572,6 +2584,46 @@
 }
 /* ---- fim: bloqueios ---- */
 
+/* ---- 📱 grupo: triagem (🧟 Fila de triagem — aba da 🚨 Alertas, 20i) ---- */
+/* até 880 px (celular e tablet em pé) a linha da tabela vira cartão: marcar · chave e título · horas, depois status e responsável, sinais e ações */
+@media (max-width:880px){
+  .trg-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .scroll-x .trg-tab{min-width:0;display:block}
+  .trg-tab tbody{display:block}
+  .trg-tab thead tr{display:block;border-bottom:1px solid var(--linha)} .trg-tab thead th{display:none} .trg-tab thead th.trg-c-sel{display:block;border:0;padding:0}
+  .trg-tab thead .trg-chk::after{content:'marcar os primeiros da lista (até 50)';font-weight:400;font-size:12.5px;text-transform:none;letter-spacing:0;white-space:normal}
+  .trg-tab tbody tr{display:grid;grid-template-columns:44px minmax(0,1fr) minmax(0,1fr) auto;gap:4px 8px;padding:10px 0;border-bottom:1px solid var(--linha);align-items:start}
+  .trg-tab tbody tr.sel{background:var(--hoverbg)}
+  .trg-tab td{display:block;border:0;padding:0} .trg-tab td.trg-c-sel{grid-area:1/1} .trg-tab .trg-c-tk{grid-area:1/2/2/4;min-width:0;max-width:none;padding-top:12px} .trg-tab .trg-c-h{grid-area:1/4;padding:12px 4px 0 0}
+  .trg-tab td.trg-c-st,.trg-tab td.trg-c-resp{min-width:0;max-width:none;color:var(--texto2);font-size:12.5px;overflow-wrap:anywhere} .trg-tab td.trg-c-st{grid-area:2/2} .trg-tab td.trg-c-resp{grid-area:2/3/3/5}
+  .trg-tab td.trg-c-sin,.trg-tab td.trg-c-ac{grid-column:1/-1}
+  .trg-chk{min-width:44px;min-height:44px;padding:0;align-items:center;gap:10px;justify-content:flex-start;padding-left:12px;box-sizing:border-box} .trg-chk input{width:20px;height:20px;flex:none}
+  .trg-key{min-width:44px;min-height:44px;margin:-13px 0;display:inline-flex;align-items:center}   /* alvo de 44 sem abrir a entrelinha do título */
+  .trg-acs .btn{min-height:44px;flex:1 1 auto;justify-content:center}
+}
+@media (max-width:760px){
+  .trg-fil select,.trg-fil input[type=search]{flex:1 1 100%;max-width:none;min-height:44px;font-size:16px}
+  .trg-fil .chip,.trg-abas .chip{min-height:44px} .trg-abas .chip{flex:1 1 auto}
+  .trg-dias{flex-wrap:wrap} .trg-adm{min-height:44px} .trg-adm input{width:20px;height:20px}
+  .trg-chip,.trg-selo{font-size:12px;white-space:normal}
+  .trg-sug,.trg-lnk{min-height:44px;font-size:13px}
+  .trg-g-l{flex-wrap:wrap} .trg-g-l .trg-res{flex:1 1 100%;order:3;white-space:normal} .trg-g-l b{margin-left:auto} .trg-g-l .btn{min-height:44px}
+  .trg-tit .btn,#trg-mais,#trg-retry,#trg-volta .btn{min-height:44px} #trg-como summary{min-height:44px;display:flex;align-items:center}
+  /* a barra dos marcados fica presa no rodapé, acima dos botões flutuantes; a página ganha a folga dela */
+  .trg-lote{position:fixed;left:0;right:0;bottom:0;z-index:45;margin:0;border-radius:12px 12px 0 0;padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom,0px));gap:8px}
+  .trg-lote .n{flex:1 1 100%} .trg-lote .btn{min-height:44px;flex:1 1 auto}
+  #trg:has(.trg-lote){padding-bottom:150px}
+  /* sinais (ou motivos) dois a dois: com números de 3 dígitos o texto quebra dentro do chip, em vez de um chip por linha */
+  .trg-sin{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px} .trg-sin .chip{padding:4px 8px;line-height:1.25;white-space:normal}
+  /* o modal da triagem ocupa a tela */
+  #modal .modal:has(#trg-m){max-width:100%;min-height:100vh;min-height:100dvh;border-radius:0;box-sizing:border-box}
+  .trg-mots{grid-template-columns:minmax(0,1fr)} .trg-mot{min-height:44px;box-sizing:border-box} .trg-mot input,.trg-ciente input{width:20px;height:20px}
+  #trg-m .alx-motivo,#trg-m .alx-coment,.trg-tr select{font-size:16px;min-height:44px;box-sizing:border-box}
+  .trg-rev .chip,#trg-m .btn,.trg-m-l summary{min-height:44px} .trg-ciente{min-height:44px;align-items:center}
+  .trg-m-l summary{display:flex;align-items:center} .trg-it{grid-template-columns:minmax(0,1fr);gap:0} .trg-its{max-height:none}
+}
+/* ---- fim: triagem ---- */
+
 /* ---- 📱 grupo: ajuda (❓ painel de Ajuda — 25c; o corte de 760 px é o MESMO do ajdMobile() do JS) ---- */
 @media (max-width:760px){
   /* o painel vira tela cheia (sem lateral) e respeita o entalhe e a barra de início do iPhone */
@@ -2597,3 +2649,15 @@
   .ajd-tab{font-size:12px}
 }
 /* ---- fim: ajuda ---- */
+
+/* ---- 📱 grupo: resumo do dia (📰 modal — 20h) ---- */
+@media (max-width:760px){
+  .rdg>h2{padding-right:42px}   /* o × preso no topo não cobre o título */
+  .rdg-filtros select{flex:1 1 100%;min-height:44px;font-size:16px}
+  .rdg .chip,.rdg .btn{min-height:44px}
+  .rdg-texto{max-height:none;padding:10px 12px}
+  .rdg-acoes .btn,.rdg-conf-acoes .btn,#rdg-publicar{width:100%}
+  .rdg-dest{min-height:44px;align-items:center;padding:0}
+  .rdg-dest input{width:20px;height:20px;flex:none}
+}
+/* ---- fim: resumo do dia ---- */

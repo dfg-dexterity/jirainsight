@@ -2,8 +2,13 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "api/tempo.js": { "maxDuration": 300 },
+    "api/teams.js": { "maxDuration": 300 },
     "api/*.js": { "maxDuration": 60 }
   },
+  "crons": [
+    { "path": "/api/teams?cron=1", "schedule": "0,30 9-23 * * 1-5" },
+    { "path": "/api/teams?cron=1&so=disciplina", "schedule": "5,35 3-8 * * 2-6" }
+  ],
   "redirects": [
     { "source": "/", "has": [{ "type": "host", "value": "portal.dexterityit.com.br" }], "destination": "/portal.html", "permanent": false },
     { "source": "/:caminho((?!portal\\.html$|logo\\.svg$|icons/|_vercel/|api/config$).*)", "has": [{ "type": "host", "value": "portal.dexterityit.com.br" }], "destination": "/portal.html", "permanent": false }
