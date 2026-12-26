@@ -21,6 +21,7 @@ import {
   graphToken, uidOk, travasLer, travaReservar, travaConfirmar, travaLiberar, travaHoras, travaCancelar, travaDisponivel,
   alertasLer, alertasDispensar, achaTicketsReuniao, tituloBusca,
 } from './_lib/agenda.js';
+import { aghLancadas, aghMeus, aghDispensa, aghAoDesfazer } from './_lib/agendaHoras.js';   // ⏱ horas de reunião não realizada (R363)
 // Reexportada para o 🌐 portal (api/_lib/portal.js), que a importava daqui antes de ela ir para api/_lib/agenda.js.
 export { graphToken };
 
@@ -238,6 +239,9 @@ async function conferirTickets(req, res, b) {
 //   cancelar  { uid, titulo, dia, org[, motivo] }            → {ok,cancelada,trava,convites} | {ok,ja} | {ok:false, criando}  (🚫 ESTA ocorrência não aconteceu)
 //             { uid, desfazer:1 }                            → {ok,desfeita} | {ok,nada}   (qualquer pessoa identificada registra e desfaz; com a marca,
 //                                                              reservar/confirmar/horas recusam com {cancelada, erro} — formato v2 no api/_lib/agenda.js)
+//   lancadas  { uid[, hora][, avisar:1] }                    → {ok, k, dia, cancelada, truncado, pessoas:[{acc,nome,eu,seg,n,avisado[,itens]}], total, aviso}
+//                                                              | {ok:false, codigo, erro}   (⏱ quem tem horas no ticket da reunião naquele dia, lido na hora do
+//                                                              Jira; `itens` só nos de quem pede; `avisar` = avisa uma vez quem tem horas — api/_lib/agendaHoras.js)
 // Sempre com a identidade verificada no Jira (/myself): a trava grava QUEM reservou — o navegador não escolhe o nome.
 async function agTrava(req, res, b) {
   const email = emailDoPedido(req, b);
@@ -260,8 +264,11 @@ async function agTrava(req, res, b) {
     return json(res, 200, await travaConfirmar(m, k, quem, { migracao: !!b.migracao, tok: String(b.tok || '') }));
   }
   if (acao === 'cancelar') {   // 🚫 esta ocorrência não aconteceu (ou desfaz) — GitHub #266
-    return json(res, 200, await travaCancelar(m, quem, { motivo: String(b.motivo || ''), desfazer: !!b.desfazer }, { cancelaConvites: convitesCancelaDe }));
+    return json(res, 200, await travaCancelar(m, quem, { motivo: String(b.motivo || ''), desfazer: !!b.desfazer }, {
+      cancelaConvites: convitesCancelaDe, aoDesfazer: (x) => aghAoDesfazer({ ...x, host: (req.headers && req.headers.host) || '' }),
+    }));
   }
+  if (acao === 'lancadas') return json(res, 200, await aghLancadas({ uid, hora: String(b.hora || ''), quem, avisar: !!b.avisar, host: (req.headers && req.headers.host) || '' }));
   if (acao === 'liberar') return json(res, 200, await travaLiberar(uid, quem, !!b.desvincular, String(b.tok || '')));
   if (acao === 'horas') {   // ⏱ marca (ou solta) "as horas desta reunião já saíram" — uma vez por reunião
     const k = String(b.k || '').trim().toUpperCase();
@@ -282,6 +289,23 @@ async function agAlertas(req, res, b) {
     return json(res, 200, await alertasDispensar(email, uid));
   }
   return json(res, 200, { ok: true, ...(await alertasLer(email, await configCompartilhada())) });
+}
+
+// POST { aghoras:'ler'|'dispensar', email, token[, uid] } — ⏱ as MINHAS horas de reunião não realizada (📥 Inbox): a decidir ou já estornadas.
+//   ler → {ok, itens:[{uid,k,dia,titulo,por,em,st,seg,n,est:[…]}]} · dispensar ("Manter as horas" / ✕) → {ok}
+async function agHoras(req, res, b) {
+  const email = emailDoPedido(req, b);
+  if (!RE_EMAIL_AG.test(email) || !temIdentidade(req, b)) return json(res, 401, { erro: 'Identifique-se (e-mail + token de API do Jira).' });
+  const dono = await agendaDono(req, b, email);
+  if (!dono.ok) return json(res, dono.status, { erro: dono.erro });
+  if (!travaDisponivel()) return json(res, 200, { ok: true, itens: [] });   // sem banco não existe aviso guardado
+  if (b.aghoras === 'dispensar') {
+    const uid = String(b.uid || '');
+    if (!uidOk(uid)) return json(res, 400, { erro: 'Reunião inválida.' });
+    return json(res, 200, await aghDispensa(dono.acc, uid));
+  }
+  if (b.aghoras !== 'ler') return json(res, 400, { erro: 'Ação desconhecida.' });
+  return json(res, 200, { ok: true, itens: await aghMeus(dono.acc) });
 }
 
 // --------------------------------- GET: listar ---------------------------------
@@ -750,6 +774,7 @@ export default async function handler(req, res) {
       if (b.conferir) return await conferirTickets(req, res, b);
       if (b.agtrava) return await agTrava(req, res, b);
       if (b.agalertas) return await agAlertas(req, res, b);
+      if (b.aghoras) return await agHoras(req, res, b);
       if (b.vincular) return await vincular(req, res, b);
       if (b.transf) return await transferir(req, res, b);
       // mover() relê o corpo; repassa o já lido para não consumir o stream duas vezes.
